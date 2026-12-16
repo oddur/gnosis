@@ -208,7 +208,9 @@ function ShareFixture() {
         create: async (snapshot, options, repos) => {
           share.created.push({ options, repos, title: snapshot.meta.title });
           if (params.has('hold')) await new Promise<void>((resolve) => (release = resolve));
-          return { id: 'L000000000000000000001', url: `https://gnosis.to/e/L000000000000000000001#key=${'k'.repeat(43)}`, expiresAt: null };
+          // A new id for each link: L000000000000000000001, then …02.
+          const id = `L${String(share.created.length).padStart(20, '0')}`;
+          return { id, url: `https://gnosis.to/e/${id}#key=${'k'.repeat(43)}`, expiresAt: null };
         },
         openExternal: (url) => {
           share.opened.push(url);
@@ -235,7 +237,7 @@ if (root && params.has('shared-links')) {
   const deleteOptions: unknown[] = [];
   (window as unknown as { __shareDeleteOptions: unknown[] }).__shareDeleteOptions = deleteOptions;
   const rows = [
-    { id: 'L000000000000000000001', title: 'Bound work before it reaches the worker', repos: ['klang/engine'], createdAt: Date.UTC(2026, 11, 1), expiresAt: null, expired: false, views: 12, hasKey: true, hasComment: true },
+    { id: 'L000000000000000000001', title: 'Bound work before it reaches the worker', repos: ['klang/engine'], createdAt: Date.UTC(2026, 11, 1), expiresAt: null, expired: false, views: 12, hasKey: true, hasComment: true, hasArtifact: true },
     { id: 'L000000000000000000002', title: 'Untitled link', repos: [], createdAt: Date.UTC(2026, 10, 20), expiresAt: Date.UTC(2026, 11, 20), expired: false, views: 0, hasKey: false, hasComment: false },
   ];
   createRoot(root).render(

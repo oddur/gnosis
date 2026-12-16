@@ -256,7 +256,7 @@ The summary has the Brief, one line for each section, the Mermaid diagrams, and 
 - **Anyone who can read the PR can read the summary and open the full explanation.** The summary on GitHub is not encrypted. Only the full explanation behind the link is encrypted, and the link in the summary contains its key.
 - **Only people who turned on the preview see the Artifacts tab.** On GitHub, the preview is in **Feature preview › Pull Request Artifacts**. If your account does not have the preview, Gnosis tells you, and your link still works.
 - The summary belongs to one commit. If the PR has new commits since the explanation, Gnosis asks before it attaches the summary. GitHub then marks the summary as outdated.
-- After you attach a summary, the dialog shows **Update the attached explanation**. Each update adds a new version on GitHub, with the same name.
+- After you attach a summary, the dialog shows **Update the attached explanation**. Each update adds a new version on GitHub, with the same name. If the explanation changed since you made the link, Gnosis makes a new link for the update.
 - If the attach fails, your link still works. You can copy it, or post it as a comment on the PR.
 
 ### Privacy of shared links
@@ -279,6 +279,7 @@ The Gnosis app sends anonymous events when you sign in to gnosis.to, make a link
 
 - Select **Copy link** to copy a link again.
 - Select **Delete** to take a link down. Nobody can open it after that. For a link in a PR comment, Gnosis also offers to delete the comment.
+- For a link in an attached PR summary, Gnosis also offers to delete the summary. If you keep the summary, its link stops working. You can attach a new link to it from the Share explanation dialog.
 - **Sign out** is in this list and in the Share explanation dialog.
 
 ## Export an explanation as HTML

@@ -8,8 +8,11 @@ export interface SharedLinksActions {
   list: () => Promise<SharedLinksList>;
   /** Copies the link's full URL to the clipboard in the main process (the answer carries no key); throws without one. */
   copy: (id: string) => Promise<void>;
-  /** With `deleteComment`, the PR comment that posted the link too; `commentError` when only that failed. */
-  delete: (id: string, options?: { deleteComment?: boolean }) => Promise<{ commentError?: string }>;
+  /**
+   * With `deleteComment`, the PR comment that posted the link too; with `deleteArtifact`, the PR artifact that links to
+   * it. `commentError` or `artifactError` when only that part failed.
+   */
+  delete: (id: string, options?: { deleteComment?: boolean; deleteArtifact?: boolean }) => Promise<{ commentError?: string; artifactError?: string }>;
   signOut: () => Promise<void>;
 }
 
@@ -47,6 +50,7 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
   const [busy, setBusy] = useState<string>();
   // For a link a PR comment posted: delete the comment too (on by default).
   const [alsoComment, setAlsoComment] = useState(true);
+  const [alsoArtifact, setAlsoArtifact] = useState(true);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState<{ id?: string; text: string }>();
   const read = useCallback(() => {
@@ -77,8 +81,9 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
     setBusy(row.id);
     setError(undefined);
     try {
-      const result = await latest.current.delete(row.id, row.hasComment ? { deleteComment: alsoComment } : undefined);
-      setNotice(result.commentError ?? '');
+      const options = { ...(row.hasComment ? { deleteComment: alsoComment } : {}), ...(row.hasArtifact ? { deleteArtifact: alsoArtifact } : {}) };
+      const result = await latest.current.delete(row.id, Object.keys(options).length ? options : undefined);
+      setNotice([result.commentError, result.artifactError].filter(Boolean).join(' '));
       setConfirming((open) => (open === row.id ? undefined : open));
       setList((current) => current && { ...current, rows: current.rows.filter((item) => item.id !== row.id) });
       // Read again: the sign-in line and the other rows follow what gnosis.to says now.
@@ -172,6 +177,17 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
                           Also delete the PR comment with this link
                         </label>
                       )}
+                      {row.hasArtifact && (
+                        <label className="shared-links-details shared-links-also">
+                          <input type="checkbox" checked={alsoArtifact} disabled={busy === row.id} data-shared-link-delete-artifact="" onChange={(event) => setAlsoArtifact(event.currentTarget.checked)} />
+                          Also delete the PR artifact with this link
+                        </label>
+                      )}
+                      {row.hasArtifact && !alsoArtifact && (
+                        <span className="shared-links-details" data-shared-link-artifact-kept="">
+                          The PR artifact stays on GitHub, and its link stops working.
+                        </span>
+                      )}
                       <Button size="sm" variant="destructive" disabled={busy === row.id} data-shared-link-confirm-delete="" onClick={() => void remove(row)}>
                         {busy === row.id ? 'Deleting…' : 'Delete link'}
                       </Button>
@@ -193,6 +209,7 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
                         aria-label={`Delete ${row.title}`}
                         onClick={() => {
                           setAlsoComment(true);
+                          setAlsoArtifact(true);
                           setConfirming(row.id);
                         }}
                       >

@@ -89,8 +89,31 @@ export interface StoredShareLink {
   owner?: number;
   /** The PR comment that posted this link, if one did: Delete offers to delete it too. */
   comment?: ShareLinkComment;
-  /** The PR artifact (Attach to PR) that last linked to this link: its PR, and the artifact. */
-  artifact?: { repo: string; pr: number } & AttachedArtifact;
+}
+
+/**
+ * The PR artifact (Attach to PR) this device last wrote on a PR, and the link it points to. Kept apart from the links,
+ * so it outlives a deleted link: the dialog still offers to update the artifact.
+ */
+export interface StoredArtifact extends AttachedArtifact {
+  repo: string;
+  pr: number;
+  linkId: string;
+}
+
+/** A PR artifact to delete: its PR and number. */
+export interface ShareLinkArtifact {
+  repo: string;
+  pr: number;
+  number: number;
+}
+
+function parseArtifacts(value: unknown): StoredArtifact[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is StoredArtifact => {
+    const a = item as Partial<StoredArtifact> | null;
+    return !!a && typeof a.repo === 'string' && typeof a.pr === 'number' && typeof a.number === 'number' && typeof a.url === 'string' && typeof a.headSha === 'string' && typeof a.linkId === 'string';
+  });
 }
 
 /** Attach to PR's options from the renderer, checked as untrusted input. */
@@ -98,6 +121,8 @@ export interface AttachOptions {
   /** The user chose to attach for the explained commit although the PR moved since. */
   allowOlder?: boolean;
   stats?: ArtifactStats;
+  /** The model the explanation was written with, for the state line. */
+  model?: string;
 }
 
 function checkAttachOptions(value: unknown): AttachOptions {
@@ -105,7 +130,8 @@ function checkAttachOptions(value: unknown): AttachOptions {
   const raw = options.stats as Record<string, unknown> | undefined;
   const count = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
   const stats = raw && count(raw.files) && count(raw.additions) && count(raw.deletions) ? { files: raw.files as number, additions: raw.additions as number, deletions: raw.deletions as number } : undefined;
-  return { allowOlder: options.allowOlder === true, ...(stats ? { stats } : {}) };
+  const model = typeof options.model === 'string' ? options.model.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+  return { allowOlder: options.allowOlder === true, ...(stats ? { stats } : {}), ...(model ? { model } : {}) };
 }
 
 /** A PR comment that holds a link: its PR (`owner/name` and number) and GitHub's comment id. */
@@ -129,6 +155,8 @@ export interface SharedLinkRow {
   hasKey: boolean;
   /** Whether a PR comment posted this link (Delete can delete it too). */
   hasComment: boolean;
+  /** Whether a PR artifact (Attach to PR) links to it (Delete can delete it too). */
+  hasArtifact?: boolean;
   /** This account's link that gnosis.to's list doesn't have: kept, with its key, until a delete says it's gone. */
   notFound?: boolean;
 }
@@ -227,6 +255,8 @@ export function createShareService(deps: {
   encryption: SecureEncryption;
   sessionFile: string;
   linksFile: string;
+  /** Where the attached PR artifacts are remembered; next to `linksFile` by default. */
+  artifactsFile?: string;
   /** This Gnosis's version, written into the snapshot here rather than trusted from the renderer. */
   version: string;
   /** Opens the system browser (shell.openExternal), for the browser sign-in. */
@@ -240,7 +270,9 @@ export function createShareService(deps: {
   /** Deletes a PR comment through the app's GitHub client. */
   deleteComment?: (comment: ShareLinkComment) => Promise<void>;
   /** Writes the PR's "Gnosis explanation" artifact through the app's GitHub client (src/pr-artifact-publish.ts). */
-  publishArtifact?: (input: { prUrl: string; body: string; explained: ArtifactExplained; allowOlder?: boolean }) => Promise<({ ok: true; created: boolean } & AttachedArtifact) | AttachFailure>;
+  publishArtifact?: (input: { prUrl: string; body: string; explained: ArtifactExplained; allowOlder?: boolean; known?: boolean }) => Promise<({ ok: true; created: boolean } & AttachedArtifact) | AttachFailure>;
+  /** Deletes a PR artifact by number through the app's GitHub client. */
+  deleteArtifact?: (artifact: ShareLinkArtifact) => Promise<void>;
   /** Anonymous usage events (src/usage-events.ts); the app's tracker sends them only while analytics is on. */
   track?: TrackUsage;
   now?: () => number;
@@ -259,6 +291,12 @@ export function createShareService(deps: {
     parse: parseLinks,
     what: 'shared links',
   });
+  const artifacts = createSecureJsonStore<StoredArtifact[]>(deps.artifactsFile ?? deps.linksFile.replace(/(\.enc)?$/, '-artifacts.enc'), deps.encryption, {
+    empty: () => [],
+    parse: parseArtifacts,
+    what: 'attached PR artifacts',
+  });
+  const artifactOf = (list: StoredArtifact[], repo: string, pr: number) => list.find((item) => sameRepo(item.repo, repo) && item.pr === pr);
 
   const plaintext = () => !!deps.encryption.allowPlaintext;
 
@@ -642,6 +680,7 @@ export function createShareService(deps: {
           error = e instanceof Error ? e.message : String(e);
         }
       }
+      const linked = new Set((await artifacts.load().catch(() => [] as StoredArtifact[])).map((item) => item.linkId));
       const byId = new Map(local.map((link) => [link.id, link]));
       const rows: SharedLinkRow[] = (remote ?? []).map((link) => {
         const mine = byId.get(link.id);
@@ -656,6 +695,7 @@ export function createShareService(deps: {
           views: link.views,
           hasKey: !!mine,
           hasComment: !!mine?.comment,
+          ...(linked.has(link.id) ? { hasArtifact: true } : {}),
         };
       });
       // gnosis.to listed this account's links. One of them it doesn't list is marked, never forgotten: only a delete's
@@ -680,6 +720,7 @@ export function createShareService(deps: {
           views: null,
           hasKey: true,
           hasComment: !!link.comment,
+          ...(linked.has(link.id) ? { hasArtifact: true } : {}),
           ...(notListed.has(link.id) ? { notFound: true } : {}),
         });
       rows.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
@@ -758,27 +799,13 @@ export function createShareService(deps: {
       if (!link) throw new Error('The link key is not on this device.');
       if (!link.repos.some((repo) => sameRepo(repo, pr.repo))) throw new Error('This link is not of this PR’s repository.');
       if (!deps.publishArtifact) throw new Error('GitHub is not available.');
-      const body = explanationArtifactMarkdown(snapshot, { origin: deps.linkOrigin, id: link.id, key: link.key }, options.stats ? { stats: options.stats } : {});
-      const result = await deps.publishArtifact({
-        prUrl,
-        body,
-        explained: { headSha: head, ...(snapshot.meta.baseSha ? { baseSha: snapshot.meta.baseSha } : {}) },
-        allowOlder: options.allowOlder,
-      });
+      const body = explanationArtifactMarkdown(snapshot, { origin: deps.linkOrigin, id: link.id, key: link.key }, { ...(options.stats ? { stats: options.stats } : {}), ...(options.model ? { model: options.model } : {}) });
+      const known = !!artifactOf(await artifacts.load().catch(() => []), pr.repo, pr.number);
+      const result = await deps.publishArtifact({ prUrl, body, explained: { headSha: head }, allowOlder: options.allowOlder, known });
       if (!result.ok) return result;
-      const artifact = { repo: pr.repo, pr: pr.number, number: result.number, url: result.url, headSha: result.headSha, attachedAt: result.attachedAt };
-      // The newest attach is the one remembered for this PR: older links forget theirs.
-      await links
-        .update((list) =>
-          list.map((item) =>
-            item.id === id
-              ? { ...item, artifact }
-              : item.artifact && sameRepo(item.artifact.repo, pr.repo) && item.artifact.pr === pr.number
-                ? (({ artifact: _old, ...rest }) => rest)(item)
-                : item
-          )
-        )
-        .catch(() => {});
+      const record: StoredArtifact = { repo: pr.repo, pr: pr.number, number: result.number, url: result.url, headSha: result.headSha, attachedAt: result.attachedAt, linkId: link.id };
+      // One per PR: the newest attach replaces the one before. Not kept is only a lost "Update" label.
+      await artifacts.update((list) => [...list.filter((item) => !(sameRepo(item.repo, pr.repo) && item.pr === pr.number)), record].slice(-500)).catch(() => {});
       return result;
     },
 
@@ -786,8 +813,7 @@ export function createShareService(deps: {
     async attachedArtifact(prUrl: string): Promise<AttachedArtifact | null> {
       const pr = prOfUrl(prUrl);
       if (!pr) return null;
-      const list = await links.load().catch(() => [] as StoredShareLink[]);
-      const found = list.find((item) => item.artifact && sameRepo(item.artifact.repo, pr.repo) && item.artifact.pr === pr.number)?.artifact;
+      const found = artifactOf(await artifacts.load().catch(() => []), pr.repo, pr.number);
       return found ? { number: found.number, url: found.url, headSha: found.headSha, attachedAt: found.attachedAt } : null;
     },
 
@@ -804,7 +830,7 @@ export function createShareService(deps: {
      * is forgotten too. With `deleteComment`, the PR comment that posted it goes too, after the link; if only that
      * fails, the link stays deleted and the answer says so.
      */
-    async deleteLink(id: string, options: { deleteComment?: boolean } = {}): Promise<{ commentError?: string }> {
+    async deleteLink(id: string, options: { deleteComment?: boolean; deleteArtifact?: boolean } = {}): Promise<{ commentError?: string; artifactError?: string }> {
       // A list the keychain can't open: the link is deleted with the session, and nothing local is changed.
       const local: StoredShareLink[] | null = await links.load().catch((e: unknown) => {
         if (e instanceof SecureStoreLockedError) return null;
@@ -840,18 +866,32 @@ export function createShareService(deps: {
       const deleted = (withComment: boolean) => {
         if (removed) track({ name: 'share_link_deleted', props: { withComment } });
       };
+      // The PR artifact that links here: deleted by number when asked, and then forgotten. Kept, it is remembered, so
+      // the dialog still offers to update it with a new link.
+      let artifactError: string | undefined;
+      const artifact = options.deleteArtifact ? (await artifacts.load().catch(() => [] as StoredArtifact[])).find((item) => item.linkId === id) : undefined;
+      if (artifact) {
+        try {
+          if (!deps.deleteArtifact) throw new Error('GitHub is not available.');
+          await deps.deleteArtifact({ repo: artifact.repo, pr: artifact.pr, number: artifact.number });
+          await artifacts.update((list) => list.filter((item) => !(item.linkId === id && item.number === artifact.number))).catch(() => {});
+        } catch (error) {
+          artifactError = `The link was deleted, but the PR artifact couldn’t be: ${error instanceof Error ? error.message : String(error)}`;
+        }
+      }
+      const withArtifact = artifactError ? { artifactError } : {};
       if (!options.deleteComment || !mine?.comment) {
         deleted(false);
-        return {};
+        return withArtifact;
       }
       try {
         if (!deps.deleteComment) throw new Error('GitHub is not available.');
         await deps.deleteComment(mine.comment);
         deleted(true);
-        return {};
+        return withArtifact;
       } catch (error) {
         deleted(false);
-        return { commentError: `The link was deleted, but the PR comment couldn’t be: ${error instanceof Error ? error.message : String(error)}` };
+        return { ...withArtifact, commentError: `The link was deleted, but the PR comment couldn’t be: ${error instanceof Error ? error.message : String(error)}` };
       }
     },
   };
@@ -876,7 +916,10 @@ export function registerShareLinks(ipcMain: Electron.IpcMain, service: () => Sha
     service().postLinkComment(String(id), String(prUrl), { retry: typeof options === 'object' && options !== null && (options as { retry?: unknown }).retry === true })
   );
   ipcMain.handle('share-link-delete', (_event, id: unknown, options: unknown) =>
-    service().deleteLink(String(id), { deleteComment: typeof options === 'object' && options !== null && (options as { deleteComment?: unknown }).deleteComment === true })
+    service().deleteLink(String(id), {
+      deleteComment: typeof options === 'object' && options !== null && (options as { deleteComment?: unknown }).deleteComment === true,
+      deleteArtifact: typeof options === 'object' && options !== null && (options as { deleteArtifact?: unknown }).deleteArtifact === true,
+    })
   );
   ipcMain.handle('share-attach-artifact', (_event, id: unknown, prUrl: unknown, snapshot: unknown, options: unknown) =>
     service().attachArtifact(String(id), String(prUrl), snapshot, options)

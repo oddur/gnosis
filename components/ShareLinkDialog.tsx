@@ -11,6 +11,7 @@ import { prOfUrl, sameRepo, shareCommentHint } from '../lib/share-comment';
 import type { ReviewGuide } from '../lib/types';
 import { attachHint, attachableHead, type AttachFailure, type AttachedArtifact, type AttachResult, type ArtifactStats } from '../lib/pr-artifact-attach';
 import { GitHubScopePrompt } from './GitHubScopePrompt';
+import { explanationModelLabel } from '../lib/explanation-options';
 import type { AttachOptions, ShareLinkOptions, ShareLinkResult, ShareSignInPrompt, ShareStatus, ShareWebSignIn } from '../src/share-service';
 
 /** The docs on sharing: what gnosis.to stores, and why it asks GitHub who you are. */
@@ -101,7 +102,7 @@ export function ShareLinkDialog({
 }: DeliveryOptions & {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  review: Pick<ReviewGuide, 'prUrl' | 'snapshot' | 'reviewId' | 'changedFiles'>;
+  review: Pick<ReviewGuide, 'prUrl' | 'snapshot' | 'reviewId' | 'changedFiles' | 'generatedWith' | 'explanationOptions'>;
   /** Changes whenever what the snapshot would hold changes. */
   version?: string;
   actions: ShareLinkActions;
@@ -135,6 +136,8 @@ export function ShareLinkDialog({
   const [info, setInfo] = useState<ExplanationExportInfo>();
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<ShareLinkResult>();
+  // What the made link holds (`linkSource`): Attach to PR makes a new link when the explanation changed since.
+  const [createdFrom, setCreatedFrom] = useState<string>();
   const [linkCopied, setLinkCopied] = useState(false);
   const [error, setError] = useState('');
   const [attach, setAttach] = useState<AttachStep>();
@@ -171,6 +174,7 @@ export function ShareLinkDialog({
     cancelFlow();
     setError('');
     setCreated(undefined);
+    setCreatedFrom(undefined);
     setComment(undefined);
     setPostComment(false);
     setConfirmPublic(false);
@@ -320,6 +324,10 @@ export function ShareLinkDialog({
 
   // Only a snapshot of this explanation, version and code: never a stale one.
   const snapshot = built?.key === buildKey ? built.snapshot : undefined;
+  // What a link made now would hold: the explanation, its version and code, and its sections' stable ids.
+  const linkSource = snapshot ? `${buildKey}\u0000${snapshot.sections.map((section) => section.stableId ?? '').join(',')}` : undefined;
+  // The made link, only while it holds what the summary would describe: never a new summary with an old link.
+  const freshLink = created && createdFrom !== undefined && createdFrom === linkSource ? created : undefined;
   const buildError = built?.key === buildKey ? built.error : undefined;
   const answers = new Map(info?.repos.map((answer) => [answer.repo, answer.private]));
   const warnings = info ? sharePrivacyWarnings(repos.map((repo) => ({ repo, private: answers.get(repo) ?? null })), code) : [];
@@ -383,7 +391,8 @@ export function ShareLinkDialog({
     if (!snapshot || !attachAction) return;
     const at = session.current;
     setError('');
-    let link = created;
+    const source = linkSource;
+    let link = freshLink;
     setAttach({ step: 'attaching', making: !link });
     try {
       if (!link) {
@@ -398,10 +407,12 @@ export function ShareLinkDialog({
           return;
         }
         setCreated(link);
+        setCreatedFrom(source);
         setAttach({ step: 'attaching', making: false });
       }
       const stats = changeStats(review.changedFiles);
-      const result = await attachAction(link.id, review.prUrl, snapshot, { allowOlder, ...(stats ? { stats } : {}) });
+      const model = explanationModelLabel(review.generatedWith ?? review.explanationOptions);
+      const result = await attachAction(link.id, review.prUrl, snapshot, { allowOlder, ...(stats ? { stats } : {}), ...(model ? { model } : {}) });
       if (at !== session.current) return;
       if (result.ok) {
         setAttach({ step: 'done', result });
@@ -422,12 +433,15 @@ export function ShareLinkDialog({
     const at = session.current;
     setCreating(true);
     setError('');
+    const source = linkSource;
     try {
       const options = linkOptions(postComment && commentReady);
       const result = await latest.current.create(snapshot, options, repos);
       // Closed from outside meanwhile: kept for the next opening of this explanation, so the link isn't lost.
-      if (at === session.current) setCreated(result);
-      else finished.set(review.reviewId ?? '', { result, postComment: postComment && commentReady });
+      if (at === session.current) {
+        setCreated(result);
+        setCreatedFrom(source);
+      } else finished.set(review.reviewId ?? '', { result, postComment: postComment && commentReady });
       // Only after gnosis.to confirmed the link, and only while this dialog still shows it.
       if (postComment && commentReady && at === session.current) void post(result, at);
     } catch (e) {
@@ -443,7 +457,7 @@ export function ShareLinkDialog({
   if (attach && attachCopy)
     return (
       <Dialog open={open} onOpenChange={(next) => attach.step !== 'attaching' && onOpenChange(next)}>
-        <DialogContent className="share-link-dialog sm:max-w-md" showCloseButton={attach.step !== 'attaching'} data-share-attach-step={attach.step}>
+        <DialogContent className="share-link-dialog sm:max-w-md" showCloseButton={attach.step !== 'attaching'} data-share-attach-step={attach.step} data-share-attach-created={attach.step === 'done' ? String(attach.result.created) : undefined}>
           <DialogHeader>
             <DialogTitle>{attach.step === 'done' ? (attach.result.created ? 'Attached to the PR' : 'Updated the attached explanation') : attachLabel}</DialogTitle>
             <DialogDescription>
@@ -471,7 +485,7 @@ export function ShareLinkDialog({
           )}
           {attach.step === 'confirm' && (
             <p className="explanation-export-hint" data-share-attach-about="">
-              {created
+              {freshLink
                 ? 'It links to the link you made. '
                 : `Gnosis makes the link first, with your choices: code ${code === 'none' ? 'omitted' : 'included'}, ${expiry === 'none' ? 'no expiry' : `expires in ${expiry} days`}. `}
               Only people who turned on GitHub’s Pull Request Artifacts preview see the Artifacts tab.
@@ -641,7 +655,7 @@ export function ShareLinkDialog({
           )}
           <DialogFooter>
             {attachable && attachCopy && (
-              <Button variant="outline" disabled={!snapshot} data-share-attach="" onClick={() => setAttach({ step: 'confirm' })}>
+              <Button variant="outline" disabled={!snapshot} data-share-attach={attachedBefore ? 'update' : 'attach'} onClick={() => setAttach({ step: 'confirm' })}>
                 <Paperclip aria-hidden="true" />
                 {attachLabel}
               </Button>
@@ -877,7 +891,7 @@ export function ShareLinkDialog({
             Cancel
           </Button>
           {signedIn && !prompt && !waiting && attachable && (
-            <Button variant="outline" disabled={!canAttach} data-share-attach="" onClick={() => setAttach({ step: 'confirm' })}>
+            <Button variant="outline" disabled={!canAttach} data-share-attach={attachedBefore ? 'update' : 'attach'} onClick={() => setAttach({ step: 'confirm' })}>
               <Paperclip aria-hidden="true" />
               {attachLabel}
             </Button>

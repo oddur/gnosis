@@ -181,7 +181,7 @@ declare global {
       sharePostComment: (id: string, prUrl: string, options?: { retry?: boolean }) => Promise<{ commentId: number }>;
       shareCommentChoice: (repo: string) => Promise<boolean>;
       saveShareCommentChoice: (repo: string, on: boolean) => Promise<void>;
-      shareDeleteLink: (id: string, options?: { deleteComment?: boolean }) => Promise<{ commentError?: string }>;
+      shareDeleteLink: (id: string, options?: { deleteComment?: boolean; deleteArtifact?: boolean }) => Promise<{ commentError?: string; artifactError?: string }>;
       shareCreateLink: (
         snapshot: unknown,
         options: import('./share-service').ShareLinkOptions,

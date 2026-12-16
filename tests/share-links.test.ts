@@ -813,7 +813,8 @@ void test('a posted comment whose id can’t be kept says so, rather than failin
 void test('Attach to PR writes the summary with this device’s link and key, and remembers the artifact for the PR', async () => {
   const worker = fakeWorker();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
-  const writes: { prUrl: string; body: string; explained: { headSha: string; baseSha?: string }; allowOlder?: boolean }[] = [];
+  const writes: { prUrl: string; body: string; explained: { headSha: string }; allowOlder?: boolean; known?: boolean }[] = [];
+  const deletedArtifacts: { repo: string; pr: number; number: number }[] = [];
   let answer: 'ok' | 'unavailable' = 'ok';
   const service = createShareService({
     client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
@@ -827,10 +828,14 @@ void test('Attach to PR writes the summary with this device’s link and key, an
       worker.clock.now += ms;
       return Promise.resolve();
     },
+    deleteArtifact: (artifact) => {
+      deletedArtifacts.push(artifact);
+      return Promise.resolve();
+    },
     publishArtifact: (input) => {
       writes.push(input);
       if (answer === 'unavailable') return Promise.resolve({ ok: false, code: 'unavailable', message: 'Turn on the preview.' });
-      return Promise.resolve({ ok: true, created: writes.length === 1, number: 3, url: 'https://github.com/klang/engine/pull/121/artifacts/3', headSha: input.explained.headSha, attachedAt: 5 });
+      return Promise.resolve({ ok: true, created: !input.known, number: 3, url: 'https://github.com/klang/engine/pull/121/artifacts/3', headSha: input.explained.headSha, attachedAt: 5 });
     },
   });
   await service.completeSignIn((await service.beginSignIn()).id);
@@ -850,23 +855,80 @@ void test('Attach to PR writes the summary with this device’s link and key, an
   await assert.rejects(service.attachArtifact(made.id, 'https://github.com/klang/engine/pull/7', single, {}), /one PR/);
   await assert.rejects(service.attachArtifact('X00000000000000000000A', prUrl, single, {}), /not on this device/);
   assert.equal(writes.length, 0);
-  const result = await service.attachArtifact(made.id, prUrl, single, { stats: { files: 2, additions: 12, deletions: 2 }, allowOlder: 'yes' });
+  const result = await service.attachArtifact(made.id, prUrl, single, { stats: { files: 2, additions: 12, deletions: 2 }, allowOlder: 'yes', model: 'Claude Opus' });
   assert.equal(result.ok, true);
   assert.equal(writes.length, 1);
   assert.ok(writes[0].body.includes(made.url), 'the full link, key included');
   assert.match(writes[0].body, /2 files changed, \+12 −2/);
   assert.equal(writes[0].explained.headSha, head);
   assert.equal(writes[0].allowOlder, false, 'only a real true allows the older commit');
+  assert.equal(writes[0].known, false, 'no artifact known on this PR yet');
+  assert.match(writes[0].body, /Written with Claude Opus/);
   assert.deepEqual(await service.attachedArtifact(prUrl), { number: 3, url: 'https://github.com/klang/engine/pull/121/artifacts/3', headSha: head, attachedAt: 5 });
-  // An update with a new link moves the memory to it.
+  // An update with a new link: GitHub is told the artifact is known, and the memory moves to the new link.
   const again = await service.createLink(single, {}, ['klang/engine']);
   await service.attachArtifact(again.id, prUrl, single, {});
-  const stored = await service.storedLinks();
-  assert.equal(stored.find((link) => link.id === made.id)?.artifact, undefined);
-  assert.equal(stored.find((link) => link.id === again.id)?.artifact?.number, 3);
+  assert.equal(writes[1].known, true);
+  const rows = (await service.listLinks()).rows;
+  assert.equal(rows.find((row) => row.id === made.id)?.hasArtifact, undefined);
+  assert.equal(rows.find((row) => row.id === again.id)?.hasArtifact, true);
   // A failure is an answer, and the link stays.
   answer = 'unavailable';
   const refused = await service.attachArtifact(again.id, prUrl, single, {});
   assert.deepEqual(refused, { ok: false, code: 'unavailable', message: 'Turn on the preview.' });
   assert.ok((await service.storedLinks()).some((link) => link.id === again.id));
+});
+
+void test('deleting a link with an attached PR artifact: delete it too, or keep it and its memory', async () => {
+  const worker = fakeWorker();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
+  const deletedArtifacts: { repo: string; pr: number; number: number }[] = [];
+  let deleteFails = false;
+  const service = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(dir, 'share-session.enc'),
+    linksFile: path.join(dir, 'share-links.enc'),
+    version: '9.9.9',
+    now: () => worker.clock.now,
+    wait: (ms) => {
+      worker.clock.now += ms;
+      return Promise.resolve();
+    },
+    publishArtifact: (input) => Promise.resolve({ ok: true, created: !input.known, number: 9, url: 'https://github.com/klang/engine/pull/121/artifacts/9', headSha: input.explained.headSha, attachedAt: 5 }),
+    deleteArtifact: (artifact) => {
+      if (deleteFails) return Promise.reject(new Error('GitHub is down'));
+      deletedArtifacts.push(artifact);
+      return Promise.resolve();
+    },
+  });
+  await service.completeSignIn((await service.beginSignIn()).id);
+  const base = exportFixtureReview();
+  const single = await buildExplanationSnapshot(
+    { ...base, headSha: 'a'.repeat(40), snapshot: base.snapshot && { ...base.snapshot, subject: { ...base.snapshot.subject, kind: 'pr', members: [] } } },
+    { code: 'none', gnosisVersion: 'renderer', now: new Date('2026-11-20T12:00:00Z') },
+    renderers
+  );
+  const prUrl = 'https://github.com/klang/engine/pull/121';
+  // Kept: the link goes, the artifact stays, and the dialog can still offer Update.
+  const kept = await service.createLink(single, {}, ['klang/engine']);
+  await service.attachArtifact(kept.id, prUrl, single, {});
+  assert.deepEqual(await service.deleteLink(kept.id, { deleteArtifact: false }), {});
+  assert.deepEqual(deletedArtifacts, []);
+  assert.equal((await service.attachedArtifact(prUrl))?.number, 9, 'remembered after the link is gone');
+  // Deleted too: by number, and forgotten.
+  const gone = await service.createLink(single, {}, ['klang/engine']);
+  await service.attachArtifact(gone.id, prUrl, single, {});
+  assert.deepEqual(await service.deleteLink(gone.id, { deleteArtifact: true }), {});
+  assert.deepEqual(deletedArtifacts, [{ repo: 'klang/engine', pr: 121, number: 9 }]);
+  assert.equal(await service.attachedArtifact(prUrl), null);
+  // A failed artifact delete keeps the link deleted and says so; the artifact is still remembered.
+  const failing = await service.createLink(single, {}, ['klang/engine']);
+  await service.attachArtifact(failing.id, prUrl, single, {});
+  deleteFails = true;
+  const answer = await service.deleteLink(failing.id, { deleteArtifact: true });
+  assert.match(answer.artifactError ?? '', /artifact/);
+  assert.equal(worker.links.has(failing.id), false);
+  assert.equal((await service.attachedArtifact(prUrl))?.number, 9);
 });

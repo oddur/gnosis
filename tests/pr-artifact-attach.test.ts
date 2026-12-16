@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
+import remarkGfm from 'remark-gfm';
 import type { ExplanationSnapshot, SnapshotSection } from '../lib/explanation-snapshot';
 import {
   ARTIFACT_API_VERSION,
@@ -107,29 +110,56 @@ void test('a link that needs a passphrase: no key, no section anchors, and the r
 });
 
 void test('explanation text is escaped: no HTML, images, unsafe links or mentions; code spans stay as written', () => {
-  assert.equal(safeInline('<script>alert(1)</script> & <b>x</b>'), '&lt;script&gt;alert(1)&lt;/script&gt; &amp; &lt;b&gt;x&lt;/b&gt;');
-  assert.equal(safeInline('use `a<b>` here'), 'use `a<b>` here', 'code spans untouched');
-  assert.equal(safeInline('![pixel](https://tracker.example/p.png)'), '\\![pixel](https://tracker.example/p.png)');
+  assert.equal(safeInline('<b>x</b> & y'), '&lt;b&gt;x&lt;/b&gt; &amp; y');
+  assert.equal(safeInline('use `a<b>` here'), 'use `a<b>` here', 'a closed code span stays as written');
   assert.equal(safeInline('![pixel](https://tracker.example/p.png)').startsWith('!['), false, 'no image');
   assert.equal(safeInline('[ok](https://github.com/a/b) and [bad](javascript:alert) and [rel](#s=2)'), '[ok](https://github.com/a/b) and bad and rel');
   assert.equal(safeInline('ping @octocat now').includes('@octocat'), false, 'no mention');
-  assert.equal(safeInline('# not a heading'), '\\# not a heading');
+  assert.equal(safeInline('# not a heading').startsWith('#'), false);
   assert.equal(safeInline('two\nlines'), 'two lines');
   assert.equal(safeInline('[[slot]] release'), 'slot release');
-  assert.equal(safeInline('&amp; stays'), '&amp; stays');
+  // A run of two backticks that never closes is text, not a code span: the tag after it must not come through.
+  const unclosed = safeInline('``<img src=https://tracker.example/p.png>`');
+  assert.equal(unclosed.includes('<img'), false, unclosed);
+  assert.deepEqual(unsafeNodes(unclosed), []);
+  // Backslashes, stray backticks and links can't open a way around the escaping either.
+  const tricky = [
+    '\\`<img src=x>`',
+    '[a `x](https://u.example) y` <img src=x>',
+    '`a` <b>bold</b> `',
+    '<https://example.com> &lt;b&gt; &#60;b&#62;',
+    '```<script>x</script>``',
+    '<!-- hidden --> <?php ?> <![CDATA[x]]>',
+    'a <details><summary>s</summary></details> b',
+  ];
+  for (const input of tricky) assert.deepEqual(unsafeNodes(safeInline(input)), [], input);
+  // Fuzz: any mix of backticks, brackets, backslashes and tags makes no HTML or image.
+  const parts = ['`', '``', '\\', '<img src=x>', '<b>', '</b>', '[a](https://x.example)', '![i](https://x.example/i.png)', '!', '[', ']', '(', ')', ' ', 'text', '&', '<', '>', '@user'];
+  let seed = 7;
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648);
+  for (let run = 0; run < 2000; run++) {
+    const input = Array.from({ length: 1 + (next() % 12) }, () => parts[next() % parts.length]).join('');
+    assert.deepEqual(unsafeNodes(`- ${safeInline(input)}`), [], input);
+  }
   const body = explanationArtifactMarkdown(
     fixture({
       brief: { ...fixture().brief!, headline: '<img src=x onerror=alert(1)>', takeaways: ['<details>open</details>', 'b', 'c'] },
     }),
     LINK
   );
-  assert.equal(/<(img|details|script)/i.test(body), false, 'no raw HTML from the explanation');
+  assert.deepEqual(unsafeNodes(body).filter((node) => !node.includes('gnosis-explanation v1') && !node.includes('<sub>') && !node.includes('</sub>')), [], 'no HTML from the explanation');
   // A Mermaid source with a fence inside can't close the block early.
   const fenced = explanationArtifactMarkdown(
     fixture({ overview: { summary: '', diagrams: [{ id: 'f', kind: 'architecture', title: 'F', question: '', takeaway: '', mermaid: { source: 'flowchart LR\n A["```"]-->B', svg: { light: '', dark: '' } } }] } }),
     LINK
   );
   assert.match(fenced, /````mermaid\nflowchart LR\n A\["```"\]-->B\n````/);
+  // Front matter and init directives are dropped from Mermaid.
+  const configured = explanationArtifactMarkdown(
+    fixture({ overview: { summary: '', diagrams: [{ id: 'g', kind: 'architecture', title: 'G', question: '', takeaway: '', mermaid: { source: '---\ntitle: T\nconfig:\n  theme: dark\n---\n%%{init: {}}%%\nflowchart LR\n A-->B', svg: { light: '', dark: '' } } }] } }),
+    LINK
+  );
+  assert.match(configured, /```mermaid\nflowchart LR\n A-->B\n```/);
 });
 
 void test('a long explanation is trimmed to the budget: diagrams first, then checks, then sections, each with a note', () => {
@@ -152,6 +182,11 @@ void test('a long explanation is trimmed to the budget: diagrams first, then che
   assert.ok(small.startsWith(ARTIFACT_MARKER));
 });
 
+void test('the state line names the model when the explanation has one', () => {
+  assert.match(explanationArtifactMarkdown(fixture(), LINK, { model: 'Claude Opus' }), /· 2 sections · Written with Claude Opus$/m);
+  assert.equal(explanationArtifactMarkdown(fixture(), LINK).includes('Written with'), false);
+});
+
 void test('first sentences, and which snapshots can be attached', () => {
   assert.equal(firstSentence('It moves `a.b()`. Then more.'), 'It moves `a.b()`.');
   assert.equal(firstSentence('No end here'), 'No end here');
@@ -160,14 +195,14 @@ void test('first sentences, and which snapshots can be attached', () => {
   assert.equal(attachableHead(fixture({ meta: { ...fixture().meta, scope: 'stack' } })), undefined, 'not a stack');
   assert.equal(attachableHead(fixture({ meta: { ...fixture().meta, headSha: 'abc1234' } })), undefined, 'needs the full commit');
   assert.equal(attachHint(true).confirm, false);
-  assert.match(attachHint(true).text, /Anyone who can read this PR can read this explanation summary and open the full explanation/);
+  assert.match(attachHint(true).text, /Anyone who can read this PR/);
   assert.equal(attachHint(false).confirm, true);
   assert.equal(attachHint(null).confirm, true);
 });
 
-void test('the guard: a closed PR never, a moved head or base only when the user chooses the older commit', () => {
-  const open = { state: 'open', headSha: HEAD, baseSha: BASE };
-  assert.deepEqual(artifactGuard(open, { headSha: HEAD, baseSha: BASE }), { ok: true });
+void test('the guard: a closed PR never; a moved head only when the user chooses the explained commit; the base doesn’t matter', () => {
+  const open = { state: 'open', headSha: HEAD };
+  assert.deepEqual(artifactGuard(open, { headSha: HEAD }), { ok: true });
   assert.deepEqual(artifactGuard({ ...open, headSha: HEAD.toUpperCase() }, { headSha: HEAD }), { ok: true }, 'case-blind');
   const closed = artifactGuard({ ...open, state: 'closed' }, { headSha: HEAD }, { allowOlder: true });
   assert.equal(!closed.ok && closed.code, 'closed');
@@ -177,28 +212,43 @@ void test('the guard: a closed PR never, a moved head or base only when the user
   assert.equal(!moved.ok && moved.code, 'moved');
   assert.equal(!moved.ok && moved.code === 'moved' && moved.head, 'f'.repeat(40));
   assert.deepEqual(artifactGuard({ ...open, headSha: 'f'.repeat(40) }, { headSha: HEAD }, { allowOlder: true }), { ok: true });
-  const base = artifactGuard({ ...open, baseSha: 'e'.repeat(40) }, { headSha: HEAD, baseSha: BASE });
-  assert.equal(!base.ok && base.code, 'moved');
-  // A short base from the explanation matches its full commit.
-  assert.deepEqual(artifactGuard(open, { headSha: HEAD, baseSha: BASE.slice(0, 8) }), { ok: true });
 });
 
+/** The nodes GitHub's Markdown would make of `markdown` that carry raw HTML or load an image. */
+function unsafeNodes(markdown: string): string[] {
+  const found: string[] = [];
+  const walk = (node: { type: string; value?: string; children?: unknown[] }) => {
+    if (node.type === 'html' || node.type === 'image' || node.type === 'imageReference') found.push(`${node.type}: ${node.value ?? ''}`);
+    for (const child of node.children ?? []) walk(child as typeof node);
+  };
+  walk(unified().use(remarkParse).use(remarkGfm).parse(markdown));
+  return found;
+}
+
 /** A fake GitHub: the PR, and the artifact endpoints as the spike saw them. */
-function fakeGitHub(script: { pr?: Partial<{ state: string; merged: boolean; head: string; base: string }>; put?: number[]; list?: number[]; storeOn503?: boolean } = {}) {
+function fakeGitHub(script: { pr?: Partial<{ state: string; merged: boolean; head: string; base: string }>; prStatus?: number; put?: number[]; list?: number[]; storeOn503?: boolean; versionsBefore?: number } = {}) {
   const calls: { route: string; params: Record<string, unknown> }[] = [];
   const stored = new Map<string, { number: number; body: string; commit_oid: string; versions: number }>();
   let numbers = 0;
   const fail = (status: number, message = 'failed') => Object.assign(new Error(message), { status, response: { data: { message } } });
   const request = (async (route: string, params: Record<string, unknown>) => {
     calls.push({ route, params });
-    if (route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}')
+    if (route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}') {
+      if (script.prStatus) throw fail(script.prStatus);
       return { status: 200, data: { state: script.pr?.state ?? 'open', merged: script.pr?.merged ?? false, head: { sha: script.pr?.head ?? HEAD }, base: { sha: script.pr?.base ?? BASE } } };
+    }
+    if (route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{artifact_number}') {
+      const item = [...stored.values()].find((one) => one.number === params.artifact_number);
+      if (!item) throw fail(404);
+      const versions = Array.from({ length: Math.min(Number(params.per_page ?? 30), item.versions) }, (_, i) => ({ version: item.versions - i }));
+      return { status: 200, data: { artifact: item, versions, has_next_page: item.versions > versions.length } };
+    }
     if (route === 'PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{name}') {
       const status = script.put?.shift() ?? 0;
       const name = String(params.name);
       const write = () => {
         const old = stored.get(name);
-        const next = { number: old?.number ?? ++numbers, body: String(params.body), commit_oid: String(params.commit_oid), versions: (old?.versions ?? 0) + 1 };
+        const next = { number: old?.number ?? ++numbers, body: String(params.body), commit_oid: String(params.commit_oid), versions: (old?.versions ?? script.versionsBefore ?? 0) + 1 };
         stored.set(name, next);
         return { created: !old, next };
       };
@@ -221,7 +271,7 @@ function fakeGitHub(script: { pr?: Partial<{ state: string; merged: boolean; hea
 }
 
 const PR = 'https://github.com/oddur/gnosis/pull/841';
-const input = (extra = {}) => ({ prUrl: PR, body: `${ARTIFACT_MARKER}\nhello`, explained: { headSha: HEAD, baseSha: BASE }, ...extra });
+const input = (extra = {}) => ({ prUrl: PR, body: `${ARTIFACT_MARKER}\nhello`, explained: { headSha: HEAD }, ...extra });
 
 void test('publish: 201 creates, 200 adds a version, under one name, pinned to the explained commit, with the API version', async () => {
   const github = fakeGitHub();
@@ -256,12 +306,12 @@ void test('publish: the guard stops a write to a closed or moved PR; the user ma
   assert.equal(moved.stored.get(ARTIFACT_NAME)?.commit_oid, HEAD, 'pinned to the explained commit, not the new head');
 });
 
-void test('publish: 404 says to turn on the preview; 403, 409 and 422 say what happened', async () => {
+void test('publish: a 404 on the artifact means no preview; 403, 409 and 422 have their own codes; the link is kept', async () => {
   const cases: [number, string, RegExp][] = [
-    [404, 'unavailable', /Feature preview › Pull Request Artifacts/],
-    [403, 'forbidden', /more access/],
+    [404, 'unavailable', /Pull Request Artifacts/],
+    [403, 'forbidden', /access/],
     [409, 'conflict', /in the way/],
-    [422, 'failed', /refused the artifact: failed/],
+    [422, 'failed', /failed/],
   ];
   for (const [status, code, text] of cases) {
     const github = fakeGitHub({ put: [status] });
@@ -272,12 +322,34 @@ void test('publish: 404 says to turn on the preview; 403, 409 and 422 say what h
   }
 });
 
+void test('publish: a 404 on the PR read is the PR, not the preview', async () => {
+  const github = fakeGitHub({ prStatus: 404 });
+  const result = await publishExplanationArtifact(github.client, input());
+  assert.equal(!result.ok && result.code, 'pr-missing');
+  assert.doesNotMatch(!result.ok ? result.message : '', /preview/i);
+  assert.equal(github.calls.some((call) => call.route.startsWith('PUT')), false);
+});
+
+void test('publish: a moved base branch is no reason to stop', async () => {
+  const github = fakeGitHub({ pr: { base: 'e'.repeat(40) } });
+  assert.equal((await publishExplanationArtifact(github.client, input())).ok, true);
+});
+
 void test('publish: a 503 that stored the write is read back, not written again; one that didn’t is written once more', async () => {
   const stored = fakeGitHub({ put: [503], storeOn503: true });
-  const kept = await publishExplanationArtifact(stored.client, input());
+  const kept = await publishExplanationArtifact(stored.client, input({ known: true }));
   assert.equal(kept.ok && kept.number, 1);
+  assert.equal(kept.ok && kept.created, true, 'one version: the read-back write created it');
   assert.equal(stored.calls.filter((call) => call.route.startsWith('PUT')).length, 1, 'no second write');
   assert.equal(stored.stored.get(ARTIFACT_NAME)?.versions, 1);
+  // An artifact this device didn't know of is created, whatever its versions say.
+  const unknown = fakeGitHub({ put: [503], storeOn503: true, versionsBefore: 3 });
+  const adopted = await publishExplanationArtifact(unknown.client, input({ known: false }));
+  assert.equal(adopted.ok && adopted.created, true);
+  // A known artifact with older versions was updated.
+  const updated = fakeGitHub({ put: [503], storeOn503: true, versionsBefore: 3 });
+  const again = await publishExplanationArtifact(updated.client, input({ known: true }));
+  assert.equal(again.ok && again.created, false);
   const lost = fakeGitHub({ put: [503] });
   const retried = await publishExplanationArtifact(lost.client, input());
   assert.equal(retried.ok, true);

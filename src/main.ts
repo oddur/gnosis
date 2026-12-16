@@ -326,7 +326,7 @@ import { createHeadInvalidation, setPrHeadReporter, type HeadChange, type HeadOb
 import { parseShareSignInLink, prRef, prUrl as deepLinkPrUrl } from '../lib/deep-link';
 import { registerExplanationExport } from './explanation-export';
 import { createShareService, registerShareLinks, type ShareService } from './share-service';
-import { publishExplanationArtifact } from './pr-artifact-publish';
+import { deleteExplanationArtifact, publishExplanationArtifact } from './pr-artifact-publish';
 import { createUsageTracker } from './usage-events';
 import { allowsPlaintextStore } from './secure-json-store';
 import { SHARE_ORIGIN, createShareClient } from '../lib/share-client';
@@ -2690,6 +2690,12 @@ const getShareService = (): ShareService => {
         const token = getResolvedToken();
         if (!token) throw new Error('Sign in to GitHub to attach the explanation.');
         return publishExplanationArtifact(getGitHubClient(token), input);
+      }),
+    deleteArtifact: async (artifact) =>
+      withGitHubPriority('interactive', async () => {
+        const token = getResolvedToken();
+        if (!token) throw new Error('Sign in to GitHub to delete the PR artifact.');
+        await deleteExplanationArtifact(getGitHubClient(token), artifact);
       }),
     track: trackUsage,
   }));

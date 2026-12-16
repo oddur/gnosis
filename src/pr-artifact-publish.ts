@@ -17,13 +17,14 @@ import {
  *
  * 1. Reads the PR again, without the cache, and applies the guard (lib/pr-artifact-attach.ts `artifactGuard`).
  * 2. PUTs the body by name, pinned to the explained commit: 201 created it, 200 added a version.
- * 3. A 503 may still have stored the write, so it reads the artifact back before it writes again, once.
+ * 3. A 503 may still have stored the write, so it reads the artifact back before it writes again, once. A write read
+ *    back counts as created when this device knew of no artifact on the PR (`known`), or the artifact has one version.
  *
  * Every failure is a result, not a throw, so the dialog can say what to do and keep the link.
  */
 export async function publishExplanationArtifact(
   client: Pick<Octokit, 'request'>,
-  input: { prUrl: string; body: string; explained: ArtifactExplained; allowOlder?: boolean },
+  input: { prUrl: string; body: string; explained: ArtifactExplained; allowOlder?: boolean; known?: boolean },
   now: () => number = Date.now
 ): Promise<({ ok: true; created: boolean } & AttachedArtifact) | AttachFailure> {
   const { owner, repo, pullNumber } = parsePrUrl(input.prUrl);
@@ -38,7 +39,7 @@ export async function publishExplanationArtifact(
     attachedAt: now(),
   });
 
-  let pr: { state: string; merged?: boolean | null; head: { sha: string }; base: { sha: string } };
+  let pr: { state: string; merged?: boolean | null; head: { sha: string } };
   try {
     pr = (
       await client.request('GET /repos/{owner}/{repo}/pulls/{pull_number}', {
@@ -49,10 +50,12 @@ export async function publishExplanationArtifact(
       })
     ).data;
   } catch (error) {
+    // A 404 here is the PR, not the artifacts preview.
+    if ((error as { status?: unknown }).status === 404) return { ok: false, code: 'pr-missing', message: ATTACH_MESSAGES.prMissing };
     return failure(error);
   }
   const guard = artifactGuard(
-    { state: pr.state, merged: pr.merged === true, headSha: pr.head.sha, baseSha: pr.base.sha },
+    { state: pr.state, merged: pr.merged === true, headSha: pr.head.sha },
     input.explained,
     { allowOlder: input.allowOlder }
   );
@@ -92,6 +95,24 @@ export async function publishExplanationArtifact(
     return undefined;
   };
 
+  /** Whether the artifact has exactly one version: the read-back write created it. False when that can't be read. */
+  const oneVersion = async (number: number): Promise<boolean> => {
+    try {
+      const response = await client.request('GET /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{artifact_number}', {
+        owner,
+        repo,
+        pull_number: pullNumber,
+        artifact_number: number,
+        per_page: 2,
+        headers: { ...headers, 'cache-control': 'no-cache' },
+      });
+      const data = response.data as { versions?: unknown; has_next_page?: unknown };
+      return Array.isArray(data.versions) && data.versions.length === 1 && data.has_next_page !== true;
+    } catch {
+      return false;
+    }
+  };
+
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const response = await put();
@@ -107,7 +128,7 @@ export async function publishExplanationArtifact(
       } catch {
         stored = undefined;
       }
-      if (stored !== undefined) return done(stored, false);
+      if (stored !== undefined) return done(stored, !input.known || (await oneVersion(stored)));
     }
   }
   return { ok: false, code: 'failed', message: ATTACH_MESSAGES.storage };
@@ -125,4 +146,20 @@ function failure(error: unknown): AttachFailure {
   }
   const text = error instanceof Error ? error.message : String(error);
   return { ok: false, code: 'failed', message: `Gnosis couldn’t attach the explanation: ${text}. Your link still works.` };
+}
+
+/** Deletes a PR artifact by its number (Settings › Shared links, deleting the link it points to). A 404 is gone already. */
+export async function deleteExplanationArtifact(client: Pick<Octokit, 'request'>, artifact: { repo: string; pr: number; number: number }): Promise<void> {
+  const [owner, repo] = artifact.repo.split('/');
+  try {
+    await client.request('DELETE /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{artifact_number}', {
+      owner,
+      repo,
+      pull_number: artifact.pr,
+      artifact_number: artifact.number,
+      headers: { 'x-github-api-version': ARTIFACT_API_VERSION },
+    });
+  } catch (error) {
+    if ((error as { status?: unknown }).status !== 404) throw error;
+  }
 }
