@@ -291,6 +291,9 @@ void test('every GitHub write in the app is in the inventory', () => {
     'src/pr-actions-service.ts: mutation',
     // Applying suggestions (#405): one createCommitOnBranch commit on the head branch, through gitHubWrite('push').
     'src/pr-commit-service.ts: mutation',
+    // Attach to PR: the "Gnosis explanation" artifact. It changes nothing a PR read shows (metadata, signals,
+    // discussion), so it needs no follow-up read; Checks reads artifacts on its own.
+    "src/pr-artifact-publish.ts: 'PUT /repos",
     'src/pr-checks-service.ts: .actions.reRunWorkflow(',
     'src/pr-checks-service.ts: .actions.reRunWorkflowFailedJobs(',
     // Reviewers, assignees, labels and the milestone, from the Summary details column.
