@@ -594,9 +594,6 @@ function createWindow() {
   });
 
   protectExplainerFrames(mainWindow);
-  // Gnosis uses no WebRTC. Untrusted frames (HTML PR artifacts) lose its constructors in the page; as a backstop,
-  // WebRTC in this window gathers no local or public addresses and sends no UDP outside a proxy.
-  mainWindow.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   attachWorkspaceShortcuts(mainWindow);
   attachTerminalZoom(mainWindow);
   attachWindowChrome(mainWindow);

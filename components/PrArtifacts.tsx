@@ -38,22 +38,31 @@ function pinLabel(artifact: PrArtifact, headSha: string) {
 
 /**
  * A PR's artifacts under its checks in the Checks list. Nothing shows when the PR has none, when the preview is off
- * (404), or before the first read. A refused read (403) shows the sign-in scope prompt.
+ * (404), or before the first read. A refused read (403) shows the sign-in scope prompt, once per subject: the first
+ * refused PR gets it (`prompt`), the others a short line.
  */
 export function PrArtifactRows({
   result,
   selected,
   onSelect,
+  prompt = true,
 }: {
   result: PrArtifactsResult | undefined;
   selected?: ArtifactSelection;
   onSelect: (selection: ArtifactSelection) => void;
+  prompt?: boolean;
 }) {
   if (!result || result.state === 'unavailable') return null;
   if (result.state === 'forbidden')
     return (
-      <div className="artifacts-group">
-        <GitHubScopePrompt message={result.message} />
+      <div className="artifacts-group" data-artifacts-forbidden>
+        {prompt ? (
+          <GitHubScopePrompt message={result.message} />
+        ) : (
+          <p className="checks-notice" data-artifacts-note="forbidden">
+            {result.message} See the GitHub access note above.
+          </p>
+        )}
       </div>
     );
   if (!result.artifacts.length && !result.failed && !result.capped) return null;
@@ -62,11 +71,16 @@ export function PrArtifactRows({
       <h3>
         Artifacts <span>{result.artifacts.length}</span>
       </h3>
-      {result.outdated && (
-        <p className="checks-notice" role="status" data-artifacts-note="outdated">
-          These may be out of date: reading them for the latest commit.
-        </p>
-      )}
+      {result.outdated &&
+        (result.refreshFailed ? (
+          <p className="checks-notice" role="status" data-artifacts-note="refresh-failed">
+            Couldn’t refresh artifacts for the latest commit. Refresh to try again.
+          </p>
+        ) : (
+          <p className="checks-notice" role="status" data-artifacts-note="outdated">
+            These may be out of date: reading them for the latest commit.
+          </p>
+        ))}
       {!!result.failed && (
         <p className="checks-notice" data-artifacts-note="failed">
           Some artifacts couldn’t load.{' '}
@@ -194,10 +208,12 @@ export function PrArtifactDetail({
               <Code size={15} aria-hidden="true" /> Source
             </Button>
           </div>
-          <p className="checks-notice">
-            Unlike GitHub’s preview, this preview runs the page’s scripts, in an isolated frame with no access to Gnosis,
-            your GitHub sign-in or the network. Gnosis blocks its web requests, WebRTC and inner frames, so images and
-            data from the web don’t load.
+          <p className="checks-notice" data-artifact-preview-note>
+            Preview shows the page without running its scripts, like GitHub. Images and fonts load only when the page
+            carries them itself. Links don’t open in the preview.{' '}
+            <a href={artifactWebUrl(result.url, artifact.number)} target="_blank" rel="noopener noreferrer">
+              Open on GitHub
+            </a>
           </p>
           {source ? (
             <pre className="artifact-source" tabIndex={0} aria-label="HTML source">

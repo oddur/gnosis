@@ -6,7 +6,6 @@ import { readFileSync } from 'node:fs';
 import {
   ARTIFACT_COMMIT_LABELS,
   artifactCommitStatus,
-  ARTIFACT_FRAME_GUARD,
   ARTIFACT_FRAME_CSP,
   ARTIFACT_FRAME_SANDBOX,
   artifactFrameDocument,
@@ -223,18 +222,17 @@ void test('the IPC target must be a PR URL and a full head commit', () => {
   assert.throws(() => validArtifactsTarget(null));
 });
 
-void test('an HTML artifact runs in an opaque-origin frame under a policy set before its own markup', () => {
-  assert.equal(ARTIFACT_FRAME_SANDBOX, 'allow-scripts', 'Never allow-same-origin, forms, popups or navigation');
-  for (const directive of ["default-src 'none'", "connect-src 'none'", "form-action 'none'", "frame-src 'none'"])
+void test('an HTML artifact shows in a frame that runs no scripts, under a policy set before its own markup', () => {
+  assert.equal(ARTIFACT_FRAME_SANDBOX, '', 'No sandbox tokens: no scripts, same origin, forms, popups or navigation');
+  for (const directive of ["default-src 'none'", "img-src data:", "style-src 'unsafe-inline'", "form-action 'none'"])
     assert.ok(ARTIFACT_FRAME_CSP.includes(directive), directive);
+  assert.ok(!ARTIFACT_FRAME_CSP.includes('script-src'), 'No script source: scripts fall back to none');
   const html = '<!DOCTYPE html><html><head><script>document.write(1)</script></head><body>x</body></html>';
   const document = artifactFrameDocument(html);
   assert.ok(document.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy"'));
   assert.ok(document.indexOf('Content-Security-Policy') < document.indexOf('<script>'));
   assert.ok(document.includes('x-dns-prefetch-control'));
-  assert.ok(document.indexOf(ARTIFACT_FRAME_GUARD) < document.indexOf('document.write'), 'The guard runs before the page');
-  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel'])
-    assert.ok(ARTIFACT_FRAME_GUARD.includes(`'${name}'`), name);
+  assert.equal((document.match(/<script/g) ?? []).length, 1, 'Gnosis adds no script of its own');
   assert.equal((document.match(/<!doctype/gi) ?? []).length, 1, 'The artifact’s own doctype is not repeated');
   assert.ok(artifactFrameDocument('<p>fragment</p>').endsWith('<p>fragment</p>'));
 });
@@ -268,6 +266,24 @@ void test('stale compares with the head Checks shows now, and a list read at ano
   const current = { ...read, headSha: HEAD };
   assert.equal(artifactsAtHead(current, HEAD.toUpperCase()), current, 'A list read at this head is shown as it is');
   assert.deepEqual(artifactsAtHead({ state: 'unavailable', url: URL }, HEAD), { state: 'unavailable', url: URL });
+});
+
+void test('a failed read at the current head says so instead of reading forever', () => {
+  const read = { state: 'ok' as const, url: URL, headSha: EARLIER, artifacts: parsePrArtifacts(list), checkedAt: 1 };
+  const waiting = artifactsAtHead(read, HEAD);
+  assert.equal(waiting?.state === 'ok' && waiting.refreshFailed, undefined);
+  const failed = artifactsAtHead(read, HEAD, HEAD.toUpperCase());
+  assert.equal(failed?.state === 'ok' && failed.outdated && failed.refreshFailed, true);
+  const older = artifactsAtHead(read, HEAD, EARLIER);
+  assert.equal(older?.state === 'ok' && older.refreshFailed, undefined, 'A failure at an older head does not count');
+});
+
+void test('a failed forced read is settled, so it neither repeats nor keeps interactive priority', () => {
+  const reads: ArtifactReads = { heads: new Map(), pending: new Map() };
+  owedArtifactRead(reads, 'a', 'h1', false);
+  const refresh = owedArtifactRead(reads, 'a', 'h1', true);
+  settleArtifactRead(reads, 'a', refresh); // the read failed
+  assert.equal(owedArtifactRead(reads, 'a', 'h1', false), undefined, 'The next run reads without forcing');
 });
 
 void test('a forced read stays owed until a forced read of that PR resolves', () => {

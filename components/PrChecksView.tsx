@@ -148,6 +148,8 @@ export function PrChecksView({
     active
   );
   const artifactResult = artifact && artifacts.values[artifact.url];
+  // One scope prompt per subject: the first PR GitHub refused shows it, the others a short line.
+  const promptUrl = subject.members.find((m) => artifacts.values[m.url]?.state === 'forbidden')?.url;
   const shownArtifact =
     view === 'list' && artifact && artifactResult?.state === 'ok'
       ? artifactResult.artifacts.find((a) => a.number === artifact.number)
@@ -587,6 +589,7 @@ export function PrChecksView({
                     result={artifacts.values[member.url]}
                     selected={shownArtifact && artifact}
                     onSelect={setArtifact}
+                    prompt={member.url === promptUrl}
                   />
                 </section>
               );
@@ -599,7 +602,7 @@ export function PrChecksView({
           role="region"
           hidden={view === 'graph' && !graphDetails}
           className="check-detail"
-          aria-label="Selected check details"
+          aria-label={shownArtifact ? 'Selected artifact' : 'Selected check details'}
           onKeyDown={(event) => {
             if (view === 'graph' && event.key === 'Escape' && !event.defaultPrevented) {
               event.preventDefault();

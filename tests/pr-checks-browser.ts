@@ -453,7 +453,10 @@ void app.whenReady().then(async () => {
     // PR artifacts (GitHub preview) list under the PR's checks and open in the detail pane (components/PrArtifacts.tsx).
     await js(`(()=>{
       window.artifactReads=[];
-      const html='<!doctype html><html><head><title>artifact-fixture</title></head><body><p>Static</p><script>document.body.insertAdjacentHTML("beforeend","<p id=ran>Script ran</p>")</script></body></html>';
+      // Were its script to run, the artifact would tell this page.
+      window.artifactScriptRuns=0;
+      addEventListener('message',e=>{if(e.data==='artifact-script-ran')window.artifactScriptRuns++});
+      const html='<!doctype html><html><head><title>artifact-fixture</title></head><body><p>Static</p><script>parent.postMessage("artifact-script-ran","*");document.body.insertAdjacentHTML("beforeend","<p id=ran>Script ran</p>")</script></body></html>';
       window.electronAPI.getPrArtifacts=async(input,options)=>{
         window.artifactReads.push({url:input.url,force:!!options?.force,user:!!options?.user});
         const artifact=(number,name,type,body,commitOid)=>({number,name,type,body,commitOid,creator:'octocat',updatedBy:'octocat',updatedAt:'2026-12-16T11:24:15Z'});
@@ -492,6 +495,7 @@ void app.whenReady().then(async () => {
     assert.ok(await js("document.querySelector('[data-artifact-detail] [data-artifact-open]')?.href.endsWith('/artifacts/1')"), 'Open on GitHub goes to the artifact');
     assert.ok(await js("!document.querySelector('.check-row:not(.artifact-row)[aria-current=true]')"), 'The chosen artifact, not a check, is current');
     assert.ok(await js("!document.querySelector('[data-artifact-stale-note]')"), 'An artifact pinned to the head is not stale');
+    assert.ok(await js("!!document.querySelector('.check-detail[aria-label=\"Selected artifact\"]')"), 'The pane is named for the artifact');
     await js(`${artifactRow('Old benchmark')}.click()`);
     await wait("document.querySelector('[data-artifact-detail]')?.dataset.artifactDetail==='2'");
     assert.ok(await js("!!document.querySelector('[data-artifact-stale-note]')"));
@@ -499,39 +503,46 @@ void app.whenReady().then(async () => {
     // HTML opens on its source, as on GitHub; the preview is one click away.
     await wait("document.querySelector('[data-artifact-detail]')?.dataset.artifactDetail==='7' && !!document.querySelector('.artifact-source')");
     assert.ok(await js("!document.querySelector('.artifact-frame')"));
+    // Preview shows the page without running its scripts, like GitHub.
+    const preview = { loaded: false };
+    const onFrameLoad = (_event: unknown, isMainFrame: boolean) => {
+      if (!isMainFrame) preview.loaded = true;
+    };
+    win.webContents.on('did-frame-finish-load', onFrameLoad);
     await js(`document.querySelector('[data-artifact-view=preview]').click()`);
     await wait("!!document.querySelector('[data-artifact-detail] iframe.artifact-frame')");
     assert.ok(await js("document.querySelector('[data-artifact-detail] [data-artifact-open]')?.href.endsWith('/artifacts/7')"), 'Artifact numbers can have gaps');
-    assert.equal(await js("document.querySelector('.artifact-frame').getAttribute('sandbox')"), 'allow-scripts', 'Never allow-same-origin');
+    assert.equal(await js("document.querySelector('.artifact-frame').getAttribute('sandbox')"), '', 'No sandbox tokens, so no allow-scripts');
     assert.ok(await js("document.querySelector('.artifact-frame').srcdoc.startsWith('<!doctype html><meta http-equiv=\"Content-Security-Policy\"')"));
-    // The artifact's script runs, in an opaque origin that cannot reach the app.
+    assert.ok(await js("!!document.querySelector('[data-artifact-preview-note]')"), 'The preview says links do not open in it');
     const deadline = Date.now() + 10_000;
-    let frame: Electron.WebFrameMain | undefined;
-    while (!frame && Date.now() < deadline) {
-      for (const candidate of win.webContents.mainFrame.framesInSubtree) {
-        if (candidate === win.webContents.mainFrame) continue;
-        const ran = await candidate
-          .executeJavaScript("document.title==='artifact-fixture' && !!document.getElementById('ran')")
-          .catch(() => false);
-        if (ran) frame = candidate;
-      }
+    while (!preview.loaded && Date.now() < deadline) {
       // timing-ok: poll
-      if (!frame) await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, 50));
     }
-    if (!frame) throw Error('The HTML artifact frame never ran its script. Frames: ' + win.webContents.mainFrame.framesInSubtree.map((f) => f.url).join(', '));
-    assert.equal(await frame.executeJavaScript('origin'), 'null');
-    assert.equal(await frame.executeJavaScript("(()=>{try{return String(parent.document.title)}catch{return 'blocked'}})()"), 'blocked');
-    assert.equal(await frame.executeJavaScript("typeof window.electronAPI"), 'undefined');
-    assert.equal(await frame.executeJavaScript('typeof RTCPeerConnection + typeof webkitRTCPeerConnection + typeof RTCDataChannel'), 'undefinedundefinedundefined', 'WebRTC is gone');
-    // A frame added inside the page would bring WebRTC back in a fresh window: the guard removes it before it loads.
-    await frame.executeJavaScript("document.body.append(Object.assign(document.createElement('iframe'),{srcdoc:'<p>inner</p>'}))");
-    assert.equal(await frame.executeJavaScript('window.length + document.querySelectorAll("iframe").length'), 0, 'Inner frames are removed');
+    win.webContents.off('did-frame-finish-load', onFrameLoad);
+    if (!preview.loaded) throw Error('The HTML preview frame never loaded. Frames: ' + win.webContents.mainFrame.framesInSubtree.map((f) => f.url).join(', '));
+    const frame = win.webContents.mainFrame.framesInSubtree.find((f) => f !== win.webContents.mainFrame && f.url === 'about:srcdoc');
+    assert.ok(frame, 'The preview frame exists');
+    // A frame that may not run scripts refuses even the test's own; a running page would also have messaged us.
+    await assert.rejects(frame.executeJavaScript('1'), /Script not run|not run/i, 'Scripts do not run in the preview');
+    assert.equal(await js('window.artifactScriptRuns'), 0, 'The artifact’s script never ran');
     await capture('artifact-html-light');
     await js(`document.querySelector('[data-artifact-view=source]').click()`);
     await wait("document.querySelector('.artifact-source')?.textContent.includes('<script>')");
     assert.ok(await js("!document.querySelector('.artifact-frame')"));
     await js(`${row('Package')}.click()`);
     await wait("!document.querySelector('.artifact-detail') && document.querySelector('.check-detail-header h2')?.textContent==='Package'");
+    assert.equal(await js('window.artifactScriptRuns'), 0, 'The artifact’s script never ran');
+    // GitHub refuses every member's artifacts: one scope prompt for the stack, a short line for the others.
+    await js(`window.electronAPI.getPrArtifacts=async input=>({state:'forbidden',url:input.url,message:'GitHub did not let Gnosis read this PR’s artifacts.'})`);
+    await js('document.querySelector(\'[aria-label="Refresh checks"]\').click()');
+    await wait("document.querySelectorAll('[data-artifacts-forbidden]').length===document.querySelectorAll('.checks-pr-group').length");
+    assert.equal(await js("document.querySelectorAll('[data-artifacts-forbidden] .github-scope-prompt').length"), 1, 'One scope prompt per subject');
+    assert.equal(
+      await js("document.querySelectorAll('[data-artifacts-note=forbidden]').length"),
+      (await js<number>("document.querySelectorAll('.checks-pr-group').length")) - 1
+    );
     console.log('PR Checks browser checks passed');
     win.destroy();
     app.exit(0);

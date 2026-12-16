@@ -220,7 +220,7 @@ If the PR has artifacts, Checks shows them in the list under **Artifacts**. Gnos
    - **Current commit**: it was made for the PR's latest commit.
    - **Outdated**: it was made for an older commit. It may not describe the latest changes.
    - **No associated commit**: it is for the whole PR.
-3. An HTML artifact opens on its **Source**. Choose **Preview** to see the page. The Gnosis preview runs the page's scripts, but GitHub's preview does not. The scripts run in an isolated frame with no access to Gnosis, to your GitHub sign-in or to the network. Gnosis blocks the page's web requests, WebRTC connections and inner frames. Images and data from the web do not load.
+3. An HTML artifact opens on its **Source**. Choose **Preview** to see the page. The preview shows the page without running its scripts, like GitHub. It shows only what the page contains: images, fonts and styles from the web do not load. Links do not open in the preview. To follow a link, select **Open on GitHub**.
 4. To see the artifact on GitHub, select **Open on GitHub**.
 
 Gnosis reads the artifacts again when you refresh Checks and after a new push. If GitHub cannot send some artifacts, Checks shows the ones that loaded and a link to the PR's artifacts on GitHub. Gnosis shows at most 300 artifacts for a PR.

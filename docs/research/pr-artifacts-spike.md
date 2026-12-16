@@ -144,14 +144,20 @@ The user checked #841 in the browser on 2026-12-16:
 - Markdown artifacts render Mermaid diagrams.
 - The HTML preview shows the static page only. Scripts do not run, so the WebCrypto lines never appeared.
 
-Gnosis differs on the last point: its preview runs scripts, in a frame with no network or app access. It opens HTML on Source, as GitHub does.
+Gnosis matches GitHub: its preview never runs scripts, and HTML opens on Source.
 
 ## The HTML frame in Gnosis
 
-- The frame is `sandbox="allow-scripts"` from `srcdoc`, with an opaque origin, and a CSP that blocks every fetch.
-- CSP does not cover WebRTC. Chromium 146 ignores the CSP `webrtc` directive ("Unrecognized"). A probe showed a page could gather ICE candidates under the CSP alone.
-- A first script removes the WebRTC constructors. A frame nested in the page gets a fresh window with them back, and Electron fires no `will-frame-navigate` for `srcdoc` frames, so the main process cannot stop it. The script removes any inner frame before it loads. If it cannot find the frame (a closed shadow root), it clears the page.
-- Session `webRequest` hooks never see WebRTC traffic. As a backstop, the main window uses `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')`. With it, a probe page gathered no ICE candidates. Gnosis uses no WebRTC itself.
+The preview is an `<iframe sandbox="">` from `srcdoc`: no sandbox tokens, so no scripts, an opaque origin, and no forms, popups or navigation. A CSP meta goes in before the artifact's markup: `default-src 'none'`, inline styles, and images and fonts only from `data:`.
+
+An earlier version ran scripts in an `allow-scripts` frame. Review found that a script guard can't be made sound:
+
+- CSP does not cover WebRTC. Chromium 146 ignores the CSP `webrtc` directive ("Unrecognized").
+- A frame nested in the page gets a fresh window with WebRTC back. Electron fires no `will-frame-navigate` for `srcdoc` frames, and session `webRequest` hooks never see WebRTC traffic.
+- `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')` still allows TURN over TCP.
+- The frame shares the app's privileged renderer process.
+
+So the preview does not run scripts, as on GitHub.
 
 ## Check in the GitHub UI
 

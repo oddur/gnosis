@@ -5,6 +5,8 @@ import type { PrArtifactsResult, PrArtifactsTarget } from './pr-artifacts';
 interface ArtifactsState {
   key: string;
   values: Partial<Record<string, PrArtifactsResult>>;
+  /** The head a read failed at, per PR, until a read of that PR succeeds. */
+  failed: Partial<Record<string, string>>;
 }
 
 /** A forced read still owed for one PR. Only the read it started may clear it. */
@@ -30,7 +32,11 @@ export function owedArtifactRead(reads: ArtifactReads, id: string, headSha: stri
   return reads.pending.get(id);
 }
 
-/** A read resolved. It clears the owed read only if it was the one made for it, not an earlier or later one. */
+/**
+ * A read resolved or failed. It clears the owed read only if it was the one made for it, not an earlier or later one.
+ * A failed forced read is settled too: the next one waits for a Refresh or a new head, instead of repeating on every
+ * render, and a failed Refresh does not leave interactive priority behind.
+ */
 export function settleArtifactRead(reads: ArtifactReads, id: string, owed: PendingRead | undefined) {
   if (owed && reads.pending.get(id) === owed) reads.pending.delete(id);
 }
@@ -46,11 +52,13 @@ export function artifactsIdentity(access: ReturnType<typeof useGitHubAccess>): s
  */
 export function artifactsAtHead(
   value: PrArtifactsResult | undefined,
-  headSha: string
+  headSha: string,
+  failedHead?: string
 ): PrArtifactsResult | undefined {
   if (value?.state !== 'ok') return value;
   const head = headSha.toLowerCase();
-  return value.headSha === head ? value : { ...value, headSha: head, outdated: true };
+  if (value.headSha === head) return value;
+  return { ...value, headSha: head, outdated: true, ...(failedHead?.toLowerCase() === head ? { refreshFailed: true } : {}) };
 }
 
 /**
@@ -63,7 +71,7 @@ export function usePrArtifacts(targets: readonly PrArtifactsTarget[], scope: str
   const identity = artifactsIdentity(useGitHubAccess());
   const key = `${identity}#${scope}`;
   const signature = targets.map((t) => `${t.url}@${t.headSha}`).join('|');
-  const [state, setState] = useState<ArtifactsState>({ key, values: {} });
+  const [state, setState] = useState<ArtifactsState>({ key, values: {}, failed: {} });
   const [nonce, setNonce] = useState(0);
   const handledNonce = useRef(0);
   const reads = useRef<ArtifactReads>({ heads: new Map(), pending: new Map() });
@@ -84,13 +92,25 @@ export function usePrArtifacts(targets: readonly PrArtifactsTarget[], scope: str
         (value) => {
           settleArtifactRead(reads.current, id, owed);
           if (live)
-            setState((current) => ({
-              key,
-              values: { ...(current.key === key ? current.values : {}), [url]: value },
-            }));
+            setState((current) => {
+              const same = current.key === key;
+              const failed = { ...(same ? current.failed : {}) };
+              Reflect.deleteProperty(failed, url);
+              return { key, values: { ...(same ? current.values : {}), [url]: value }, failed };
+            });
         },
         (error: unknown) => {
+          settleArtifactRead(reads.current, id, owed);
           console.warn('[artifacts] Could not read PR artifacts:', error instanceof Error ? error.message : error);
+          if (live)
+            setState((current) => {
+              const same = current.key === key;
+              return {
+                key,
+                values: same ? current.values : {},
+                failed: { ...(same ? current.failed : {}), [url]: headSha },
+              };
+            });
         }
       );
     }
@@ -100,6 +120,7 @@ export function usePrArtifacts(targets: readonly PrArtifactsTarget[], scope: str
   }, [enabled, signature, key, nonce]);
   const values: Partial<Record<string, PrArtifactsResult>> = {};
   if (state.key === key)
-    for (const target of targets) values[target.url] = artifactsAtHead(state.values[target.url], target.headSha);
+    for (const target of targets)
+      values[target.url] = artifactsAtHead(state.values[target.url], target.headSha, state.failed[target.url]);
   return { values, refresh: () => setNonce((n) => n + 1) };
 }

@@ -47,6 +47,8 @@ export type PrArtifactsResult =
       capped?: boolean;
       /** Set in the view: this list was read at an earlier head, and a read at the current head is on its way. */
       outdated?: boolean;
+      /** Set in the view: the read at the current head failed, so the outdated list stays until a Refresh. */
+      refreshFailed?: boolean;
     }
   /** GitHub answered 404: the preview is off for this user, or the API is not there. The feature hides. */
   | { state: 'unavailable'; url: string }
@@ -129,41 +131,22 @@ export function artifactWebUrl(prUrl: string, number: number): string {
 export const artifactTypeLabel = (type: PrArtifactType) => (type === 'embedded_html' ? 'HTML' : 'Markdown');
 
 /**
- * The frame's sandbox. Scripts run, but the document has an opaque origin: no `allow-same-origin`, so it cannot
- * reach the app's DOM, storage or preload. No forms, popups, downloads, modals or top navigation.
+ * The frame's sandbox: no tokens at all. Scripts never run, as in GitHub's own preview, and the document has an
+ * opaque origin. No forms, popups, downloads, modals or navigation.
  */
-export const ARTIFACT_FRAME_SANDBOX = 'allow-scripts';
+export const ARTIFACT_FRAME_SANDBOX = '';
 
 /**
- * The policy every HTML artifact runs under. Inline scripts and styles run. Nothing loads from the network: no
- * fetch, images, fonts, frames or form posts, so the page cannot send what it shows anywhere.
+ * The policy every HTML artifact is shown under: no scripts, inline styles, and images only from `data:` URLs.
+ * Everything else (fetches, images and fonts from the web, frames, objects, form posts) is blocked.
  */
 export const ARTIFACT_FRAME_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
 
 /**
- * Runs first in every HTML artifact, before its own markup. The policy above stops fetches, but not WebRTC, which
- * opens its own connections: this takes the WebRTC constructors away. A nested frame would get a fresh window with
- * them back, so any frame the page adds (in its markup, by script or inside a shadow root) is removed before it can
- * load; if one can't be found, the page is cleared. Electron offers no per-frame WebRTC switch, and its request hooks
- * never see WebRTC traffic. The main window also limits WebRTC to proxied connections (`src/main.ts`).
- */
-export const ARTIFACT_FRAME_GUARD = `(()=>{
-for(const name of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','RTCRtpTransceiver','RTCIceTransport','RTCSctpTransport']){
-try{Object.defineProperty(window,name,{value:undefined,writable:false,configurable:false,enumerable:false})}catch{}}
-const frames='iframe,frame,object,embed,portal,fencedframe';
-const sweep=()=>{
-if(!window.length&&!document.querySelector(frames))return;
-for(const element of document.querySelectorAll(frames))element.remove();
-if(window.length)document.documentElement.replaceChildren(Object.assign(document.createElement('body'),{textContent:'Gnosis stopped this artifact: it tried to open a frame inside its page.'}));
-};
-new MutationObserver(sweep).observe(document,{childList:true,subtree:true});
-})()`;
-
-/**
- * The `srcdoc` for an HTML artifact. The policy and the guard come first, before any of the artifact's own markup, so
- * they cover every script; a later policy can only narrow it. DNS prefetching is off. A light color scheme gives the page an opaque light canvas in a
- * dark window, as on GitHub. A leading doctype is kept first, so the page stays in standards mode.
+ * The `srcdoc` for an HTML artifact. The policy comes first, before any of the artifact's own markup; a later policy
+ * can only narrow it. DNS prefetching is off. A light color scheme gives the page an opaque light canvas in a dark
+ * window, as on GitHub. A leading doctype is kept first, so the page stays in standards mode.
  */
 export function artifactFrameDocument(html: string): string {
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
@@ -174,7 +157,6 @@ export function artifactFrameDocument(html: string): string {
     '<meta name="color-scheme" content="light">' +
     '<meta name="referrer" content="no-referrer">' +
     '<meta http-equiv="x-dns-prefetch-control" content="off">' +
-    `<script>${ARTIFACT_FRAME_GUARD}</script>` +
     rest
   );
 }
