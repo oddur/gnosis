@@ -455,38 +455,53 @@ void app.whenReady().then(async () => {
       window.artifactReads=[];
       const html='<!doctype html><html><head><title>artifact-fixture</title></head><body><p>Static</p><script>document.body.insertAdjacentHTML("beforeend","<p id=ran>Script ran</p>")</script></body></html>';
       window.electronAPI.getPrArtifacts=async(input,options)=>{
-        window.artifactReads.push({url:input.url,force:!!options?.force});
+        window.artifactReads.push({url:input.url,force:!!options?.force,user:!!options?.user});
         const artifact=(number,name,type,body,commitOid)=>({number,name,type,body,commitOid,creator:'octocat',updatedBy:'octocat',updatedAt:'2026-12-16T11:24:15Z'});
-        return {state:'ok',url:input.url,headSha:input.headSha,checkedAt:Date.now(),artifacts:[
+        // Every member also reports one artifact GitHub could not serve (503), so the note shows.
+        return {state:'ok',url:input.url,headSha:input.headSha,checkedAt:Date.now(),failed:1,artifacts:[
           artifact(1,'Coverage report','generic','# Coverage\\n\\n- Lines: 91%\\n- Branches: 84%\\n\\n\`\`\`ts\\nconst covered = true;\\n\`\`\`',input.headSha),
           artifact(2,'Old benchmark','generic','## Benchmark\\n\\nFrom an earlier push.','a'.repeat(40)),
-          artifact(3,'Interactive report','embedded_html',html,null),
+          artifact(7,'Interactive report','embedded_html',html,null),
         ]};
       };
     })()`);
     await js('document.querySelector(\'[aria-label="Refresh checks"]\').click()');
     // A stack lists each member's artifacts under its own checks.
     await wait("document.querySelectorAll('.artifacts-group').length>0 && [...document.querySelectorAll('.artifacts-group')].every(g=>g.querySelectorAll('.artifact-row').length===3)");
-    assert.ok(await js('window.artifactReads.every(r=>r.force)'), 'Refresh checks reads artifacts again, past the cache');
+    assert.ok(await js('window.artifactReads.every(r=>r.force&&r.user)'), 'Refresh checks reads artifacts again, past the cache, as interactive work');
+    assert.ok(
+      await js("[...document.querySelectorAll('.artifacts-group')].every(g=>g.querySelector('[data-artifacts-note=failed] a[data-artifact-open]')?.href.endsWith('/artifacts'))"),
+      'Artifacts that could not load leave a note with the Artifacts tab'
+    );
     assert.deepEqual(
-      await js("[...document.querySelector('.artifacts-group').querySelectorAll('.artifact-row[data-stale]')].map(b=>b.querySelector('strong').textContent)"),
+      await js("[...document.querySelector('.artifacts-group').querySelectorAll('.artifact-row[data-stale]')].map(b=>b.dataset.artifactName)"),
       ['Old benchmark'],
       'Only the artifact pinned to an earlier commit is stale'
     );
+    assert.deepEqual(
+      await js("[...document.querySelector('.artifacts-group').querySelectorAll('[data-artifact-commit]')].map(n=>n.dataset.artifactCommit)"),
+      ['current', 'outdated', 'none'],
+      'Each artifact shows its commit status, as GitHub labels it'
+    );
     const artifactRow = (name: string) =>
-      `[...document.querySelectorAll('.artifact-row')].find(b=>b.querySelector('strong')?.textContent===${JSON.stringify(name)})`;
+      `[...document.querySelectorAll('.artifact-row')].find(b=>b.dataset.artifactName===${JSON.stringify(name)})`;
     await js(`${artifactRow('Coverage report')}.click()`);
-    await wait("document.querySelector('.artifact-detail h2')?.textContent==='Coverage report'");
+    await wait("document.querySelector('[data-artifact-detail]')?.dataset.artifactDetail==='1'");
     assert.equal(await js("document.querySelectorAll('.artifact-detail .markdown-body li').length"), 2, 'Markdown renders');
     assert.ok(await js("!!document.querySelector('.artifact-detail .markdown-body pre')"), 'Code blocks render');
-    assert.ok(await js("[...document.querySelectorAll('.artifact-detail a')].some(a=>a.textContent.includes('Open on GitHub')&&a.href.endsWith('/artifacts'))"));
+    assert.ok(await js("document.querySelector('[data-artifact-detail] [data-artifact-open]')?.href.endsWith('/artifacts/1')"), 'Open on GitHub goes to the artifact');
     assert.ok(await js("!document.querySelector('.check-row:not(.artifact-row)[aria-current=true]')"), 'The chosen artifact, not a check, is current');
-    assert.ok(await js("!document.querySelector('.artifact-detail .checks-update')"), 'An artifact pinned to the head is not stale');
+    assert.ok(await js("!document.querySelector('[data-artifact-stale-note]')"), 'An artifact pinned to the head is not stale');
     await js(`${artifactRow('Old benchmark')}.click()`);
-    await wait("document.querySelector('.artifact-detail h2')?.textContent==='Old benchmark'");
-    assert.ok(await js("document.querySelector('.artifact-detail .checks-update')?.textContent.includes('earlier commit')"));
+    await wait("document.querySelector('[data-artifact-detail]')?.dataset.artifactDetail==='2'");
+    assert.ok(await js("!!document.querySelector('[data-artifact-stale-note]')"));
     await js(`${artifactRow('Interactive report')}.click()`);
-    await wait("!!document.querySelector('.artifact-detail iframe.artifact-frame')");
+    // HTML opens on its source, as on GitHub; the preview is one click away.
+    await wait("document.querySelector('[data-artifact-detail]')?.dataset.artifactDetail==='7' && !!document.querySelector('.artifact-source')");
+    assert.ok(await js("!document.querySelector('.artifact-frame')"));
+    await js(`document.querySelector('[data-artifact-view=preview]').click()`);
+    await wait("!!document.querySelector('[data-artifact-detail] iframe.artifact-frame')");
+    assert.ok(await js("document.querySelector('[data-artifact-detail] [data-artifact-open]')?.href.endsWith('/artifacts/7')"), 'Artifact numbers can have gaps');
     assert.equal(await js("document.querySelector('.artifact-frame').getAttribute('sandbox')"), 'allow-scripts', 'Never allow-same-origin');
     assert.ok(await js("document.querySelector('.artifact-frame').srcdoc.startsWith('<!doctype html><meta http-equiv=\"Content-Security-Policy\"')"));
     // The artifact's script runs, in an opaque origin that cannot reach the app.
@@ -507,8 +522,12 @@ void app.whenReady().then(async () => {
     assert.equal(await frame.executeJavaScript('origin'), 'null');
     assert.equal(await frame.executeJavaScript("(()=>{try{return String(parent.document.title)}catch{return 'blocked'}})()"), 'blocked');
     assert.equal(await frame.executeJavaScript("typeof window.electronAPI"), 'undefined');
+    assert.equal(await frame.executeJavaScript('typeof RTCPeerConnection + typeof webkitRTCPeerConnection + typeof RTCDataChannel'), 'undefinedundefinedundefined', 'WebRTC is gone');
+    // A frame added inside the page would bring WebRTC back in a fresh window: the guard removes it before it loads.
+    await frame.executeJavaScript("document.body.append(Object.assign(document.createElement('iframe'),{srcdoc:'<p>inner</p>'}))");
+    assert.equal(await frame.executeJavaScript('window.length + document.querySelectorAll("iframe").length'), 0, 'Inner frames are removed');
     await capture('artifact-html-light');
-    await click('Source');
+    await js(`document.querySelector('[data-artifact-view=source]').click()`);
     await wait("document.querySelector('.artifact-source')?.textContent.includes('<script>')");
     assert.ok(await js("!document.querySelector('.artifact-frame')"));
     await js(`${row('Package')}.click()`);

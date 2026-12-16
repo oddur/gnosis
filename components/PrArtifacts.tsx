@@ -6,10 +6,14 @@ import { GitHubScopePrompt } from './GitHubScopePrompt';
 import { artifactIcons } from '../lib/interface-icons';
 import { timeAgo } from '../lib/utils';
 import {
+  ARTIFACT_COMMIT_LABELS,
   ARTIFACT_FRAME_SANDBOX,
+  artifactCommitStatus,
+  PR_ARTIFACTS_LIMIT,
   artifactFrameDocument,
   artifactStale,
   artifactTypeLabel,
+  artifactWebUrl,
   artifactsWebUrl,
   type PrArtifact,
   type PrArtifactsResult,
@@ -26,12 +30,10 @@ function ArtifactIcon({ artifact }: { artifact: PrArtifact }) {
   return <Icon size={16} aria-hidden="true" />;
 }
 
-/** The commit an artifact is pinned to, and whether it is the head. */
+/** GitHub's label for the artifact's commit, after the short SHA when it has one. */
 function pinLabel(artifact: PrArtifact, headSha: string) {
-  if (!artifact.commitOid) return 'Not pinned to a commit';
-  return artifactStale(artifact, headSha)
-    ? `${artifact.commitOid.slice(0, 7)} · earlier commit`
-    : `${artifact.commitOid.slice(0, 7)} · latest commit`;
+  const label = ARTIFACT_COMMIT_LABELS[artifactCommitStatus(artifact, headSha)];
+  return artifact.commitOid ? `${artifact.commitOid.slice(0, 7)} · ${label}` : label;
 }
 
 /**
@@ -54,12 +56,34 @@ export function PrArtifactRows({
         <GitHubScopePrompt message={result.message} />
       </div>
     );
-  if (!result.artifacts.length) return null;
+  if (!result.artifacts.length && !result.failed && !result.capped) return null;
   return (
-    <div className="artifacts-group" role="group" aria-label="Artifacts">
+    <div className="artifacts-group" role="group" aria-label="Artifacts" data-artifacts-outdated={result.outdated || undefined}>
       <h3>
         Artifacts <span>{result.artifacts.length}</span>
       </h3>
+      {result.outdated && (
+        <p className="checks-notice" role="status" data-artifacts-note="outdated">
+          These may be out of date: reading them for the latest commit.
+        </p>
+      )}
+      {!!result.failed && (
+        <p className="checks-notice" data-artifacts-note="failed">
+          Some artifacts couldn’t load.{' '}
+          <a href={artifactsWebUrl(result.url)} target="_blank" rel="noopener noreferrer" data-artifact-open>
+            Open on GitHub
+          </a>
+        </p>
+      )}
+      {result.capped && (
+        <p className="checks-notice" data-artifacts-note="capped">
+          Showing the first {PR_ARTIFACTS_LIMIT}.{' '}
+          <a href={artifactsWebUrl(result.url)} target="_blank" rel="noopener noreferrer" data-artifact-open>
+            Open on GitHub
+          </a>{' '}
+          for the rest.
+        </p>
+      )}
       {result.artifacts.map((artifact) => {
         const stale = artifactStale(artifact, result.headSha);
         return (
@@ -67,6 +91,7 @@ export function PrArtifactRows({
             key={artifact.number}
             className="check-row artifact-row"
             data-artifact={artifact.number}
+            data-artifact-name={artifact.name}
             data-stale={stale || undefined}
             aria-current={selected?.url === result.url && selected.number === artifact.number ? 'true' : undefined}
             onClick={() => onSelect({ url: result.url, number: artifact.number })}
@@ -76,7 +101,10 @@ export function PrArtifactRows({
               <strong>{artifact.name}</strong>
               <small>
                 {artifactTypeLabel(artifact.type)}
-                {stale && <span className="artifact-stale"> · Earlier commit</span>}
+                {' · '}
+                <span className={stale ? 'artifact-stale' : undefined} data-artifact-commit={artifactCommitStatus(artifact, result.headSha)}>
+                  {ARTIFACT_COMMIT_LABELS[artifactCommitStatus(artifact, result.headSha)]}
+                </span>
                 {artifact.updatedAt && <> · {timeAgo(artifact.updatedAt)}</>}
               </small>
             </span>
@@ -100,15 +128,16 @@ export function PrArtifactDetail({
   result: Extract<PrArtifactsResult, { state: 'ok' }>;
   member: ReviewMember | undefined;
 }) {
-  const [source, setSource] = useState(false);
+  // Source first, as on GitHub; the preview, which runs scripts, is one click away.
+  const [source, setSource] = useState(true);
   const stale = artifactStale(artifact, result.headSha);
   const author = artifact.creator ?? 'Unknown author';
   return (
     <article className="artifact-detail" data-artifact-detail={artifact.number}>
       {stale && (
-        <div className="checks-update" role="status">
+        <div className="checks-update" role="status" data-artifact-stale-note>
           <p>
-            This artifact is pinned to an earlier commit ({artifact.commitOid?.slice(0, 7)}). It may not describe the
+            Outdated: this artifact is for an earlier commit ({artifact.commitOid?.slice(0, 7)}). It may not describe the
             latest changes.
           </p>
         </div>
@@ -138,7 +167,7 @@ export function PrArtifactDetail({
             )}
           </p>
         </div>
-        <a href={artifactsWebUrl(result.url)} target="_blank" rel="noopener noreferrer">
+        <a href={artifactWebUrl(result.url, artifact.number)} target="_blank" rel="noopener noreferrer" data-artifact-open>
           Open on GitHub <ExternalLink size={13} />
         </a>
       </header>
@@ -146,9 +175,11 @@ export function PrArtifactDetail({
         <Markdown
           className="pr-markdown artifact-markdown"
           headingLevel={3}
+          // Relative links and images resolve at the head Checks shows. A pinned commit is not known to be in the PR:
+          // GitHub accepts any SHA there, so it is only used when it is the head.
           githubSource={{
             repo: member?.headRepo || member?.repo || new URL(result.url).pathname.split('/').slice(1, 3).join('/'),
-            ref: artifact.commitOid ?? result.headSha,
+            ref: result.headSha,
           }}
         >
           {artifact.body}
@@ -156,16 +187,17 @@ export function PrArtifactDetail({
       ) : (
         <>
           <div className="artifact-view-switch" role="group" aria-label="HTML artifact view">
-            <Button size="sm" variant="ghost" aria-pressed={!source} onClick={() => setSource(false)}>
+            <Button size="sm" variant="ghost" aria-pressed={!source} data-artifact-view="preview" onClick={() => setSource(false)}>
               <Eye size={15} aria-hidden="true" /> Preview
             </Button>
-            <Button size="sm" variant="ghost" aria-pressed={source} onClick={() => setSource(true)}>
+            <Button size="sm" variant="ghost" aria-pressed={source} data-artifact-view="source" onClick={() => setSource(true)}>
               <Code size={15} aria-hidden="true" /> Source
             </Button>
           </div>
           <p className="checks-notice">
-            The preview runs the page’s scripts in an isolated frame. It can’t reach Gnosis, your GitHub sign-in or
-            the network, so images and data from the web don’t load.
+            Unlike GitHub’s preview, this preview runs the page’s scripts, in an isolated frame with no access to Gnosis,
+            your GitHub sign-in or the network. Gnosis blocks its web requests, WebRTC and inner frames, so images and
+            data from the web don’t load.
           </p>
           {source ? (
             <pre className="artifact-source" tabIndex={0} aria-label="HTML source">

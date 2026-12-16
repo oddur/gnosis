@@ -594,6 +594,9 @@ function createWindow() {
   });
 
   protectExplainerFrames(mainWindow);
+  // Gnosis uses no WebRTC. Untrusted frames (HTML PR artifacts) lose its constructors in the page; as a backstop,
+  // WebRTC in this window gathers no local or public addresses and sends no UDP outside a proxy.
+  mainWindow.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   attachWorkspaceShortcuts(mainWindow);
   attachTerminalZoom(mainWindow);
   attachWindowChrome(mainWindow);
@@ -7829,12 +7832,14 @@ ipcMain.handle('pr-checks', (_event, input: CheckTarget, options: ChecksOptions 
     return value && withCachedCheckDetails(client, value);
   }), { automatic });
 });
-// PR artifacts (GitHub preview), read-only in Checks. A push changes the head, and the view then forces a read.
-ipcMain.handle('pr-artifacts', (_event, raw: unknown, options: { force?: boolean } = {}) => {
+// PR artifacts (GitHub preview), read-only in Checks. Only the user's Refresh is interactive. The read when Checks
+// opens is foreground, and the forced read after a push (a new head) is background work.
+ipcMain.handle('pr-artifacts', (_event, raw: unknown, options: { force?: boolean; user?: boolean } = {}) => {
   const input = validArtifactsTarget(raw);
-  const force = options?.force === true;
-  return withGitHubPriority(force ? 'interactive' : 'foreground', () => checkAccount(client => readPrArtifacts(client, input, { force })),
-    { automatic: !force });
+  const force = options?.force === true, user = options?.user === true;
+  const priority = user ? 'interactive' : force ? 'background' : 'foreground';
+  return withGitHubPriority(priority, () => checkAccount(client => readPrArtifacts(client, input, { force })),
+    { automatic: !user });
 });
 // A prediction warms the graph the Checks graph view opens on: the PR (or stack member) with failing checks, else
 // the first, and its preferred run (failed, then running), with that run's jobs and workflow definitions. Light

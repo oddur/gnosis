@@ -623,7 +623,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('workflow-graph', input, options),
   getPrChecks: (target: CheckTarget, options?: ChecksOptions): Promise<PrChecks | undefined> =>
     ipcRenderer.invoke('pr-checks', target, options),
-  getPrArtifacts: (target: PrArtifactsTarget, options?: { force?: boolean }): Promise<PrArtifactsResult> =>
+  getPrArtifacts: (target: PrArtifactsTarget, options?: { force?: boolean; user?: boolean }): Promise<PrArtifactsResult> =>
     ipcRenderer.invoke('pr-artifacts', target, options),
   getCachedCheckDetails: (target: CheckSelection): Promise<CheckDetails | undefined> =>
     ipcRenderer.invoke('cached-check-details', target),

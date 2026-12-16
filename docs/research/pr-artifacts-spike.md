@@ -56,7 +56,8 @@ A list item, and the `artifact` field of the detail response:
 
 - `commit_oid` is `null` for an artifact with no commit.
 - In the list, both timestamps describe the selected version, not the artifact. After a PATCH, `created_at` was the time of the PATCH.
-- There is no `html_url`. The PR's Artifacts tab is `https://github.com/{o}/{r}/pull/{n}/artifacts`. Without a session, github.com redirects that URL to the PR page.
+- There is no `html_url`. The PR's Artifacts tab is `https://github.com/{o}/{r}/pull/{n}/artifacts`. Each artifact has its own page at `…/pull/{n}/artifacts/{number}`. Numbers can have gaps. Without a session, github.com redirects these URLs to the PR page.
+- The creator can be a bot, for example `Copilot` or `github-actions[bot]`.
 - A detail `versions` item is `{ version, name, body, commit_oid, actor, created_at }`.
 
 A real list response is in `tests/fixtures/pr-artifacts-list.json`.
@@ -134,9 +135,27 @@ Lessons for a writer (later steps):
 - **Webhooks or events.** I did not find an event for a new artifact. Gnosis reads again after a push or a refresh.
 - **GraphQL.** There is no GraphQL field. Each PR needs one REST call (or more pages).
 
+## What the GitHub UI does
+
+The user checked #841 in the browser on 2026-12-16:
+
+- Each artifact has a commit chip: **Current commit**, **Outdated** (with "N commits behind" in the detail header) or **No associated commit**. Gnosis uses the same three labels. It does not count the commits behind yet.
+- Outdated artifacts are marked, not hidden.
+- Markdown artifacts render Mermaid diagrams.
+- The HTML preview shows the static page only. Scripts do not run, so the WebCrypto lines never appeared.
+
+Gnosis differs on the last point: its preview runs scripts, in a frame with no network or app access. It opens HTML on Source, as GitHub does.
+
+## The HTML frame in Gnosis
+
+- The frame is `sandbox="allow-scripts"` from `srcdoc`, with an opaque origin, and a CSP that blocks every fetch.
+- CSP does not cover WebRTC. Chromium 146 ignores the CSP `webrtc` directive ("Unrecognized"). A probe showed a page could gather ICE candidates under the CSP alone.
+- A first script removes the WebRTC constructors. A frame nested in the page gets a fresh window with them back, and Electron fires no `will-frame-navigate` for `srcdoc` frames, so the main process cannot stop it. The script removes any inner frame before it loads. If it cannot find the frame (a closed shadow root), it clears the page.
+- Session `webRequest` hooks never see WebRTC traffic. As a backstop, the main window uses `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')`. With it, a probe page gathered no ICE candidates. Gnosis uses no WebRTC itself.
+
 ## Check in the GitHub UI
 
-Somebody with the preview on must do this check in a browser. Open https://github.com/oddur/gnosis/pull/841 and the **Artifacts** tab.
+The checklist I gave for the UI check: Open https://github.com/oddur/gnosis/pull/841 and the **Artifacts** tab.
 
 1. Are there three artifacts: `spike-markdown-pinned`, `spike-markdown-unpinned` and `spike-html`?
 2. Does `spike-markdown-pinned` show the heading, the list, the code block and a drawn Mermaid diagram (not Mermaid source)?
