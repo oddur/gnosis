@@ -341,7 +341,7 @@ void app.whenReady().then(async () => {
     await shareWait("document.querySelector('[data-share-attach-go]')?.disabled===false", 'confirmed');
     await dj("document.querySelector('[data-share-attach-go]').click()");
     await shareWait("document.querySelector('[data-share-attach-step]')?.dataset.shareAttachStep==='done'", 'updated');
-    assert.match(await dj<string>('document.querySelector(".share-link-dialog h2, .share-link-dialog [data-slot=dialog-title]")?.textContent ?? ""'), /Updated/);
+    assert.match(await dj<string>("document.querySelector('[data-share-attach-step]').textContent"), /Updated the attached explanation/);
 
     // Settings › Shared links (components/SharedLinksSettings.tsx): each link with its title and views, Copy link for a
     // link whose key is here, "Link key not on this device" for one whose key isn't, and Delete after a confirmation.

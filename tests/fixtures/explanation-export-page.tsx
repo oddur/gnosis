@@ -51,12 +51,12 @@ const params = new URLSearchParams(location.search);
 const parity = params.get('fixture') === 'parity';
 const brief = params.get('fixture') === 'brief';
 const fixtureReview = parity ? exportParityFixtureReview() : brief ? { ...exportFixtureReview(), brief: fixtureBrief() } : exportFixtureReview();
-// `&attach`: one PR at a full commit, as Attach to PR needs (a stack is never attached).
+// `&attach`: one PR (the stack's second) at a full commit, as Attach to PR needs (a stack is never attached).
 const review = params.has('attach')
   ? {
       ...fixtureReview,
       headSha: '4f2c9e1a7b3d5f604f2c9e1a7b3d5f604f2c9e1a',
-      snapshot: fixtureReview.snapshot && { ...fixtureReview.snapshot, subject: { ...fixtureReview.snapshot.subject, kind: 'pr' as const, members: [] } },
+      snapshot: fixtureReview.snapshot && { ...fixtureReview.snapshot, subject: { ...fixtureReview.snapshot.subject, kind: 'pr' as const, members: fixtureReview.snapshot.subject.members.slice(-1) } },
     }
   : fixtureReview;
 if (params.has('cant-tell')) {
