@@ -5,7 +5,7 @@ import { changelogReleases, getReleases, releasesUrl, type Release } from './rel
  * "Preview" tag and a "Get the preview build" link to the newest pre-release. When those features reach a stable
  * release, set it back to false.
  */
-export const SHOW_PREVIEW = true;
+export const SHOW_PREVIEW = false;
 
 export type Platform = 'mac' | 'windows' | 'linux';
 
@@ -65,7 +65,7 @@ export const brewCommand = 'brew tap oddur/gnosis && brew install --cask gnosis'
  * The release that the homepage's "New in …" line names (components/ReleaseCallout.astro). For the next release,
  * change this value and the highlights in that component.
  */
-export const highlightsVersion = '0.44';
+export const highlightsVersion = '0.45';
 
 /**
  * The "See what's new" link. The changelog page gives each release it shows the id of its tag (pages/changelog.astro),

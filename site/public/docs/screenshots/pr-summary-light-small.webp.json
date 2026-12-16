@@ -1,7 +1,7 @@
 {
-  "prompt": "Origin: actual Gnosis application captured from commit 12a7f33 by scripts/capture-docs-screenshots.mjs, recipe \"pr-summary\" in the light theme, from tests/fixtures/workbench.html?pr-summary&checks (as tests/pr-changes-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 960px wide with sharp, WebP quality 86. No generated imagery.",
-  "createdAt": "2026-12-12T21:34:04.614Z",
-  "commit": "12a7f338d990db591ef9b501144c83b92a308dd6",
+  "prompt": "Origin: actual Gnosis application captured from commit ffad7ba by scripts/capture-docs-screenshots.mjs, recipe \"pr-summary\" in the light theme, from tests/fixtures/workbench.html?pr-summary&checks (as tests/pr-changes-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 960px wide with sharp, WebP quality 86. No generated imagery.",
+  "createdAt": "2026-12-15T23:10:59.008Z",
+  "commit": "ffad7ba833955bfd8cf6549e9056656592534880",
   "recipe": "pr-summary",
   "theme": "light",
   "fixture": "tests/fixtures/workbench.html?pr-summary&checks",

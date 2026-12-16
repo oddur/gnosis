@@ -20,7 +20,7 @@ These choices apply to all diffs.
 
 <DocShot
   name="quiet-changes"
-  alt="A diff in which formatting-only lines are collapsed into one quiet row, between two changed lines that stay visible."
+  alt="A diff in which formatting-only lines are collapsed into one Formatting only row. The changed lines below it stay visible."
   caption="Quiet changes: formatting-only lines collapsed."
 />
 
@@ -32,15 +32,15 @@ These choices apply to all diffs.
 
 ## See where a change is
 
-Each hunk header shows a breadcrumb of the code around the hunk, for example `impl StoreBridge › fn save`. A long breadcrumb shows only the two innermost parts. Point at it to see the file name.
+Each hunk header shows a breadcrumb of the code around the hunk, for example `impl StoreBridge › fn save`. If the breadcrumb is too long for the header, Gnosis replaces the outer parts with "…". Point at it to see the file name.
 
 <DocShot
   name="breadcrumbs"
-  alt="The breadcrumb in a diff hunk header. It shows a class name, then a method name."
+  alt="The breadcrumb in a diff hunk header. It shows a namespace, a class, a method and a function."
   caption="Breadcrumbs: the class and function that a hunk is in."
 />
 
-The breadcrumb at the top of the page is different. It shows the PR, the tab and the file. Select a part to go there. Some parts have a menu, where you can choose a different item.
+The breadcrumb in the PR title row is different. It shows the PR, the tab and the file. Select a part to go there. Some parts have a menu, where you can choose a different item.
 
 The outline lists the functions and classes that each file changes. Each one is marked as added, modified or removed, and has its own Viewed tick. To show or hide the outline, use the outline button.
 

@@ -7,12 +7,12 @@
       "fixture": "workbench.html?ftue",
       "suite": "tests/onboarding-setup-browser.ts",
       "steps": [
-        "wait text:Set up review queue",
-        "click text:Set up review queue",
+        "wait .getting-started-guide",
+        "click .getting-started-guide",
         "wait .setup-dialog"
       ],
-      "ready": "js:!!document.querySelector('.setup-dialog .setup-body > fieldset:not([hidden])')",
-      "note": "First run: Set up review queue opens the wizard on its first step, the queue goals."
+      "ready": "js:!!document.querySelector('.workspace-setup[data-setup-step=goals] .setup-body > fieldset[data-active]')",
+      "note": "First run: Set up workspace opens the wizard on its first step, the queue goals."
     },
     {
       "name": "ai-tools",
@@ -102,8 +102,8 @@
       "fixture": "workbench.html?pr-summary",
       "suite": "tests/pr-changes-browser.ts",
       "scene": "changesSplit",
-      "ready": "js:document.querySelector('[data-workspace-active=true] .pr-changes')?.dataset.diffLayout==='split' && !!document.querySelector('.commit-stream-row[data-file=\"src/worker.ts\"] .changes-diff')",
-      "note": "Open Changes, pick src/worker.ts, press s for the split layout."
+      "ready": "js:document.querySelector('[data-workspace-active=true] .pr-changes')?.dataset.diffLayout==='split' && ((r,t)=>r.top>=t.top-1&&r.top<t.top+t.height/2)(document.querySelector('.commit-stream-row[data-file=\"src/worker.ts\"]').getBoundingClientRect(),document.querySelector('.commit-diff-stream').getBoundingClientRect())",
+      "note": "Open Changes, pick src/worker.ts, scroll it into the top half of the stream and press d for the split layout."
     },
     {
       "name": "review-with-v",
@@ -248,6 +248,8 @@
       "suite": "tests/explanation-options-browser.ts",
       "steps": [
         "wait .explanation-setup-dialog",
+        "click .explanation-settings details summary",
+        "wait .explanation-setup-dialog .explanation-focused-setting input",
         "click .explanation-setup-dialog .explanation-focused-setting input"
       ],
       "ready": ".explanation-setup-dialog .explanation-focused-setting input:checked",
@@ -325,7 +327,7 @@
       "title": "Open a public PR, compare local changes or try a sample review",
       "fixture": "workbench.html?ftue",
       "suite": "tests/onboarding-browser.ts",
-      "ready": "js:!!document.querySelector('.getting-started-actions') && document.querySelectorAll('.sample-row').length===4 && !!document.querySelector('.getting-started-guide')",
+      "ready": "js:!!document.querySelector('.getting-started-actions') && document.querySelectorAll('.sample-row').length===5 && !!document.querySelector('.getting-started-guide')",
       "note": "First launch, signed out, with the read-only sample reviews."
     },
     {

@@ -254,8 +254,21 @@ export const scenes: Record<string, Scene> = {
     await openPr(c);
     await prTab(c, 'Changes');
     await openFile(c, 'worker.ts', 'src/worker.ts');
-    await c.js(`document.activeElement?.blur()`);
-    await c.step('key s');
+    // Switch to split first: d keeps the top line in place after the switch, which would move a scroll made before it.
+    const stream = `document.querySelector('.commit-diff-stream')`;
+    const row = `document.querySelector('.commit-stream-row[data-file="src/worker.ts"]')`;
+    if ((await c.js<string>(`document.querySelector('.pr-changes').dataset.diffLayout`)) !== 'split')
+      await c.js(`${stream}.dispatchEvent(new KeyboardEvent('keydown',{key:'d',bubbles:true,cancelable:true,composed:true}))`);
+    await c.until(`document.querySelector('.pr-changes').dataset.diffLayout==='split'`, 'the split layout');
+    await c.step('wait settled:diff-stream');
+    // The stream re-measures rows as they render, so scroll again on each check until src/worker.ts stays in view.
+    // It is near the end of the stream, so it can only reach the top half.
+    const inView = `(()=>{const s=${stream};const t=s.getBoundingClientRect();let r=${row}.getBoundingClientRect();if(r.top<t.top-1||r.top>=t.top+t.height/2){s.scrollTop+=r.top-t.top;r=${row}.getBoundingClientRect();}return r.top>=t.top-1&&r.top<t.top+t.height/2})()`;
+    await c.until(inView, 'src/worker.ts in the top half of the stream');
+    await c.until(`!!${row}.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-code][data-deletions]')`, 'the split diff of src/worker.ts');
+    await c.step('wait settled:diff-stream');
+    await c.until(inView, 'src/worker.ts still in the top half of the stream');
+    await c.step('wait settled:diff-stream');
   },
 
   async commits(c) {
