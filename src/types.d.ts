@@ -333,6 +333,8 @@ declare global {
       getCheckHistory?: (input: CheckHistoryRequest) => Promise<CheckHistory>;
       getWorkflowGraph: (input: WorkflowGraphInput, options?: ChecksOptions) => Promise<WorkflowGraph | undefined>;
       getPrChecks: (target: CheckTarget, options?: ChecksOptions) => Promise<PrChecks | undefined>;
+      /** PR artifacts (GitHub preview). Optional: fixtures without it show none. */
+      getPrArtifacts?: (target: import('../lib/pr-artifacts').PrArtifactsTarget, options?: { force?: boolean; user?: boolean }) => Promise<import('../lib/pr-artifacts').PrArtifactsResult>;
       getCachedCheckDetails: (target: CheckSelection) => Promise<CheckDetails | undefined>;
       getCheckDetails: (target: CheckSelection, options?: { force?: boolean }) => Promise<CheckDetails>;
       getCheckLog: (target: CheckSelection) => Promise<CheckLog>;

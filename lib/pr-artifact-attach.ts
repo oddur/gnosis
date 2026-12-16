@@ -1,5 +1,6 @@
 import type { ExplanationSnapshot, SnapshotDiagram } from './explanation-snapshot';
 import { shareLinkUrl } from './share-crypto';
+import { PR_ARTIFACTS_API_VERSION } from './pr-artifacts';
 
 /**
  * Attach to PR (components/ShareLinkDialog.tsx): an explanation's summary as a GitHub pull request artifact, with a link
@@ -13,8 +14,8 @@ import { shareLinkUrl } from './share-crypto';
 
 /** The one name Gnosis writes under. A PUT by name creates it once, then adds a version each time. */
 export const ARTIFACT_NAME = 'Gnosis explanation';
-/** The REST version the artifact endpoints were tried with. */
-export const ARTIFACT_API_VERSION = '2026-03-10';
+/** The REST version the artifact endpoints were tried with, as Checks reads them (lib/pr-artifacts.ts). */
+export const ARTIFACT_API_VERSION = PR_ARTIFACTS_API_VERSION;
 /** The first line of every body: finds Gnosis's artifact whatever its name, and its format. Hidden by GitHub. */
 export const ARTIFACT_MARKER = '<!-- gnosis-explanation v1 -->';
 /**
