@@ -240,6 +240,25 @@ A link on gnosis.to lets a person read the explanation in a browser, without Gno
 - **Post the link as a comment on the PR** is off by default. Gnosis remembers your choice for each repository. Anyone who can read the PR can then read the explanation. For a public repository, you must also select **Post it anyway**. If the comment fails, the link still works, and you can select **Retry**.
 - A link holds up to 10 MB.
 
+### Attach an explanation to the PR
+
+GitHub can show summaries and files on a PR, in the PR's **Artifacts** tab. Gnosis can add a summary of the explanation there, with a link to the full explanation.
+
+1. In the Share explanation dialog, select **Attach to PR**.
+2. Read the confirmation. For a public repository, select **Attach it anyway**.
+3. Select **Attach**. If you did not make a link yet, Gnosis makes one first, with the Code and Expires choices of the dialog.
+4. To see the summary, select **Open on GitHub**.
+
+The summary has the Brief, one line for each section, the Mermaid diagrams, and "What to check". Its name on GitHub is "Gnosis explanation".
+
+**Good to know**
+
+- **Anyone who can read the PR can read the summary and open the full explanation.** The summary on GitHub is not encrypted. Only the full explanation behind the link is encrypted, and the link in the summary contains its key.
+- **Only people who turned on the preview see the Artifacts tab.** On GitHub, the preview is in **Feature preview › Pull Request Artifacts**. If your account does not have the preview, Gnosis tells you, and your link still works.
+- The summary belongs to one commit. If the PR has new commits since the explanation, Gnosis asks before it attaches the summary. GitHub then marks the summary as outdated.
+- After you attach a summary, the dialog shows **Update the attached explanation**. Each update adds a new version on GitHub, with the same name. If the explanation changed since you made the link, Gnosis makes a new link for the update.
+- If the attach fails, your link still works. You can copy it, or post it as a comment on the PR.
+
 ### Privacy of shared links
 
 - **Only the link opens the explanation.** Gnosis encrypts the explanation on your computer. The key is the part of the link after `#`, which browsers do not send to a server. gnosis.to stores only data that it cannot read, and it cannot recover a lost link. The one exception is the preview title and summary, if you turn them on.
@@ -260,6 +279,7 @@ The Gnosis app sends anonymous events when you sign in to gnosis.to, make a link
 
 - Select **Copy link** to copy a link again.
 - Select **Delete** to take a link down. Nobody can open it after that. For a link in a PR comment, Gnosis also offers to delete the comment.
+- For a link in an attached PR summary, Gnosis also offers to delete the summary. If you keep the summary, its link stops working. You can attach a new link to it from the Share explanation dialog.
 - **Sign out** is in this list and in the Share explanation dialog.
 
 ## Export an explanation as HTML

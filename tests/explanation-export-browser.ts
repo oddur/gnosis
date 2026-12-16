@@ -294,6 +294,85 @@ void app.whenReady().then(async () => {
     await dj("document.querySelector('[data-share-comment-confirm]').click()");
     await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'confirmed, Create is ready');
 
+    // Attach to PR (lib/pr-artifact-attach.ts): never for a stack; for one PR, a confirmation that says who can read it,
+    // then the link with the dialog's choices, then the artifact, with a link to it on GitHub.
+    assert.equal(await dj("!!document.querySelector('[data-share-attach]')"), false, 'a stack is not attached');
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&attach`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("document.querySelector('[data-share-attach]')?.disabled===false", 'Attach to PR is offered for one PR');
+    assert.equal(await dj("document.querySelector('[data-share-attach]').dataset.shareAttach"), 'attach', 'nothing attached before');
+    await dj("document.querySelector('[data-share-expiry=\"7\"]').click()");
+    await dj("document.querySelector('[data-share-attach]').click()");
+    await shareWait("document.querySelector('[data-share-attach-step]')?.dataset.shareAttachStep==='confirm'&&!!document.querySelector('[data-share-attach-hint]')", 'the confirmation, private repository');
+    assert.equal(await dj("window.__share.created.length"), 0, 'nothing made before the confirmation');
+    await shareWait("document.querySelector('[data-share-attach-step]')?.dataset.shareAttachStep==='confirm'&&document.querySelector('[data-share-attach-go]')?.disabled===false", 'the confirmation, ready');
+    await dj("document.querySelector('[data-share-attach-go]').click()");
+    await shareWait("document.querySelector('[data-share-attach-step]')?.dataset.shareAttachStep==='done'&&window.__share.attaches.length===1", 'attached');
+    assert.equal(await dj('window.__share.created.length'), 1, 'one link made first');
+    assert.deepEqual(await dj('window.__share.created[0].options'), { expiresInDays: 7, preview: null, comment: false }, 'with the dialog’s choices, no comment');
+    assert.equal(await dj('window.__share.attaches[0].head'), '4f2c9e1a7b3d5f604f2c9e1a7b3d5f604f2c9e1a', 'the explained commit');
+    assert.equal(await dj('window.__share.attaches[0].linkId'), 'L000000000000000000001');
+    assert.equal(await dj("!!document.querySelector('[data-share-url]')"), true, 'the link stays in view');
+    await dj("document.querySelector('[data-share-attach-open]').click()");
+    await shareWait("window.__share.opened.some(url=>url.endsWith('/pull/121/artifacts/4'))", 'Open on GitHub opens the artifact');
+    // The PR moved: the user can attach for the explained commit.
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&attach&attach-moved`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("document.querySelector('[data-share-attach]')?.disabled===false", 'Attach to PR again');
+    await dj("document.querySelector('[data-share-attach]').click()");
+    await shareWait("document.querySelector('[data-share-attach-step]')?.dataset.shareAttachStep==='confirm'&&document.querySelector('[data-share-attach-go]')?.disabled===false", 'the confirmation, ready');
+    await dj("document.querySelector('[data-share-attach-go]').click()");
+    await shareWait("document.querySelector('[data-share-attach-error]')?.dataset.shareAttachError==='moved'&&!!document.querySelector('[data-share-attach-older]')", 'the moved PR, with the choice');
+    await dj("document.querySelector('[data-share-attach-older]').click()");
+    await shareWait("document.querySelector('[data-share-attach-step]')?.dataset.shareAttachStep==='done'&&window.__share.attaches.length===2", 'attached for the explained commit');
+    assert.equal(await dj('window.__share.attaches[1].options.allowOlder'), true);
+    assert.equal(await dj('window.__share.created.length'), 1, 'the same link, not a second one');
+    // No preview on the account: the message says how to turn it on, and the link can still go in a comment.
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&attach&attach-404`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("document.querySelector('[data-share-attach]')?.disabled===false", 'Attach to PR, no preview');
+    await dj("document.querySelector('[data-share-attach]').click()");
+    await shareWait("document.querySelector('[data-share-attach-step]')?.dataset.shareAttachStep==='confirm'&&document.querySelector('[data-share-attach-go]')?.disabled===false", 'the confirmation, ready');
+    await dj("document.querySelector('[data-share-attach-go]').click()");
+    await shareWait("document.querySelector('[data-share-attach-error]')?.dataset.shareAttachError==='unavailable'&&!!document.querySelector('[data-share-url]')", 'the preview message, with the link');
+    await dj("document.querySelector('[data-share-attach-comment]').click()");
+    await shareWait("document.querySelector('[data-share-comment]')?.dataset.shareComment==='posted'&&window.__share.comments.length===1", 'the link posted as a comment instead');
+    // Cancel while attaching: the dialog goes back, and the late answer is dropped.
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&attach&attach-hold`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("document.querySelector('[data-share-attach]')?.disabled===false", 'Attach to PR, held');
+    await dj("document.querySelector('[data-share-attach]').click()");
+    await shareWait("document.querySelector('[data-share-attach-step]')?.dataset.shareAttachStep==='confirm'&&document.querySelector('[data-share-attach-go]')?.disabled===false", 'the confirmation, ready');
+    await dj("document.querySelector('[data-share-attach-go]').click()");
+    await shareWait("document.querySelector('[data-share-attach-step]')?.dataset.shareAttachStep==='attaching'&&window.__share.attaches.length===1&&!!document.querySelector('[data-share-attach-cancel]')", 'attaching, with Cancel');
+    await dj("document.querySelector('[data-share-attach-cancel]').click()");
+    await shareWait("!document.querySelector('[data-share-attach-step]')&&!!document.querySelector('[data-share-done]')", 'back to the made link');
+    await dj('window.__attachRelease()');
+    await shareWait('window.__share.attachesAnswered===1', 'the held answer arrived');
+    assert.equal(await dj("!!document.querySelector('[data-share-attach-step]')"), false, 'the late answer is dropped');
+    // Attached before: the action reads as an update, and a public repository needs "Attach it anyway".
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&attach&attached&public`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("document.querySelector('[data-share-attach]')?.dataset.shareAttach==='update'&&!!document.querySelector('[data-share-attached]')", 'the action is an update');
+    await dj("document.querySelector('[data-share-attach]').click()");
+    await shareWait("!!document.querySelector('[data-share-attach-public]')&&document.querySelector('[data-share-attach-go]')?.disabled===true", 'the public warning holds Update');
+    await dj("document.querySelector('[data-share-attach-confirm]').click()");
+    await shareWait("document.querySelector('[data-share-attach-go]')?.disabled===false", 'confirmed');
+    await shareWait("document.querySelector('[data-share-attach-step]')?.dataset.shareAttachStep==='confirm'&&document.querySelector('[data-share-attach-go]')?.disabled===false", 'the confirmation, ready');
+    await dj("document.querySelector('[data-share-attach-go]').click()");
+    await shareWait("document.querySelector('[data-share-attach-step]')?.dataset.shareAttachStep==='done'", 'updated');
+    assert.equal(await dj("document.querySelector('[data-share-attach-step]').dataset.shareAttachCreated"), 'false', 'an update, not a new artifact');
+    // A link made before the explanation changed is never paired with the new summary: Attach makes a new link.
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&attach`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'ready to make a link');
+    await dj("document.querySelector('[data-share-create]').click()");
+    await shareWait("!!document.querySelector('[data-share-done]')&&window.__share.created.length===1", 'the link is made');
+    await dj('window.__shareBump()');
+    await shareWait("document.documentElement.dataset.shareVersion==='1'", 'the explanation changed');
+    await shareWait("document.querySelector('[data-share-attach]')?.disabled===false", 'Attach to PR from the made link, once rebuilt');
+    await dj("document.querySelector('[data-share-attach]').click()");
+    await shareWait("document.querySelector('[data-share-attach-go]')?.disabled===false", 'the confirmation');
+    await shareWait("document.querySelector('[data-share-attach-step]')?.dataset.shareAttachStep==='confirm'&&document.querySelector('[data-share-attach-go]')?.disabled===false", 'the confirmation, ready');
+    await dj("document.querySelector('[data-share-attach-go]').click()");
+    await shareWait("document.querySelector('[data-share-attach-step]')?.dataset.shareAttachStep==='done'&&window.__share.attaches.length===1", 'attached with a new link');
+    assert.equal(await dj('window.__share.created.length'), 2, 'a second link for the changed explanation');
+    assert.equal(await dj('window.__share.attaches[0].linkId'), 'L000000000000000000002', 'the new link, not the old one');
+
     // Settings › Shared links (components/SharedLinksSettings.tsx): each link with its title and views, Copy link for a
     // link whose key is here, "Link key not on this device" for one whose key isn't, and Delete after a confirmation.
     await loadWorkbenchPage(fixture, `${shareUrl.replace('&share', '')}&shared-links`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
@@ -314,9 +393,15 @@ void app.whenReady().then(async () => {
     // A link posted in a PR comment: Delete offers to delete the comment too, on by default.
     await dj(`${row('L000000000000000000001')}.querySelector('[data-shared-link-delete]').click()`);
     await shareWait(`${row('L000000000000000000001')}?.querySelector('[data-shared-link-delete-comment]')?.checked===true`, 'the comment offer, on');
+    // A link with an attached PR artifact: Delete offers to delete it too; keeping it warns that its link stops working.
+    assert.equal(await dj(`${row('L000000000000000000001')}.querySelector('[data-shared-link-delete-artifact]')?.checked`), true, 'the artifact offer, on');
+    await dj(`${row('L000000000000000000001')}.querySelector('[data-shared-link-delete-artifact]').click()`);
+    await shareWait(`!!${row('L000000000000000000001')}.querySelector('[data-shared-link-artifact-kept]')`, 'keeping the artifact warns');
+    await dj(`${row('L000000000000000000001')}.querySelector('[data-shared-link-delete-artifact]').click()`);
+    await shareWait(`!${row('L000000000000000000001')}.querySelector('[data-shared-link-artifact-kept]')`, 'deleting it too, no warning');
     await dj(`${row('L000000000000000000001')}.querySelector('[data-shared-link-confirm-delete]').click()`);
     await shareWait('window.__shareDeleted.length===2', 'the commented link is deleted');
-    assert.deepEqual(await dj('window.__shareDeleteOptions'), [null, { deleteComment: true }], 'the comment goes too');
+    assert.deepEqual(await dj('window.__shareDeleteOptions'), [null, { deleteComment: true, deleteArtifact: true }], 'the comment and the artifact go too');
     fixture.destroy();
 
     // The exported file, in a session of its own that records every request the page makes.

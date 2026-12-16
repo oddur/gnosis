@@ -35,6 +35,10 @@ import { fixtureBrief } from './explanation-brief';
  * `window.__commentFix()`. `&plaintext` reports the sign-in as kept without keychain encryption, as an unsigned build
  * does. `&hold` keeps Create link waiting until `window.__shareRelease()`; `window.__shareBump()` gives the dialog a new
  * `version`, as a changed explanation does.
+ * `&attach` makes the explanation one PR at a full commit, so the dialog offers Attach to PR; the fake GitHub records
+ * each attach on `window.__share.attaches`. `&attach-moved` answers the first attach that the PR moved, and
+ * `&attach-404` that the account has no artifacts preview, and `&attach-hold` holds the answer until
+ * `window.__attachRelease()`. `&attached` says an artifact was attached before.
  * `?shared-links` shows Settings › Shared links (components/SharedLinksSettings.tsx) with two links, one whose key is
  * not on this device, and one posted in a PR comment; Delete records on `window.__shareDeleted` and its options on
  * `window.__shareDeleteOptions`.
@@ -47,7 +51,15 @@ applyFixtureTheme();
 const params = new URLSearchParams(location.search);
 const parity = params.get('fixture') === 'parity';
 const brief = params.get('fixture') === 'brief';
-const review = parity ? exportParityFixtureReview() : brief ? { ...exportFixtureReview(), brief: fixtureBrief() } : exportFixtureReview();
+const fixtureReview = parity ? exportParityFixtureReview() : brief ? { ...exportFixtureReview(), brief: fixtureBrief() } : exportFixtureReview();
+// `&attach`: one PR (the stack's second) at a full commit, as Attach to PR needs (a stack is never attached).
+const review = params.has('attach')
+  ? {
+      ...fixtureReview,
+      headSha: '4f2c9e1a7b3d5f604f2c9e1a7b3d5f604f2c9e1a',
+      snapshot: fixtureReview.snapshot && { ...fixtureReview.snapshot, subject: { ...fixtureReview.snapshot.subject, kind: 'pr' as const, members: fixtureReview.snapshot.subject.members.slice(-1) } },
+    }
+  : fixtureReview;
 if (params.has('cant-tell')) {
   const finished = params.get('cant-tell') === 'removals';
   review.openPoints = ['Does any caller rely on the old queue limit?'];
@@ -107,6 +119,8 @@ const share: {
   webStarts: number;
   cancelled: string[];
   comments: { linkId: string; prUrl: string }[];
+  attaches: { linkId: string; prUrl: string; head: string | undefined; options: unknown }[];
+  attachesAnswered: number;
 } = {
   signedIn: params.has('signed-in'),
   opened: [],
@@ -115,7 +129,11 @@ const share: {
   webStarts: 0,
   cancelled: [],
   comments: [],
+  attaches: [],
+  attachesAnswered: 0,
 };
+let attachRelease: (() => void) | undefined;
+(window as unknown as { __attachRelease: () => void }).__attachRelease = () => attachRelease?.();
 /** The browser sign-in waiting, as main keeps it: ended by the return, the timeout or a cancel. */
 const webFlows = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
 const fixtureWindow = window as unknown as { __shareReturn: () => void; __shareTimeout: () => void };
@@ -195,12 +213,27 @@ function ShareFixture() {
         create: async (snapshot, options, repos) => {
           share.created.push({ options, repos, title: snapshot.meta.title });
           if (params.has('hold')) await new Promise<void>((resolve) => (release = resolve));
-          return { id: 'L000000000000000000001', url: `https://gnosis.to/e/L000000000000000000001#key=${'k'.repeat(43)}`, expiresAt: null };
+          // A new id for each link: L000000000000000000001, then …02.
+          const id = `L${String(share.created.length).padStart(21, '0')}`;
+          return { id, url: `https://gnosis.to/e/${id}#key=${'k'.repeat(43)}`, expiresAt: null };
         },
         openExternal: (url) => {
           share.opened.push(url);
           return Promise.resolve();
         },
+        attach: async (linkId, prUrl, snapshot, options) => {
+          share.attaches.push({ linkId, prUrl, head: snapshot.meta.headSha, options });
+          // `&attach-hold`: the answer waits for `window.__attachRelease()`, as a slow GitHub would.
+          if (params.has('attach-hold')) await new Promise<void>((resolve) => (attachRelease = resolve));
+          share.attachesAnswered++;
+          if (params.has('attach-404'))
+            return Promise.resolve({ ok: false, code: 'unavailable', message: 'GitHub didn’t find pull request artifacts for your account. Turn on the preview in GitHub’s Feature preview › Pull Request Artifacts, then try again. Your link still works.' });
+          if (params.has('attach-moved') && !(options as { allowOlder?: boolean }).allowOlder)
+            return Promise.resolve({ ok: false, code: 'moved', message: 'The PR has new commits since this explanation (4f2c9e1 → 0123456).', head: '0123456789012345678901234567890123456789' });
+          return Promise.resolve({ ok: true, created: !params.has('attached'), number: 4, url: `${prUrl}/artifacts/4`, headSha: snapshot.meta.headSha ?? '', attachedAt: Date.UTC(2026, 11, 16) });
+        },
+        attached: () =>
+          Promise.resolve(params.has('attached') ? { number: 4, url: `${review.prUrl}/artifacts/4`, headSha: '0'.repeat(40), attachedAt: Date.UTC(2026, 11, 15) } : null),
       }}
     />
   );
@@ -212,7 +245,7 @@ if (root && params.has('shared-links')) {
   const deleteOptions: unknown[] = [];
   (window as unknown as { __shareDeleteOptions: unknown[] }).__shareDeleteOptions = deleteOptions;
   const rows = [
-    { id: 'L000000000000000000001', title: 'Bound work before it reaches the worker', repos: ['klang/engine'], createdAt: Date.UTC(2026, 11, 1), expiresAt: null, expired: false, views: 12, hasKey: true, hasComment: true },
+    { id: 'L000000000000000000001', title: 'Bound work before it reaches the worker', repos: ['klang/engine'], createdAt: Date.UTC(2026, 11, 1), expiresAt: null, expired: false, views: 12, hasKey: true, hasComment: true, hasArtifact: true },
     { id: 'L000000000000000000002', title: 'Untitled link', repos: [], createdAt: Date.UTC(2026, 10, 20), expiresAt: Date.UTC(2026, 11, 20), expired: false, views: 0, hasKey: false, hasComment: false },
   ];
   createRoot(root).render(
