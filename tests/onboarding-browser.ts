@@ -30,7 +30,9 @@ void app.whenReady().then(async () => {
     // Someone who completed setup still gets Getting started's own Set up workspace button.
     await js(`sessionStorage.setItem('fixture-onboarding', JSON.stringify({ completed: true }))`);
     await loadWorkbenchPage(win, url + '?onboarding');
-    await wait("!!document.querySelector('.getting-started-guide[data-setup-action=start]')");
+    await waitFor(win.webContents, "!!document.querySelector('.getting-started-guide[data-setup-action=start]')", {
+      dump: "({saved: sessionStorage.getItem('fixture-onboarding'), start: document.querySelector('.getting-started')?.className ?? null, connect: document.querySelector('.workbench-connect, .getting-started-connected')?.textContent ?? null, dialogs: [...document.querySelectorAll('[role=dialog]')].map(d=>d.className), regions: [...document.querySelectorAll('.setup-resume')].map(r=>r.textContent), main: document.querySelector('main')?.textContent.slice(0, 400) ?? document.body.textContent.slice(0, 400)})",
+    });
     await js(`sessionStorage.removeItem('fixture-onboarding')`);
     await loadWorkbenchPage(win, url + '?onboarding');
     await wait("!!document.querySelector('.workbench-connect') && !!document.querySelector('.getting-started-guide')");
