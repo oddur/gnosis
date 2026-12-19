@@ -21,6 +21,7 @@ import { effortLabels, effortLevels, normalizeEffort, type Effort } from '../lib
 import { githubAvatarUrl, isGitHubLogin } from '../lib/github-profile';
 import { modelLabel as labelForModel, PROVIDERS, type ModelId, type Provider } from '../lib/models';
 import type { HistoryDirection } from '../lib/navigation-history';
+import { savedSetupOffer } from '../lib/onboarding';
 import { isMac, rendererPlatform } from '../lib/platform';
 
 /*
@@ -151,6 +152,7 @@ export function WorkspaceMenu({
   model,
   onSearch,
   onGettingStarted,
+  sampleSetup,
   onWalkthrough,
   onDesktopSetup,
   onSettings,
@@ -160,6 +162,8 @@ export function WorkspaceMenu({
   model?: WorkspaceMenuModel;
   onSearch: () => void;
   onGettingStarted?: () => void;
+  /** Whether the sample guide's last step offers setup, when the page knows. Otherwise the saved setup is read. */
+  sampleSetup?: boolean;
   onWalkthrough?: () => void;
   onDesktopSetup?: () => void;
   onSettings: () => void;
@@ -169,6 +173,20 @@ export function WorkspaceMenu({
   const activity = useContext(ActivityMenuContext);
   const [helpOpen, setHelpOpen] = useState(false);
   const [sampleOpen, setSampleOpen] = useState(false);
+  // The sample guide's last step offers setup only to someone who hasn't completed it; others finish the guide. The
+  // home page knows; elsewhere the saved setup is read, and a failed read offers setup.
+  const [savedSetup, setSavedSetup] = useState(true);
+  const canSetUp = !!onGettingStarted;
+  const readSetup = sampleOpen && canSetUp && sampleSetup === undefined;
+  useEffect(() => {
+    if (!readSetup) return;
+    let alive = true;
+    void savedSetupOffer(window.electronAPI.loadOnboarding).then((offer) => { if (alive) setSavedSetup(offer); });
+    return () => {
+      alive = false;
+      setSavedSetup(true);
+    };
+  }, [readSetup]);
   const trigger = useRef<HTMLButtonElement>(null);
   // Wait for the menu to release focus before opening another surface.
   const pending = useRef<'help' | 'sample'>(undefined);
@@ -356,7 +374,7 @@ export function WorkspaceMenu({
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
         {sampleOpen && (
-          <SampleReviewDialog onSetup={onGettingStarted} onClose={() => setSampleOpen(false)} returnFocus={() => trigger.current?.focus()} />
+          <SampleReviewDialog onSetup={(sampleSetup ?? savedSetup) ? onGettingStarted : undefined} onClose={() => setSampleOpen(false)} returnFocus={() => trigger.current?.focus()} />
         )}
       </div>
     </TitlebarPortal>

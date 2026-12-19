@@ -269,6 +269,23 @@ return define.call(this,target,key,descriptor)};})()`,
     // Applying setup keeps the notifications and menu bar answers, so no prompt follows.
     assert.deepEqual(await desktop(), { notifications: 'completed', menubar: 'completed' });
     assert.equal(await js("!!document.querySelector('[aria-label=\"Notifications setup\"]')"), false);
+    // Setup is complete: the sample guide's last step finishes the guide and never reruns setup.
+    const sample = "document.querySelector('.sample-replay')";
+    await js(chooseWorkspaceMenuItem('[aria-label="Try a sample review"]'));
+    await wait(`!!${sample}?.querySelector('[data-guide-action=start]')`);
+    await js(`${sample}.querySelector('[data-guide-action=start]').click()`);
+    for (let i = 0; i < 8; i++) {
+      const stage = await js<string | undefined>(`${sample}.querySelector('.sample-guide')?.dataset.step`);
+      if (stage === 'complete') break;
+      await js(`${sample}.querySelector('.sample-guide-actions button').click()`);
+      await wait(`${sample}.querySelector('.sample-guide')?.dataset.step!==${JSON.stringify(stage)}`);
+    }
+    await wait(`${sample}.querySelector('.sample-guide')?.dataset.step==='complete'`);
+    assert.equal(await js(`!!${sample}.querySelector('[data-guide-action=setup]')`), false, 'no setup offer after setup is complete');
+    await js(`${sample}.querySelector('[data-guide-action=finish]').click()`);
+    await wait(`!${sample}`);
+    assert.equal(await js("!!document.querySelector('.setup-dialog')"), false, 'finishing the guide leaves setup closed');
+    assert.equal(await js("JSON.parse(sessionStorage.getItem('fixture-onboarding')).completed"), true);
     // Settings › Notifications: help for people who skipped, and the steps again on their own.
     await js("window.electronAPI.loadPreferences().then(p=>window.electronAPI.savePreferences({...p, trayEnabled: true}))");
     await js(chooseWorkspaceMenuItem('[aria-label="Settings"]'));

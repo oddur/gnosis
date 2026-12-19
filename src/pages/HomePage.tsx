@@ -2495,6 +2495,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       } : undefined}
       onSearch={() => commandCenter?.open()}
       onGettingStarted={replayGettingStarted}
+      sampleSetup={onboarding.offerSetup}
       onWalkthrough={() => onboarding.startTour()}
       onDesktopSetup={auth?.authenticated && !prefs?.guestMode ? () => onboarding.startDesktop() : undefined}
       onSettings={() => openSettings()}
@@ -2865,9 +2866,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       <Activity mode={summaryItem || worktree ? 'hidden' : 'visible'}>
         {queueRendered && <div className="workbench-body" onPointerDownCapture={keepQueue} onKeyDownCapture={keepQueue}>
         <main className="workbench-main">
-          {mutedOpen ? <HiddenPrs key="muted" kind="muted" entries={queue.mutedPrs ?? []} now={clock}
+          {mutedOpen ? <HiddenPrs key="muted" kind="muted" queue={queue} entries={queue.mutedPrs ?? []} now={clock}
             busy={muteBusy} error={muteError} onRestore={urls => void changeMutes({ muted: false, urls })} />
-            : snoozedOpen ? <HiddenPrs key="snoozed" kind="snoozed" entries={queue.snoozedPrs ?? []} now={clock}
+            : snoozedOpen ? <HiddenPrs key="snoozed" kind="snoozed" queue={queue} entries={queue.snoozedPrs ?? []} now={clock}
               busy={snoozeBusy} onRestore={urls => void changeSnoozes(urls)} onMute={urls => void changeSnoozes(urls, true)} /> : null}
           {overviewMounted.current && (
             <Activity mode={overviewOpen || triageOpen ? 'visible' : 'hidden'}>
@@ -3228,6 +3229,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   prForm={emptyStart && (inlineUrl || showUrl) ? prForm : null}
                   onSignIn={githubConnection ? () => setAuthOpen(true) : undefined}
                   onSetup={onboarding.ready ? onboarding.start : undefined}
+                  onSampleSetup={onboarding.offerSetup ? onboarding.start : undefined}
                   setupPaused={onboarding.state.paused}
                   githubLogin={auth?.authenticated ? auth.login : null}
                   hasQueueItems={!emptyStart}
@@ -3638,7 +3640,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         desktop={onboarding.state.desktop} onDesktopOutcome={onboarding.desktopOutcome} />}
       {onboarding.desktopOpen && <DesktopSetupDialog platform={rendererPlatform()} state={onboarding.state.desktop}
         onOutcome={onboarding.desktopOutcome} onClose={onboarding.closeDesktop} />}
-      {sampleOpen && <SampleReviewDialog onSetup={onboarding.start} onClose={() => setSampleOpen(false)} returnFocus={() => searchInput.current?.focus()} />}
+      {sampleOpen && <SampleReviewDialog onSetup={onboarding.offerSetup ? onboarding.start : undefined} onClose={() => setSampleOpen(false)} returnFocus={() => searchInput.current?.focus()} />}
       {onboarding.tourOpen && <GuidedTour
         onSample={() => { onboarding.endTour(); setSampleOpen(true); }}
         step={onboarding.state.tourStep ?? 0} stacked={summaryItem?.subject.kind === 'stack'} local={prefs?.guestMode || !auth?.authenticated}

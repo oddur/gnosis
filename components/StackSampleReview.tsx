@@ -145,8 +145,8 @@ export default function StackSampleReview({ onDone, onNext, guideStart, onProgre
   const atFile = view === 'Changes' && path === lookup.path;
   const guideAction = () => {
     if (stage === 'complete') return onSetup
-      ? <Button size="sm" onClick={onSetup}>Set up workspace</Button>
-      : <Button size="sm" onClick={onDone}>Finish guide</Button>;
+      ? <Button size="sm" data-guide-action="setup" onClick={onSetup}>Set up workspace</Button>
+      : <Button size="sm" data-guide-action="finish" onClick={onDone}>Finish guide</Button>;
     if (stage === 1 && view !== 'Overview')
       return <Button size="sm" variant="outline" onClick={() => openTab('Overview')}>Open overview</Button>;
     if (stage === 1 || ((stage === 2 || stage === 3) && view !== 'Explanation'))
@@ -172,7 +172,7 @@ export default function StackSampleReview({ onDone, onNext, guideStart, onProgre
         <div className="example-views" role="group" aria-label="Sample view">
           {views.map(name => <button key={name} ref={view === name ? activeTab : undefined}
             aria-pressed={view === name} onClick={() => openTab(name)}>{name}</button>)}
-          {!stage && <Button size="sm" variant="ghost" onClick={() => {
+          {!stage && <Button size="sm" variant="ghost" data-guide-action="start" onClick={() => {
             setView('Overview');
             setShowNotes(false);
             advance(1);

@@ -596,6 +596,30 @@ void app.whenReady().then(async () => {
     assert.equal(await tabCount(), tabs + 1);
     await firstTab();
 
+    step = 'new-tab-action';
+    // Cmd-click on a row's action opens the place a plain click goes in a background tab: a review lands on Changes.
+    const tabIds = () => js<string[]>("[...document.querySelectorAll('.workspace-tab')].map(t=>t.dataset.tabId)");
+    const beforeAction = await tabIds();
+    await js(`document.querySelector('${P} [data-overview-row-item="next|review|${url('klang/engine', 321)}"] [data-quick-action]').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,button:0,metaKey:true}))`);
+    await wait(`document.querySelectorAll('.workspace-tab').length===${beforeAction.length + 1}`);
+    assert.equal(await js(`getComputedStyle(document.querySelector('${P} .overview')).display !== 'none'`), true, 'the Overview stays in front');
+    const added = (await tabIds()).find((id) => !beforeAction.includes(id));
+    assert.ok(added, 'one new tab');
+    await js(`document.querySelector('.workspace-tab[data-tab-id="${added}"] .workspace-tab-select').click()`);
+    await wait(`!!document.querySelector('${P} ${controls.changes}[aria-selected=true]')`, 400);
+    await firstTab();
+    // A stack's step action (Review first, Open #N) does the same: Cmd-click opens its PR in a background tab.
+    const stepAction = `${P} .morning-stack-head button[data-quick-action][aria-keyshortcuts=A]:not([data-overview-next-step]):not([data-merge-action])`;
+    await wait(`!!document.querySelector('${stepAction}')`);
+    const beforeStep = await tabIds();
+    await js(`document.querySelector('${stepAction}').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,button:0,metaKey:true}))`);
+    await wait(`document.querySelectorAll('.workspace-tab').length===${beforeStep.length + 1}`);
+    assert.equal(await js(`getComputedStyle(document.querySelector('${P} .overview')).display !== 'none'`), true, 'the Overview stays in front');
+    const stepTab = (await tabIds()).find((id) => !beforeStep.includes(id));
+    await js(`document.querySelector('.workspace-tab[data-tab-id="${stepTab}"] .workspace-tab-select').click()`);
+    await wait(`!!document.querySelector('${P} [role=tab][data-pr-tab][aria-selected=true]')`, 400);
+    await firstTab();
+
     step = 'menu';
     // Opening #312 landed on its Conversation page (#418), which reads the PR as Summary did, so its menu has nothing
     // left to mark read.

@@ -64,6 +64,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.sample-change')?.textContent.includes('Finding the old ID')");
     await js("document.querySelector('.sample-change .example-file-bar input').click()");
     await guideStep('complete');
+    assert.equal(await js("!!document.querySelector('.sample-guide [data-guide-action=setup]')"), true, 'setup is not completed: the guide offers it');
     await wait("document.querySelector('.sample-changes [role=status]')?.textContent.includes('1 of 7')");
     await sampleView('Explanation');
     await wait("document.querySelector('.stack-sample .explanation-file-progress')?.textContent.includes('1/7')");
@@ -247,6 +248,12 @@ void app.whenReady().then(async () => {
     await click('Sign in through browser');
     await wait("!document.querySelector('.github-auth-dialog') && !!document.querySelector('.pr-changes-tab[data-state=active] .changes-file-tree')");
     await capture('resumed');
+    // Someone who completed setup still gets Getting started's own Set up workspace button.
+    await js(`sessionStorage.clear(); sessionStorage.setItem('fixture-onboarding', JSON.stringify({ completed: true }))`);
+    await loadWorkbenchPage(win, url + '?onboarding');
+    await waitFor(win.webContents, "!!document.querySelector('.getting-started [data-setup-action=start]')", {
+      dump: "({saved: sessionStorage.getItem('fixture-onboarding'), start: document.querySelector('.getting-started')?.textContent.slice(0, 300) ?? null})",
+    });
 
     console.log(
       'Onboarding checks passed: first value without AI, progressive setup, recovery, provider switch, replay/focus, dismissal, terminology and laptop/zoom layouts.'

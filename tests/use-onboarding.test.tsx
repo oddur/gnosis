@@ -301,3 +301,27 @@ void test('the sample keeps only a valid step and clears it on skip or completio
     storage.window.close();
   }
 });
+
+void test('the sample guide offers setup only once the saved setup shows it is not completed', async () => {
+  const load = deferred<OnboardingState>();
+  const view = await mount([load.promise]);
+  assert.equal(view.hook().offerSetup, true, 'setup is offered until the saved setup has loaded');
+  await React.act(async () => load.resolve({ completed: true, draft: setup.initialSetup(prefs) }));
+  assert.equal(view.hook().offerSetup, false, 'a completed setup finishes the guide instead');
+  await view.unmount();
+  const paused = await mount([Promise.resolve(pausedSetup())]);
+  assert.equal(paused.hook().offerSetup, true);
+  await paused.unmount();
+});
+
+void test('a failed setup load offers setup, and start retries the load', async () => {
+  const failed = deferred<OnboardingState>();
+  const retry = deferred<OnboardingState>();
+  const view = await mount([failed.promise, retry.promise]);
+  await React.act(async () => failed.reject(new Error('disk unavailable')));
+  assert.equal(view.hook().offerSetup, true, 'a failed load offers setup');
+  await React.act(async () => view.hook().start());
+  assert.equal(view.loadCalls(), 2, 'start reads the saved setup again');
+  await React.act(async () => retry.resolve({ completed: true }));
+  await view.unmount();
+});

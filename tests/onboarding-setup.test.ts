@@ -8,6 +8,9 @@ import { examplePatch, exampleReviews, practiceReview } from '../lib/example-rev
 import {
   initialSetup,
   setupPrerequisite,
+  setupMove,
+  offersSetup,
+  savedSetupOffer,
   normalizeSetup,
   setupViews,
   setupPreferences,
@@ -373,4 +376,55 @@ void test('checklist jumps respect GitHub, repository selection and the optional
   assert.equal(setupPrerequisite(draft, null, 'ai'), undefined);
   draft.step = 'ai';
   assert.equal(setupPrerequisite(draft, null, 'finish'), undefined);
+});
+
+void test('going back from Review setup keeps it open once AI is decided', () => {
+  const draft = { ...initialSetup(prefs), local: false, repositories: [] as string[] };
+  draft.step = 'filters';
+  assert.equal(setupPrerequisite(draft, 'reviewer', 'finish'), 'ai', 'AI is not decided yet');
+  // "Set up AI later" or Next from the AI page reaches Review setup, then the user goes back to Queue filters.
+  const decided = normalizeSetup({ ...draft, aiDecided: true });
+  assert.equal(decided.aiDecided, true, 'the decision is saved with the draft');
+  assert.equal(setupPrerequisite(decided, 'reviewer', 'finish'), undefined);
+  const steps = ['goals', 'github', 'repositories', 'filters', 'notifications', 'menubar', 'ai', 'finish'] as const;
+  assert.equal(setupMove(decided, 'reviewer', steps, 'filters', 'finish', { notifications: 'completed', menubar: 'skipped' }).step, 'finish');
+  // Detecting a tool on the AI page sets configureAI, but the user hasn't chosen: going back and jumping to Review
+  // setup returns to the AI page.
+  const detected = { ...setupForInstalledProviders({ ...draft, step: 'ai' as const }, ['claude']), step: 'menubar' as const };
+  assert.equal(detected.configureAI, true);
+  assert.equal(setupPrerequisite(detected, 'reviewer', 'finish'), 'ai');
+  assert.equal(setupMove(detected, 'reviewer', steps, 'menubar', 'finish', { notifications: 'completed', menubar: 'completed' }).step, 'ai');
+  // A replay starts from a fresh draft: AI is asked again.
+  assert.equal(normalizeSetup(initialSetup(prefs)).aiDecided, undefined);
+});
+
+void test('a jump that redirects to the AI page records the desktop steps it passes as skipped', () => {
+  const draft = { ...initialSetup(prefs), local: false, repositories: [] as string[], step: 'filters' as const };
+  const steps = ['goals', 'github', 'repositories', 'filters', 'notifications', 'menubar', 'ai', 'finish'] as const;
+  const jump = setupMove(draft, 'reviewer', steps, 'filters', 'finish');
+  assert.equal(jump.step, 'ai');
+  assert.deepEqual(jump.skipped, ['notifications', 'menubar']);
+  // Answered steps keep their answer.
+  assert.deepEqual(setupMove(draft, 'reviewer', steps, 'filters', 'finish', { notifications: 'completed' }).skipped, ['menubar']);
+  // A redirect back to an earlier page passes nothing.
+  const signedOut = setupMove(draft, null, steps, 'filters', 'finish');
+  assert.equal(signedOut.step, 'github');
+  assert.deepEqual(signedOut.skipped, []);
+  // An ordinary move past them still skips them.
+  assert.deepEqual(setupMove(draft, 'reviewer', steps, 'notifications', 'ai').skipped, ['notifications', 'menubar']);
+  assert.deepEqual(setupMove(draft, 'reviewer', steps, 'ai', 'filters').skipped, []);
+});
+
+void test('a finished sample guide offers setup only to someone who has not completed it', () => {
+  assert.equal(offersSetup({}), true, 'never set up');
+  assert.equal(offersSetup({ paused: true }), true, 'paused setup');
+  assert.equal(offersSetup({ completed: true }), false, 'completed setup');
+  assert.equal(offersSetup({ completed: true, paused: true }), true);
+});
+
+void test('the workspace menu offers setup from the saved setup, and when it cannot read it', async () => {
+  assert.equal(await savedSetupOffer(() => Promise.resolve({ completed: true })), false);
+  assert.equal(await savedSetupOffer(() => Promise.resolve({ paused: true })), true);
+  assert.equal(await savedSetupOffer(() => Promise.reject(new Error('disk unavailable'))), true, 'a failed read offers setup');
+  assert.equal(await savedSetupOffer(undefined), true, 'no reader offers setup');
 });

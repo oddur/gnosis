@@ -26,6 +26,7 @@ import {
   SETUP_GOALS,
   setupSteps,
   setupPrerequisite,
+  setupMove,
   setupViews,
   recommendedSetupModel,
   setupForInstalledProviders,
@@ -36,7 +37,7 @@ import { normalizeQueueFilters } from '../lib/queue-filters';
 import { PROVIDERS, PROVIDER_IDS, type Provider } from '../lib/models';
 import type { QueueItem } from '../lib/workbench';
 import { MenubarSetupItem, NotificationsSetupItem, useSystemSettingsPanes } from './DesktopSetup';
-import { DESKTOP_STEPS, type DesktopOutcome, type DesktopSetupState, type DesktopStep } from '../lib/desktop-setup';
+import { type DesktopOutcome, type DesktopSetupState, type DesktopStep } from '../lib/desktop-setup';
 import { rendererPlatform } from '../lib/platform';
 
 export function OnboardingSetup({
@@ -133,17 +134,11 @@ export function OnboardingSetup({
       setError(failure);
       return;
     }
-    const required = setupPrerequisite(draft, login, step as SetupStep);
-    if (required) {
-      patch({ step: required });
-      return;
-    }
-    // Moving past the notifications or menu bar step without an answer counts as skipping it.
-    const from = steps.indexOf(active), to = steps.indexOf(step as SetupStep);
-    for (const passed of steps.slice(from, Math.max(from, to)))
-      if ((DESKTOP_STEPS as readonly string[]).includes(passed) && !desktop?.[passed as DesktopStep])
-        onDesktopOutcome(passed as DesktopStep, 'skipped');
-    patch({ step: step as SetupStep });
+    // Moving past the notifications or menu bar step without an answer counts as skipping it, also when a
+    // prerequisite (such as the AI page) redirects the move.
+    const { step: next, skipped } = setupMove(draft, login, steps, active, step as SetupStep, desktop);
+    for (const passed of skipped) onDesktopOutcome(passed, 'skipped');
+    patch({ step: next, ...(next === 'finish' && active === 'ai' ? { aiDecided: true } : {}) });
   };
   const skipWarningId = useId();
   const automaticEnabled = draft.autoBriefings || Object.values(draft.repositorySettings ?? {}).some(s => s.autoBriefings === true);
@@ -441,7 +436,7 @@ export function OnboardingSetup({
                       model={draft.model}
                       effort={normalizeEffort(draft.provider, draft.model, draft.effort)}
                       options={modelOptions('explanation')}
-                      onChange={(selection) => patch({ ...selection, configureAI: true })}
+                      onChange={(selection) => patch({ ...selection, configureAI: true, aiDecided: true })}
                     />
                   </div>
                   {!draft.local && (
@@ -471,6 +466,7 @@ export function OnboardingSetup({
                             briefingModel: selection.model,
                             briefingEffort: selection.effort,
                             configureAI: true,
+                            aiDecided: true,
                           })
                         }
                       />
@@ -550,7 +546,7 @@ export function OnboardingSetup({
                 variant="ghost"
                 aria-describedby={automaticEnabled && !draft.local ? skipWarningId : undefined}
                 data-setup-action="skip-ai"
-                onClick={() => patch({ autoBriefings: false, configureAI: false, repositorySettings: Object.fromEntries(Object.entries(draft.repositorySettings ?? {}).map(([repo, settings]) => [repo, settings.autoBriefings === true ? { ...settings, autoBriefings: false } : settings])), step: 'finish' })}
+                onClick={() => patch({ autoBriefings: false, configureAI: false, aiDecided: true, repositorySettings: Object.fromEntries(Object.entries(draft.repositorySettings ?? {}).map(([repo, settings]) => [repo, settings.autoBriefings === true ? { ...settings, autoBriefings: false } : settings])), step: 'finish' })}
               >
                 Set up AI later
               </Button>
