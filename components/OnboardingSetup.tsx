@@ -138,7 +138,7 @@ export function OnboardingSetup({
     // prerequisite (such as the AI page) redirects the move.
     const { step: next, skipped } = setupMove(draft, login, steps, active, step as SetupStep, desktop);
     for (const passed of skipped) onDesktopOutcome(passed, 'skipped');
-    patch({ step: next, ...(next === 'finish' ? { aiDecided: true } : {}) });
+    patch({ step: next, ...(next === 'finish' && active === 'ai' ? { aiDecided: true } : {}) });
   };
   const skipWarningId = useId();
   const automaticEnabled = draft.autoBriefings || Object.values(draft.repositorySettings ?? {}).some(s => s.autoBriefings === true);
@@ -436,7 +436,7 @@ export function OnboardingSetup({
                       model={draft.model}
                       effort={normalizeEffort(draft.provider, draft.model, draft.effort)}
                       options={modelOptions('explanation')}
-                      onChange={(selection) => patch({ ...selection, configureAI: true })}
+                      onChange={(selection) => patch({ ...selection, configureAI: true, aiDecided: true })}
                     />
                   </div>
                   {!draft.local && (
@@ -466,6 +466,7 @@ export function OnboardingSetup({
                             briefingModel: selection.model,
                             briefingEffort: selection.effort,
                             configureAI: true,
+                            aiDecided: true,
                           })
                         }
                       />

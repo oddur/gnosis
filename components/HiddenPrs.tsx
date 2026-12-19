@@ -11,6 +11,8 @@ import { snoozeDeadline, wakesLine, type SnoozedPr } from '../lib/snooze';
 import { openSnoozePicker } from '../lib/snooze-picker';
 import { useVirtualizerSettled } from '../lib/test-settled';
 import { useKeyboardShortcuts } from '../lib/use-keyboard-shortcuts';
+import { tabLink } from '../lib/workspace-links';
+import { useWorkspaceNavigation } from '../lib/workspace-navigation';
 import { timeAgo } from '../lib/utils';
 import { EntryActions, type EntryActionGroups } from './EntryActions';
 import { PrBadge, RepositoryBadge } from './EntityBadge';
@@ -47,6 +49,9 @@ const keyOf = (line: Line) => 'group' in line ? 'group:' + line.group.key : line
 
 export function HiddenPrs({ kind, entries, busy, error, now, onRestore, onMute }: Props) {
   const snoozed = kind === 'snoozed';
+  // A title's click and Cmd-click toggle its selection; middle-click still opens the PR in a new tab.
+  const tabs = useWorkspaceNavigation();
+  const middleClick = (url: string) => tabLink(tabs, { kind: 'home', url }).onAuxClickCapture;
   const restore = snoozed ? 'Unsnooze' : 'Unmute';
   const title = snoozed ? 'Snoozed' : 'Muted PRs';
   const id = useId();
@@ -208,7 +213,7 @@ export function HiddenPrs({ kind, entries, busy, error, now, onRestore, onMute }
           <input type="checkbox" aria-label={`Select ${name}`} checked={selected} disabled={busy} onChange={() => toggle(member.url)} />
           <PrStateIcon pr={member} size={15} />
           <div className="hidden-pr-copy">
-            <button type="button" className="hidden-pr-title" aria-pressed={selected} title={member.title}
+            <button type="button" className="hidden-pr-title" aria-pressed={selected} onAuxClickCapture={middleClick(member.url)} title={member.title}
               disabled={busy} onClick={() => toggle(member.url)}>{member.title}</button>
             <div className="queue-meta">
               {asleep && <RepositoryBadge repo={member.repo} />}

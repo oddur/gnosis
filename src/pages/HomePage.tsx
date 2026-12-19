@@ -2495,6 +2495,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       } : undefined}
       onSearch={() => commandCenter?.open()}
       onGettingStarted={replayGettingStarted}
+      sampleSetup={onboarding.offerSetup}
       onWalkthrough={() => onboarding.startTour()}
       onDesktopSetup={auth?.authenticated && !prefs?.guestMode ? () => onboarding.startDesktop() : undefined}
       onSettings={() => openSettings()}
@@ -3227,7 +3228,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   localMode={localMode}
                   prForm={emptyStart && (inlineUrl || showUrl) ? prForm : null}
                   onSignIn={githubConnection ? () => setAuthOpen(true) : undefined}
-                  onSetup={onboarding.offerSetup ? onboarding.start : undefined}
+                  onSetup={onboarding.ready ? onboarding.start : undefined}
+                  onSampleSetup={onboarding.offerSetup ? onboarding.start : undefined}
                   setupPaused={onboarding.state.paused}
                   githubLogin={auth?.authenticated ? auth.login : null}
                   hasQueueItems={!emptyStart}

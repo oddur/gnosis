@@ -608,6 +608,17 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('.workspace-tab[data-tab-id="${added}"] .workspace-tab-select').click()`);
     await wait(`!!document.querySelector('${P} ${controls.changes}[aria-selected=true]')`, 400);
     await firstTab();
+    // A stack's step action (Review first, Open #N) does the same: Cmd-click opens its PR in a background tab.
+    const stepAction = `${P} .morning-stack-head button[data-quick-action][aria-keyshortcuts=A]:not([data-overview-next-step]):not([data-merge-action])`;
+    await wait(`!!document.querySelector('${stepAction}')`);
+    const beforeStep = await tabIds();
+    await js(`document.querySelector('${stepAction}').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,button:0,metaKey:true}))`);
+    await wait(`document.querySelectorAll('.workspace-tab').length===${beforeStep.length + 1}`);
+    assert.equal(await js(`getComputedStyle(document.querySelector('${P} .overview')).display !== 'none'`), true, 'the Overview stays in front');
+    const stepTab = (await tabIds()).find((id) => !beforeStep.includes(id));
+    await js(`document.querySelector('.workspace-tab[data-tab-id="${stepTab}"] .workspace-tab-select').click()`);
+    await wait(`!!document.querySelector('${P} [role=tab][data-pr-tab][aria-selected=true]')`, 400);
+    await firstTab();
 
     step = 'menu';
     // Opening #312 landed on its Conversation page (#418), which reads the PR as Summary did, so its menu has nothing

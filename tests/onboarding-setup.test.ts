@@ -10,6 +10,7 @@ import {
   setupPrerequisite,
   setupMove,
   offersSetup,
+  savedSetupOffer,
   normalizeSetup,
   setupViews,
   setupPreferences,
@@ -387,8 +388,12 @@ void test('going back from Review setup keeps it open once AI is decided', () =>
   assert.equal(setupPrerequisite(decided, 'reviewer', 'finish'), undefined);
   const steps = ['goals', 'github', 'repositories', 'filters', 'notifications', 'menubar', 'ai', 'finish'] as const;
   assert.equal(setupMove(decided, 'reviewer', steps, 'filters', 'finish', { notifications: 'completed', menubar: 'skipped' }).step, 'finish');
-  // A tool chosen on the AI page decides it too.
-  assert.equal(setupPrerequisite({ ...draft, configureAI: true }, 'reviewer', 'finish'), undefined);
+  // Detecting a tool on the AI page sets configureAI, but the user hasn't chosen: going back and jumping to Review
+  // setup returns to the AI page.
+  const detected = { ...setupForInstalledProviders({ ...draft, step: 'ai' as const }, ['claude']), step: 'menubar' as const };
+  assert.equal(detected.configureAI, true);
+  assert.equal(setupPrerequisite(detected, 'reviewer', 'finish'), 'ai');
+  assert.equal(setupMove(detected, 'reviewer', steps, 'menubar', 'finish', { notifications: 'completed', menubar: 'completed' }).step, 'ai');
   // A replay starts from a fresh draft: AI is asked again.
   assert.equal(normalizeSetup(initialSetup(prefs)).aiDecided, undefined);
 });
@@ -415,4 +420,11 @@ void test('a finished sample guide offers setup only to someone who has not comp
   assert.equal(offersSetup({ paused: true }), true, 'paused setup');
   assert.equal(offersSetup({ completed: true }), false, 'completed setup');
   assert.equal(offersSetup({ completed: true, paused: true }), true);
+});
+
+void test('the workspace menu offers setup from the saved setup, and when it cannot read it', async () => {
+  assert.equal(await savedSetupOffer(() => Promise.resolve({ completed: true })), false);
+  assert.equal(await savedSetupOffer(() => Promise.resolve({ paused: true })), true);
+  assert.equal(await savedSetupOffer(() => Promise.reject(new Error('disk unavailable'))), true, 'a failed read offers setup');
+  assert.equal(await savedSetupOffer(undefined), true, 'no reader offers setup');
 });

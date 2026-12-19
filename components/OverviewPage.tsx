@@ -821,7 +821,7 @@ export function OverviewPage(props: OverviewPageProps) {
       keyDown: onRowKeyDown,
       reveal,
       openItem,
-      link: (target) => tabLink(navigation, () => linkDestination(target, callbacks.current.queue)),
+      link: (target) => tabLink(navigation, target && (() => linkDestination(target, callbacks.current.queue))),
       ...(starrable
         ? {
             star: {
@@ -1524,7 +1524,7 @@ interface RowActions {
   /** Opens a PR that has no row in the lanes, such as a quiet starred PR. */
   openItem: (item: QueueItem, target: DeepLinkTarget) => void;
   /** Cmd-click and middle-click: a new tab at `target`, where a plain click goes, with its tab, thread, check and focus. */
-  link: (target: DeepLinkTarget) => ReturnType<typeof tabLink>;
+  link: (target: DeepLinkTarget | undefined) => ReturnType<typeof tabLink>;
   /** Which PRs are starred, and the queue's star toggle. Absent where stars cannot change. */
   star?: { has: (members: readonly ReviewMember[]) => boolean; busy: boolean; change: (members: readonly ReviewMember[], starred: boolean) => void };
 }
@@ -2200,7 +2200,7 @@ function StackChain({ id, stack, now, open, tabStop, nudged, actions, qualify }:
   ) : step.action === 'merge' && step.row ? (
     <MergeAction row={step.row} actions={actions} caveats={step.caveats} />
   ) : step.action === 'review' && step.row ? (
-    <Button size="xs" variant="outline" {...SHORTCUT} title={`${reviewVerb(step.row)} first · A`} data-pr-link={step.member.url} onClick={() => step.row && actions.open(step.row)}>
+    <Button size="xs" variant="outline" {...SHORTCUT} title={`${reviewVerb(step.row)} first · A`} {...actions.link(step.row.target)} onClick={() => step.row && actions.open(step.row)}>
       {reviewVerb(step.row)}
     </Button>
   ) : step.action === 'nudge' && step.reviewer ? (
@@ -2214,7 +2214,7 @@ function StackChain({ id, stack, now, open, tabStop, nudged, actions, qualify }:
       </Button>
     )
   ) : (
-    <Button size="xs" variant="ghost" {...SHORTCUT} title={`Open #${step.member.number}, ${step.member.title}${step.caveats?.length ? ` (${step.caveats.join(', ')})` : ''} · A`} data-pr-link={step.member.url} onClick={() => actions.open(step.row ?? stack.rows[0], prTarget(step.member.url))}>
+    <Button size="xs" variant="ghost" {...SHORTCUT} title={`Open #${step.member.number}, ${step.member.title}${step.caveats?.length ? ` (${step.caveats.join(', ')})` : ''} · A`} {...actions.link(prTarget(step.member.url))} onClick={() => actions.open(step.row ?? stack.rows[0], prTarget(step.member.url))}>
       Open #{step.member.number}
     </Button>
   );

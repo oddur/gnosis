@@ -27,6 +27,13 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, url + '?onboarding');
     await wait("!!document.querySelector('.workbench-connect')");
     await wait("!!document.querySelector('.getting-started-guide')");
+    // Someone who completed setup still gets Getting started's own Set up workspace button.
+    await js(`sessionStorage.setItem('fixture-onboarding', JSON.stringify({ completed: true }))`);
+    await loadWorkbenchPage(win, url + '?onboarding');
+    await wait("!!document.querySelector('.getting-started-guide[data-setup-action=start]')");
+    await js(`sessionStorage.removeItem('fixture-onboarding')`);
+    await loadWorkbenchPage(win, url + '?onboarding');
+    await wait("!!document.querySelector('.workbench-connect') && !!document.querySelector('.getting-started-guide')");
     assert.equal(await js("!!document.querySelector('.setup-dialog, .github-auth-dialog')"), false);
     await wait("document.querySelectorAll('.sample-row').length===5");
     assert.equal(await js("!!document.querySelector('.example-review')"), false, 'sample diffs load on demand');
@@ -64,6 +71,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.sample-change')?.textContent.includes('Finding the old ID')");
     await js("document.querySelector('.sample-change .example-file-bar input').click()");
     await guideStep('complete');
+    assert.equal(await js("!!document.querySelector('.sample-guide [data-guide-action=setup]')"), true, 'setup is not completed: the guide offers it');
     await wait("document.querySelector('.sample-changes [role=status]')?.textContent.includes('1 of 7')");
     await sampleView('Explanation');
     await wait("document.querySelector('.stack-sample .explanation-file-progress')?.textContent.includes('1/7')");

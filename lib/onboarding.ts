@@ -50,9 +50,9 @@ export function setupPrerequisite(draft: SetupDraft, login: string | null, targe
     if (!login && before('github')) return 'github';
     if (draft.goals.includes('repositories') && !draft.repositories.length && before('repositories')) return 'repositories';
   }
-  // Once AI is decided (Review setup was reached, or a tool was chosen), going back to an earlier page keeps it decided.
-  if (target === 'finish' && !draft.aiDecided && !draft.configureAI && draft.step !== 'ai' && draft.step !== 'finish')
-    return 'ai';
+  // Once AI is decided (a tool chosen, Set up AI later, or Next from the AI page), going back keeps it decided. Tool
+  // detection alone sets configureAI, so it doesn't count.
+  if (target === 'finish' && !draft.aiDecided && draft.step !== 'ai' && draft.step !== 'finish') return 'ai';
 }
 /**
  * Where a move from `from` toward `to` lands, after any prerequisite redirect, and the notifications and menu bar
@@ -73,6 +73,18 @@ export function setupMove(
     .filter((passed): passed is DesktopStep => (DESKTOP_STEPS as readonly string[]).includes(passed) && !desktop?.[passed as DesktopStep]);
   return { step, skipped };
 }
+/**
+ * Whether a finished sample guide offers setup, from the saved setup. A missing or failed read offers it, as before
+ * the guide knew about setup.
+ */
+export async function savedSetupOffer(load: (() => Promise<OnboardingState>) | undefined): Promise<boolean> {
+  if (!load) return true;
+  try {
+    return offersSetup(await load());
+  } catch {
+    return true;
+  }
+}
 /** Whether a finished sample guide offers setup: not to someone who completed it, unless they paused a rerun. */
 export function offersSetup(state: Pick<OnboardingState, 'completed' | 'paused'>): boolean {
   return !state.completed || state.paused === true;
@@ -88,7 +100,7 @@ export interface SetupDraft {
   ignoreDependabot: boolean;
   autoBriefings: boolean;
   configureAI: boolean;
-  /** The AI page was answered: Review setup was reached once. Going back then keeps Review setup open. */
+  /** The AI page was answered by the user: a tool chosen, Set up AI later, or Next to Review setup. */
   aiDecided?: boolean;
   dailyLimit: number;
   provider: Provider;

@@ -17,6 +17,7 @@ export function GettingStarted({
   prForm,
   onSignIn,
   onSetup,
+  onSampleSetup,
   setupPaused,
   githubLogin,
   hasQueueItems,
@@ -33,6 +34,8 @@ export function GettingStarted({
   prForm?: ReactNode;
   onSignIn?: () => void;
   onSetup?: () => void;
+  /** The sample guide's last step: setup, only for someone who hasn't completed it. */
+  onSampleSetup?: () => void;
   setupPaused?: boolean;
   githubLogin?: string | null;
   hasQueueItems: boolean;
@@ -129,7 +132,7 @@ export function GettingStarted({
         </div>
         <SampleReview sample={sample} onNext={showSample} onDone={() => backToQueue(true)}
           guideStart={fromPractice.current ? checkpoint : undefined} onProgress={recordGuide}
-          onSetup={onSetup && (() => { setSample(undefined); onSetup(); })} />
+          onSetup={onSampleSetup && (() => { setSample(undefined); onSampleSetup(); })} />
       </section>
     );
   }

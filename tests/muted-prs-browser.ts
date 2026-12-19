@@ -91,6 +91,10 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelectorAll('.workspace-tab').length"), tabs, 'no tab opens');
     await js(`${title}.click()`);
     await wait(`${title}.getAttribute('aria-pressed')==='false' && !document.querySelector('.hidden-pr-actions')`);
+    // Middle-click on a title still opens the PR in a new tab, and leaves the selection alone.
+    await js(`${title}.dispatchEvent(new MouseEvent('auxclick',{bubbles:true,cancelable:true,button:1}))`);
+    await wait(`document.querySelectorAll('.workspace-tab').length===${tabs + 1}`);
+    assert.equal(await js(`${title}.getAttribute('aria-pressed')`), 'false', 'middle-click does not select');
     await js("[...document.querySelectorAll('.hidden-pr-row input')].slice(0,2).forEach(b=>b.click())");
     await wait("document.querySelector('.hidden-pr-actions [role=status]')?.textContent==='2 selected'");
     await click('Unmute selected');
