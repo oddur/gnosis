@@ -596,6 +596,19 @@ void app.whenReady().then(async () => {
     assert.equal(await tabCount(), tabs + 1);
     await firstTab();
 
+    step = 'new-tab-action';
+    // Cmd-click on a row's action opens the place a plain click goes in a background tab: a review lands on Changes.
+    const tabIds = () => js<string[]>("[...document.querySelectorAll('.workspace-tab')].map(t=>t.dataset.tabId)");
+    const beforeAction = await tabIds();
+    await js(`document.querySelector('${P} [data-overview-row-item="next|review|${url('klang/engine', 321)}"] [data-quick-action]').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,button:0,metaKey:true}))`);
+    await wait(`document.querySelectorAll('.workspace-tab').length===${beforeAction.length + 1}`);
+    assert.equal(await js(`getComputedStyle(document.querySelector('${P} .overview')).display !== 'none'`), true, 'the Overview stays in front');
+    const added = (await tabIds()).find((id) => !beforeAction.includes(id));
+    assert.ok(added, 'one new tab');
+    await js(`document.querySelector('.workspace-tab[data-tab-id="${added}"] .workspace-tab-select').click()`);
+    await wait(`!!document.querySelector('${P} ${controls.changes}[aria-selected=true]')`, 400);
+    await firstTab();
+
     step = 'menu';
     // Opening #312 landed on its Conversation page (#418), which reads the PR as Summary did, so its menu has nothing
     // left to mark read.

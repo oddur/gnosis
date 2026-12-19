@@ -1,6 +1,6 @@
 import { preferencesUpdated } from './use-repository-settings';
 import { useEffect, useRef, useState } from 'react';
-import { initialSetup, normalizeSetup, type OnboardingState, type SetupDraft } from './onboarding';
+import { initialSetup, normalizeSetup, offersSetup, type OnboardingState, type SetupDraft } from './onboarding';
 import type { Preferences } from './types';
 import type { QueueViewsState } from './saved-views';
 import { offerDesktopSetup, recordDesktopOutcome, type DesktopOutcome, type DesktopStep } from './desktop-setup';
@@ -224,6 +224,8 @@ export function useOnboarding(
   return {
     ready: loaded,
     state,
+    /** A sample guide's last step offers setup only to someone who hasn't completed it. */
+    offerSetup: loaded && offersSetup(state),
     open,
     tourOpen,
     offerTour,

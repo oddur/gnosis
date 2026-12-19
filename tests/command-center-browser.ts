@@ -162,6 +162,15 @@ void app.whenReady().then(async () => {
       false,
       'Remote results belong to the query that requested them'
     );
+    // A result opened in a new tab (Cmd-click) is remembered as a recent destination, as Enter remembers it.
+    const recents = "Object.keys(localStorage).filter(k=>k.startsWith('gnosis-command-recents:')).flatMap(k=>JSON.parse(localStorage.getItem(k)))";
+    await js(`Object.keys(localStorage).filter(k=>k.startsWith('gnosis-command-recents:')).forEach(k=>localStorage.removeItem(k))`);
+    const tabsBefore = await js<number>("document.querySelectorAll('.workspace-tab').length");
+    await fill('#150');
+    await js("document.querySelector('.global-command-results [cmdk-item][aria-selected=true]').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,button:0,metaKey:true}))");
+    await wait(`!document.querySelector('.global-command-dialog') && document.querySelectorAll('.workspace-tab').length===${tabsBefore + 1}`);
+    await wait(`${recents}.some(id=>id.includes('150'))`);
+    await open();
     win.setSize(900, 700);
     win.webContents.setZoomFactor(2);
     // The resize and the zoom reach the page asynchronously; on the Windows runner the check once ran before both had.

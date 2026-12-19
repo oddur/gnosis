@@ -42,6 +42,7 @@ import { LocalPrBadge } from './LocalPrBadge';
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { PanelRight, AlertCircle, ArrowDown, ArrowRight, ArrowUp, ChevronRight, ListChecks, MessageSquare, RefreshCw, Settings, UserRound, UsersRound, X } from 'lucide-react';
 import { useWorkspaceNavigation } from '../lib/workspace-navigation';
+import { linkDestination, tabLink } from '../lib/workspace-links';
 import { useKeyboardShortcuts } from '../lib/use-keyboard-shortcuts';
 import { useOverview } from '../lib/use-overview';
 import { useMorningExtras } from '../lib/use-morning';
@@ -49,7 +50,7 @@ import { useStatusNow } from '../lib/status-clock';
 import { overviewFreshness, type FreshnessLine, type OverviewFreshness } from '../lib/overview-freshness';
 import { useRepositorySettings } from '../lib/use-repository-settings';
 import { repositoryKey } from '../lib/repository-settings';
-import { githubUrl, prTarget, type DeepLinkTarget } from '../lib/deep-link';
+import { prTarget, type DeepLinkTarget } from '../lib/deep-link';
 import { actionIcons, checkSummaryIcons, conflictIcon as ConflictIcon, subjectIcons, waitingIcon as WaitingIcon } from '../lib/interface-icons';
 import { githubAvatarUrl } from '../lib/github-profile';
 import type { CheckView } from '../lib/check-summary';
@@ -820,6 +821,7 @@ export function OverviewPage(props: OverviewPageProps) {
       keyDown: onRowKeyDown,
       reveal,
       openItem,
+      link: (target) => tabLink(navigation, () => linkDestination(target, callbacks.current.queue)),
       ...(starrable
         ? {
             star: {
@@ -831,7 +833,7 @@ export function OverviewPage(props: OverviewPageProps) {
         : {}),
     }),
     // `starredUrls` changes only when a star does, so a sync tick keeps these actions.
-    [open, openItem, inspect, snooze, toggle, onRowKeyDown, reveal, starredUrls, starrable, starBusy]
+    [open, openItem, inspect, snooze, toggle, onRowKeyDown, reveal, starredUrls, starrable, starBusy, navigation]
   );
   // The session step a Close PR came from: a confirmed close finishes it, and the session goes on.
   const closingStep = useRef<SessionStep | null>(null);
@@ -1521,6 +1523,8 @@ interface RowActions {
   reveal: (urls: readonly string[], place: AlsoPlace) => void;
   /** Opens a PR that has no row in the lanes, such as a quiet starred PR. */
   openItem: (item: QueueItem, target: DeepLinkTarget) => void;
+  /** Cmd-click and middle-click: a new tab at `target`, where a plain click goes, with its tab, thread, check and focus. */
+  link: (target: DeepLinkTarget) => ReturnType<typeof tabLink>;
   /** Which PRs are starred, and the queue's star toggle. Absent where stars cannot change. */
   star?: { has: (members: readonly ReviewMember[]) => boolean; busy: boolean; change: (members: readonly ReviewMember[], starred: boolean) => void };
 }
@@ -1879,7 +1883,7 @@ const NextRow = memo(
       ) : failing.length ? (
         <RerunFailed members={failing} onChanged={actions.refresh} />
       ) : (
-        <Button size="xs" variant="outline" {...SHORTCUT} title={`${action} · A`} data-pr-link={githubUrl(target)} data-pr-stack={!single || undefined} onClick={() => actions.open(row, target)}>
+        <Button size="xs" variant="outline" {...SHORTCUT} title={`${action} · A`} {...actions.link(!single && target.kind === 'pr' ? { ...target, scope: 'stack' } : target)} onClick={() => actions.open(row, target)}>
           {action}
         </Button>
       );
@@ -1985,7 +1989,7 @@ function LineRow({ id, line, now, depth, tabStop, actions, showRepo, qualify = f
   const quick = line.reason === 'failing' ? (
     <RerunFailed members={[member]} onChanged={actions.refresh} reveal />
   ) : line.reason ? (
-    <Button size="xs" variant="ghost" {...SHORTCUT} data-reveal title={`Open #${member.number} · A`} data-pr-link={githubUrl(line.target)} onClick={() => actions.open(row, line.target)}>
+    <Button size="xs" variant="ghost" {...SHORTCUT} data-reveal title={`Open #${member.number} · A`} {...actions.link(line.target)} onClick={() => actions.open(row, line.target)}>
       Open
     </Button>
   ) : also ? (
@@ -2336,7 +2340,7 @@ function StarredQuick({ line, item, actions, reveal = false }: { line: StarredLi
   // An owed line's Review opens the owed review, and says which PR; the line itself opens its own PR.
   const onAction = () => (line.actionRow ? actions.open(line.actionRow, line.actionTarget) : openStarred(line, item, actions));
   return (
-    <Button size="xs" variant={reveal ? 'ghost' : 'outline'} {...SHORTCUT} {...(reveal ? { 'data-reveal': true } : {})} title={`${words} #${line.actionNumber ?? member.number} · A`} data-pr-link={githubUrl(line.actionTarget ?? line.target)} onClick={onAction}>
+    <Button size="xs" variant={reveal ? 'ghost' : 'outline'} {...SHORTCUT} {...(reveal ? { 'data-reveal': true } : {})} title={`${words} #${line.actionNumber ?? member.number} · A`} {...actions.link(line.actionTarget ?? line.target)} onClick={onAction}>
       {words}
     </Button>
   );

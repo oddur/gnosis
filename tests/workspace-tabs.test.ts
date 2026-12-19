@@ -1,5 +1,6 @@
 import { JSDOM } from 'jsdom';
-import { listenForWorkspaceLinks, tabLink } from '../lib/workspace-links';
+import { linkDestination, listenForWorkspaceLinks, tabLink } from '../lib/workspace-links';
+import { prRef } from '../lib/deep-link';
 import { member as fixtureMember } from './notification-fixtures';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -325,6 +326,45 @@ void test('ordinary clicks, selection, unrelated links and disabled controls sta
   }
   assert.deepEqual(opened, []);
   dispose();
+  dom.window.close();
+});
+
+void test('a new tab from an Overview action keeps its thread, check, focus and tab', () => {
+  // A plain click opens these targets through openTarget; Cmd-click must land in the same place, not on a GitHub URL.
+  const pr = fixtureMember(14);
+  const item: QueueItem = {
+    attention: 'other',
+    subject: { kind: 'pr', id: pr.url, title: pr.title, members: [pr], edges: [], warnings: [] },
+  };
+  const ref = prRef(pr.url)!;
+  const queue = { items: [item] };
+  const unviewed = linkDestination({ kind: 'pr', pr: ref, tab: 'changes', focus: 'unviewed-file' }, queue);
+  assert.ok(unviewed.kind === 'home');
+  assert.equal(unviewed.subject, item);
+  assert.equal(unviewed.open?.tab, 'changes');
+  assert.equal(unviewed.open.focus, 'unviewed-file');
+  const merge = linkDestination({ kind: 'pr', pr: ref, focus: 'merge' }, queue);
+  assert.ok(merge.kind === 'home');
+  assert.equal(merge.open?.focus, 'merge');
+  const thread = linkDestination({ kind: 'pr', pr: ref, tab: 'feedback', threadId: 'T1' }, queue);
+  assert.ok(thread.kind === 'home');
+  assert.equal(thread.open?.threadId, 'T1');
+  assert.equal(thread.open.tab, 'summary');
+  const check = linkDestination({ kind: 'pr', pr: ref, tab: 'checks', check: '73' }, queue);
+  assert.ok(check.kind === 'home');
+  assert.equal(check.open?.check, '73');
+  const notes = linkDestination({ kind: 'pr', pr: ref, tab: 'notes' }, queue);
+  assert.ok(notes.kind === 'home');
+  assert.equal(notes.open?.tab, 'brief');
+  // Through tabLink, as the Overview's buttons use it: Cmd-click opens that destination in a background tab.
+  const dom = new JSDOM();
+  const opened: [unknown, boolean][] = [];
+  const props = tabLink({ open: (target, background) => opened.push([target, background]) }, () => linkDestination({ kind: 'pr', pr: ref, focus: 'merge' }, queue));
+  props.onClickCapture!(new dom.window.MouseEvent('click', { metaKey: true }));
+  assert.equal(opened.length, 1);
+  const [target, background] = opened[0] as [{ kind: string; open?: { focus?: string } }, boolean];
+  assert.equal(target.open?.focus, 'merge');
+  assert.equal(background, true);
   dom.window.close();
 });
 

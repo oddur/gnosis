@@ -21,6 +21,7 @@ import { effortLabels, effortLevels, normalizeEffort, type Effort } from '../lib
 import { githubAvatarUrl, isGitHubLogin } from '../lib/github-profile';
 import { modelLabel as labelForModel, PROVIDERS, type ModelId, type Provider } from '../lib/models';
 import type { HistoryDirection } from '../lib/navigation-history';
+import { offersSetup } from '../lib/onboarding';
 import { isMac, rendererPlatform } from '../lib/platform';
 
 /*
@@ -169,6 +170,18 @@ export function WorkspaceMenu({
   const activity = useContext(ActivityMenuContext);
   const [helpOpen, setHelpOpen] = useState(false);
   const [sampleOpen, setSampleOpen] = useState(false);
+  // The sample guide's last step offers setup only to someone who hasn't completed it; others finish the guide.
+  const [sampleSetup, setSampleSetup] = useState(false);
+  const canSetUp = !!onGettingStarted;
+  useEffect(() => {
+    if (!sampleOpen || !canSetUp) return;
+    let alive = true;
+    window.electronAPI.loadOnboarding?.().then((state) => { if (alive) setSampleSetup(offersSetup(state)); }, () => {});
+    return () => {
+      alive = false;
+      setSampleSetup(false);
+    };
+  }, [sampleOpen, canSetUp]);
   const trigger = useRef<HTMLButtonElement>(null);
   // Wait for the menu to release focus before opening another surface.
   const pending = useRef<'help' | 'sample'>(undefined);
@@ -356,7 +369,7 @@ export function WorkspaceMenu({
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
         {sampleOpen && (
-          <SampleReviewDialog onSetup={onGettingStarted} onClose={() => setSampleOpen(false)} returnFocus={() => trigger.current?.focus()} />
+          <SampleReviewDialog onSetup={sampleSetup ? onGettingStarted : undefined} onClose={() => setSampleOpen(false)} returnFocus={() => trigger.current?.focus()} />
         )}
       </div>
     </TitlebarPortal>

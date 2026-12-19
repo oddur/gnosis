@@ -301,3 +301,15 @@ void test('the sample keeps only a valid step and clears it on skip or completio
     storage.window.close();
   }
 });
+
+void test('the sample guide offers setup only once the saved setup shows it is not completed', async () => {
+  const load = deferred<OnboardingState>();
+  const view = await mount([load.promise]);
+  assert.equal(view.hook().offerSetup, false, 'nothing is offered before the saved setup loads');
+  await React.act(async () => load.resolve({ completed: true, draft: setup.initialSetup(prefs) }));
+  assert.equal(view.hook().offerSetup, false, 'a completed setup finishes the guide instead');
+  await view.unmount();
+  const paused = await mount([Promise.resolve(pausedSetup())]);
+  assert.equal(paused.hook().offerSetup, true);
+  await paused.unmount();
+});

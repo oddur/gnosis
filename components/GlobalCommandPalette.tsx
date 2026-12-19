@@ -157,7 +157,12 @@ export function GlobalCommandPalette({
   const [pending, setPending] = useState(false),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
-  const link = (target: SearchDestination) => tabLink(busy ? null : tabs, target, onClose);
+  // A result opened in a new tab is remembered as a recent destination, as Enter or a click remembers it.
+  const link = (target: SearchDestination, doc?: SearchDocument) =>
+    tabLink(busy ? null : tabs, target, () => {
+      if (doc) remember(account.current, doc.id);
+      onClose();
+    });
   const [searchAttempt, setSearchAttempt] = useState(0);
   const [localSearchError, setLocalSearchError] = useState('');
   const [includeBots, setIncludeBots] = useState(false),
@@ -306,7 +311,7 @@ export function GlobalCommandPalette({
       size="sm"
       variant="outline"
       disabled={busy}
-      {...link({ kind: 'review', reviewId: resumeId })}
+      {...link({ kind: 'review', reviewId: resumeId }, selected?.document)}
       onClick={() => void run(() => navigate({ kind: 'review', reviewId: resumeId }), selected?.document)}
     >
       Resume review
@@ -553,7 +558,7 @@ export function GlobalCommandPalette({
                         return (
                           <CommandItem
                             key={doc.id}
-                            {...link(doc.destination)}
+                            {...link(doc.destination, doc)}
                             value={doc.id}
                             title={doc.title}
                             disabled={busy}
@@ -721,7 +726,7 @@ export function GlobalCommandPalette({
                         return (
                           <button
                             key={doc.id}
-                            {...link(doc.destination)}
+                            {...link(doc.destination, doc)}
                             type="button"
                             className="global-command-related"
                             disabled={busy}
@@ -739,7 +744,7 @@ export function GlobalCommandPalette({
                       })}
                     </div>
                     <div className="global-command-preview-actions">
-                      <Button size="sm" disabled={busy} {...link(selected.document.destination)} onClick={openSelected}>
+                      <Button size="sm" disabled={busy} {...link(selected.document.destination, selected.document)} onClick={openSelected}>
                         Open{' '}
                         {selected.document.destination.kind === 'home' ||
                         ['pr', 'stack'].includes(selected.document.kind)

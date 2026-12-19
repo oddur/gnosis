@@ -83,6 +83,14 @@ void app.whenReady().then(async () => {
     await click('Muted PRs');
     await wait("document.querySelectorAll('.muted-pr-list .hidden-pr-row').length===3");
     await capture('stack');
+    // Cmd-click on a title adds it to the selection, as a click does; it never opens a tab.
+    const tabs = await js<number>("document.querySelectorAll('.workspace-tab').length");
+    const title = "document.querySelector('.hidden-pr-row .hidden-pr-title')";
+    await js(`${title}.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,button:0,metaKey:true}))`);
+    await wait(`${title}.getAttribute('aria-pressed')==='true' && !!document.querySelector('.hidden-pr-actions')`);
+    assert.equal(await js("document.querySelectorAll('.workspace-tab').length"), tabs, 'no tab opens');
+    await js(`${title}.click()`);
+    await wait(`${title}.getAttribute('aria-pressed')==='false' && !document.querySelector('.hidden-pr-actions')`);
     await js("[...document.querySelectorAll('.hidden-pr-row input')].slice(0,2).forEach(b=>b.click())");
     await wait("document.querySelector('.hidden-pr-actions [role=status]')?.textContent==='2 selected'");
     await click('Unmute selected');

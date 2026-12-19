@@ -1,7 +1,7 @@
 import { normalizeRepositorySettings, normalizeBriefingLimit, type RepositorySettingsMap } from './repository-settings';
 import { normalizeEffort, type Effort } from './effort';
 import type { Preferences } from './types';
-import { desktopSteps, type DesktopSetupState } from './desktop-setup';
+import { DESKTOP_STEPS, desktopSteps, type DesktopSetupState, type DesktopStep } from './desktop-setup';
 import { DEFAULT_QUEUE_FILTERS, normalizeQueueFilters, type QueueFilters } from './queue-filters';
 import type { QueueViewsState } from './saved-views';
 import {
@@ -50,7 +50,32 @@ export function setupPrerequisite(draft: SetupDraft, login: string | null, targe
     if (!login && before('github')) return 'github';
     if (draft.goals.includes('repositories') && !draft.repositories.length && before('repositories')) return 'repositories';
   }
-  if (target === 'finish' && draft.step !== 'ai' && draft.step !== 'finish') return 'ai';
+  // Once AI is decided (Review setup was reached, or a tool was chosen), going back to an earlier page keeps it decided.
+  if (target === 'finish' && !draft.aiDecided && !draft.configureAI && draft.step !== 'ai' && draft.step !== 'finish')
+    return 'ai';
+}
+/**
+ * Where a move from `from` toward `to` lands, after any prerequisite redirect, and the notifications and menu bar
+ * steps it passes without an answer: those count as skipped.
+ */
+export function setupMove(
+  draft: SetupDraft,
+  login: string | null,
+  steps: readonly SetupStep[],
+  from: SetupStep,
+  to: SetupStep,
+  desktop?: DesktopSetupState
+): { step: SetupStep; skipped: DesktopStep[] } {
+  const step = setupPrerequisite(draft, login, to) ?? to;
+  const start = steps.indexOf(from);
+  const skipped = steps
+    .slice(start, Math.max(start, steps.indexOf(step)))
+    .filter((passed): passed is DesktopStep => (DESKTOP_STEPS as readonly string[]).includes(passed) && !desktop?.[passed as DesktopStep]);
+  return { step, skipped };
+}
+/** Whether a finished sample guide offers setup: not to someone who completed it, unless they paused a rerun. */
+export function offersSetup(state: Pick<OnboardingState, 'completed' | 'paused'>): boolean {
+  return !state.completed || state.paused === true;
 }
 export interface SetupDraft {
   step: SetupStep;
@@ -63,6 +88,8 @@ export interface SetupDraft {
   ignoreDependabot: boolean;
   autoBriefings: boolean;
   configureAI: boolean;
+  /** The AI page was answered: Review setup was reached once. Going back then keeps Review setup open. */
+  aiDecided?: boolean;
   dailyLimit: number;
   provider: Provider;
   model: ModelId;
@@ -205,6 +232,7 @@ export function normalizeSetup(input: unknown): SetupDraft {
     days: typeof value.days === 'number' && [0, 7, 14, 30, 90, 180, 365].includes(value.days) ? value.days : 30,
     ignoreDependabot: value.ignoreDependabot !== false,
     configureAI: value.configureAI === true,
+    ...(value.aiDecided === true ? { aiDecided: true } : {}),
     autoBriefings: value.autoBriefings === true,
     dailyLimit:
       typeof value.dailyLimit === 'number' && Number.isFinite(value.dailyLimit)

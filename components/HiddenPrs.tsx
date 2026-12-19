@@ -208,7 +208,7 @@ export function HiddenPrs({ kind, entries, busy, error, now, onRestore, onMute }
           <input type="checkbox" aria-label={`Select ${name}`} checked={selected} disabled={busy} onChange={() => toggle(member.url)} />
           <PrStateIcon pr={member} size={15} />
           <div className="hidden-pr-copy">
-            <button type="button" className="hidden-pr-title" data-pr-link={member.url} aria-pressed={selected} title={member.title}
+            <button type="button" className="hidden-pr-title" aria-pressed={selected} title={member.title}
               disabled={busy} onClick={() => toggle(member.url)}>{member.title}</button>
             <div className="queue-meta">
               {asleep && <RepositoryBadge repo={member.repo} />}

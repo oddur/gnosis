@@ -1,4 +1,4 @@
-import { parseGitHubUrl, prUrl } from './deep-link';
+import { parseGitHubUrl, prUrl, type DeepLinkTarget } from './deep-link';
 import { routeDeepLink } from './deep-link-routing';
 import type { WorkspaceTarget, WorkspaceTabsState } from './workspace-tabs';
 import type { WorkbenchQueue } from './workbench';
@@ -30,6 +30,14 @@ export function tabLink(
     onOpen?.();
   };
   return { onClickCapture: capture, onAuxClickCapture: capture };
+}
+
+/**
+ * Where a new tab for `target` lands: the place a plain click opens through `openTarget`, with its tab, thread, check
+ * and focus (first unviewed file or merge action). A GitHub URL keeps only the PR and tab.
+ */
+export function linkDestination(target: DeepLinkTarget, queue: Pick<WorkbenchQueue, 'items' | 'starredItems' | 'stacks'>): WorkspaceTarget {
+  return routeDeepLink(target, { tabs: [], active: '' }, queue).destination;
 }
 
 /**

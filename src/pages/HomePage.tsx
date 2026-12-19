@@ -3227,7 +3227,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   localMode={localMode}
                   prForm={emptyStart && (inlineUrl || showUrl) ? prForm : null}
                   onSignIn={githubConnection ? () => setAuthOpen(true) : undefined}
-                  onSetup={onboarding.ready ? onboarding.start : undefined}
+                  onSetup={onboarding.offerSetup ? onboarding.start : undefined}
                   setupPaused={onboarding.state.paused}
                   githubLogin={auth?.authenticated ? auth.login : null}
                   hasQueueItems={!emptyStart}
@@ -3638,7 +3638,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         desktop={onboarding.state.desktop} onDesktopOutcome={onboarding.desktopOutcome} />}
       {onboarding.desktopOpen && <DesktopSetupDialog platform={rendererPlatform()} state={onboarding.state.desktop}
         onOutcome={onboarding.desktopOutcome} onClose={onboarding.closeDesktop} />}
-      {sampleOpen && <SampleReviewDialog onSetup={onboarding.start} onClose={() => setSampleOpen(false)} returnFocus={() => searchInput.current?.focus()} />}
+      {sampleOpen && <SampleReviewDialog onSetup={onboarding.offerSetup ? onboarding.start : undefined} onClose={() => setSampleOpen(false)} returnFocus={() => searchInput.current?.focus()} />}
       {onboarding.tourOpen && <GuidedTour
         onSample={() => { onboarding.endTour(); setSampleOpen(true); }}
         step={onboarding.state.tourStep ?? 0} stacked={summaryItem?.subject.kind === 'stack'} local={prefs?.guestMode || !auth?.authenticated}
