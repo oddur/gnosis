@@ -27,15 +27,6 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, url + '?onboarding');
     await wait("!!document.querySelector('.workbench-connect')");
     await wait("!!document.querySelector('.getting-started-guide')");
-    // Someone who completed setup still gets Getting started's own Set up workspace button.
-    await js(`sessionStorage.setItem('fixture-onboarding', JSON.stringify({ completed: true }))`);
-    await loadWorkbenchPage(win, url + '?onboarding');
-    await waitFor(win.webContents, "!!document.querySelector('.getting-started-guide[data-setup-action=start]')", {
-      dump: "({saved: sessionStorage.getItem('fixture-onboarding'), start: document.querySelector('.getting-started')?.className ?? null, connect: document.querySelector('.workbench-connect, .getting-started-connected')?.textContent ?? null, dialogs: [...document.querySelectorAll('[role=dialog]')].map(d=>d.className), regions: [...document.querySelectorAll('.setup-resume')].map(r=>r.textContent), main: document.querySelector('main')?.textContent.slice(0, 400) ?? document.body.textContent.slice(0, 400)})",
-    });
-    await js(`sessionStorage.removeItem('fixture-onboarding')`);
-    await loadWorkbenchPage(win, url + '?onboarding');
-    await wait("!!document.querySelector('.workbench-connect') && !!document.querySelector('.getting-started-guide')");
     assert.equal(await js("!!document.querySelector('.setup-dialog, .github-auth-dialog')"), false);
     await wait("document.querySelectorAll('.sample-row').length===5");
     assert.equal(await js("!!document.querySelector('.example-review')"), false, 'sample diffs load on demand');
@@ -257,6 +248,12 @@ void app.whenReady().then(async () => {
     await click('Sign in through browser');
     await wait("!document.querySelector('.github-auth-dialog') && !!document.querySelector('.pr-changes-tab[data-state=active] .changes-file-tree')");
     await capture('resumed');
+    // Someone who completed setup still gets Getting started's own Set up workspace button.
+    await js(`sessionStorage.clear(); sessionStorage.setItem('fixture-onboarding', JSON.stringify({ completed: true }))`);
+    await loadWorkbenchPage(win, url + '?onboarding');
+    await waitFor(win.webContents, "!!document.querySelector('.getting-started [data-setup-action=start]')", {
+      dump: "({saved: sessionStorage.getItem('fixture-onboarding'), start: document.querySelector('.getting-started')?.textContent.slice(0, 300) ?? null})",
+    });
 
     console.log(
       'Onboarding checks passed: first value without AI, progressive setup, recovery, provider switch, replay/focus, dismissal, terminology and laptop/zoom layouts.'
