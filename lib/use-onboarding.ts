@@ -224,8 +224,11 @@ export function useOnboarding(
   return {
     ready: loaded,
     state,
-    /** A sample guide's last step offers setup only to someone who hasn't completed it. */
-    offerSetup: loaded && offersSetup(state),
+    /**
+     * A sample guide's last step offers setup only to someone who hasn't completed it. Until the saved setup has loaded
+     * (or when the load failed) it is offered, as before; start() then retries the load.
+     */
+    offerSetup: !loaded || offersSetup(state),
     open,
     tourOpen,
     offerTour,

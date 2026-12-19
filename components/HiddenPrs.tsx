@@ -11,7 +11,9 @@ import { snoozeDeadline, wakesLine, type SnoozedPr } from '../lib/snooze';
 import { openSnoozePicker } from '../lib/snooze-picker';
 import { useVirtualizerSettled } from '../lib/test-settled';
 import { useKeyboardShortcuts } from '../lib/use-keyboard-shortcuts';
-import { tabLink } from '../lib/workspace-links';
+import { linkDestination, tabLink } from '../lib/workspace-links';
+import { prTarget } from '../lib/deep-link';
+import type { WorkbenchQueue } from '../lib/workbench';
 import { useWorkspaceNavigation } from '../lib/workspace-navigation';
 import { timeAgo } from '../lib/utils';
 import { EntryActions, type EntryActionGroups } from './EntryActions';
@@ -30,6 +32,8 @@ interface Props {
   error?: string;
   onRestore: (urls: string[]) => void;
   onMute?: (urls: string[]) => void;
+  /** The queue, so a PR that is part of a stack opens in its stack, as from the Overview. */
+  queue?: Pick<WorkbenchQueue, 'items' | 'starredItems' | 'stacks'>;
 }
 
 function Wake({ entry, busy, now, change, count }: { count: number; entry: SnoozedPr; busy: boolean; now: number; change: () => void }) {
@@ -47,11 +51,14 @@ function Wake({ entry, busy, now, change, count }: { count: number; entry: Snooz
 type Line = { group: HiddenGroup } | { entry: HiddenPr };
 const keyOf = (line: Line) => 'group' in line ? 'group:' + line.group.key : line.entry.member.url;
 
-export function HiddenPrs({ kind, entries, busy, error, now, onRestore, onMute }: Props) {
+export function HiddenPrs({ kind, entries, busy, error, now, onRestore, onMute, queue }: Props) {
   const snoozed = kind === 'snoozed';
   // A title's click and Cmd-click toggle its selection; middle-click still opens the PR in a new tab.
   const tabs = useWorkspaceNavigation();
-  const middleClick = (url: string) => tabLink(tabs, { kind: 'home', url }).onAuxClickCapture;
+  const middleClick = (url: string) => {
+    const target = prTarget(url);
+    return tabLink(tabs, target && (() => linkDestination(target, queue ?? { items: [] }))).onAuxClickCapture;
+  };
   const restore = snoozed ? 'Unsnooze' : 'Unmute';
   const title = snoozed ? 'Snoozed' : 'Muted PRs';
   const id = useId();

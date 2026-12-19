@@ -2866,9 +2866,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       <Activity mode={summaryItem || worktree ? 'hidden' : 'visible'}>
         {queueRendered && <div className="workbench-body" onPointerDownCapture={keepQueue} onKeyDownCapture={keepQueue}>
         <main className="workbench-main">
-          {mutedOpen ? <HiddenPrs key="muted" kind="muted" entries={queue.mutedPrs ?? []} now={clock}
+          {mutedOpen ? <HiddenPrs key="muted" kind="muted" queue={queue} entries={queue.mutedPrs ?? []} now={clock}
             busy={muteBusy} error={muteError} onRestore={urls => void changeMutes({ muted: false, urls })} />
-            : snoozedOpen ? <HiddenPrs key="snoozed" kind="snoozed" entries={queue.snoozedPrs ?? []} now={clock}
+            : snoozedOpen ? <HiddenPrs key="snoozed" kind="snoozed" queue={queue} entries={queue.snoozedPrs ?? []} now={clock}
               busy={snoozeBusy} onRestore={urls => void changeSnoozes(urls)} onMute={urls => void changeSnoozes(urls, true)} /> : null}
           {overviewMounted.current && (
             <Activity mode={overviewOpen || triageOpen ? 'visible' : 'hidden'}>

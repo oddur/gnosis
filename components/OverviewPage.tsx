@@ -1708,7 +1708,7 @@ function Conflicts({ children = 'Conflicts' }: { children?: ReactNode }) {
  * The number, check and status never truncate; the title truncates first, at its end. A PR's title previews the PR
  * on hover and focus (`PrPreviewTooltip`).
  */
-function RowShell({ id, tabStop, actions, label, title, number, numberLabel, preview, prs: listed, repos, detail, check, comments, status, waited, meta, quick, menu, menuLabel, description, expanded, depth = 0, isNew = false, unread = false, as: Tag = 'li', className = '', icon, onActivate }: {
+function RowShell({ id, tabStop, actions, label, title, number, numberLabel, preview, prs: listed, repos, detail, check, comments, status, waited, meta, quick, menu, menuLabel, description, expanded, depth = 0, isNew = false, unread = false, as: Tag = 'li', className = '', icon, link, onActivate }: {
   id: string;
   tabStop: boolean;
   actions: RowActions;
@@ -1748,6 +1748,8 @@ function RowShell({ id, tabStop, actions, label, title, number, numberLabel, pre
   className?: string;
   /** Before the title: the row's icon (`PrIcon`, `GroupIcon`), or a stack chain's node. */
   icon?: ReactNode;
+  /** Where a click opens the row, for Cmd-click and middle-click: the same place in a new tab. None for a disclosure. */
+  link?: DeepLinkTarget;
   onActivate: () => void;
 }) {
   if (window.__countRenders) { window.__overviewRowRenders = (window.__overviewRowRenders ?? 0) + 1; (window.__overviewRenderedRows ??= []).push(id); }
@@ -1757,8 +1759,7 @@ function RowShell({ id, tabStop, actions, label, title, number, numberLabel, pre
       type="button"
       className="morning-title"
       data-overview-row={id}
-      data-pr-link={preview?.url ?? (expanded === undefined ? listed?.[0] : undefined)}
-      data-pr-stack={!preview && listed && listed.length > 1 || undefined}
+      {...actions.link(link)}
       tabIndex={tabStop ? 0 : -1}
       aria-describedby={descriptionId}
       aria-expanded={expanded}
@@ -1875,7 +1876,8 @@ const NextRow = memo(
     const single = item.urls.length === 1;
     const failing = item.kind === 'fix' && item.fix === 'failing' ? row.entries.filter((entry) => entry.reasons.includes('checks-failed')).map((entry) => entry.member) : [];
     const action = failing.length ? 'Rerun failed checks' : NEXT_ACTION[item.kind];
-    // A stack row opens where its row does (the stack's review); a single PR opens that PR.
+    // A stack row opens where its row does: its target PR, which opens in its stack, focused on that PR. A single PR
+    // opens that PR. Cmd-click opens the same place in a new tab.
     const target = !single || member.url === row.focus.url ? row.target : (prTarget(member.url) ?? row.target);
     const quick =
       item.kind === 'merge' ? (
@@ -1883,7 +1885,7 @@ const NextRow = memo(
       ) : failing.length ? (
         <RerunFailed members={failing} onChanged={actions.refresh} />
       ) : (
-        <Button size="xs" variant="outline" {...SHORTCUT} title={`${action} · A`} {...actions.link(!single && target.kind === 'pr' ? { ...target, scope: 'stack' } : target)} onClick={() => actions.open(row, target)}>
+        <Button size="xs" variant="outline" {...SHORTCUT} title={`${action} · A`} {...actions.link(target)} onClick={() => actions.open(row, target)}>
           {action}
         </Button>
       );
@@ -1909,6 +1911,7 @@ const NextRow = memo(
         // One PR leads with its state; a row for several PRs of a stack with the stack icon, as in the queue.
         icon={single ? <PrIcon member={member} /> : <GroupIcon group={{ kind: 'stack', label: row.title }} />}
         description={`${action}, ${item.why}, ${reposSpoken(repos, label)} #${member.number}${single ? '' : ` and ${item.urls.length - 1} more`}, ${item.check.spoken}, ${extrasSpoken(item.comments, waited)}`}
+        link={target}
         onActivate={() => actions.open(row, target)}
       />
     );
@@ -2026,6 +2029,7 @@ function LineRow({ id, line, now, depth, tabStop, actions, showRepo, qualify = f
       menuLabel={`PR #${member.number}`}
       isNew={!!line.isNew}
       description={[line.description, line.bare ? line.title : '', showRepo ? label(member.repo) : '', line.check.spoken, extrasSpoken(line.comments, waited), also ? `also listed in ${PLACE_LABEL[also]}. A goes there` : ''].filter(Boolean).join(', ')}
+      link={line.target}
       onActivate={() => actions.open(row, line.target)}
     />
   );
@@ -2117,6 +2121,7 @@ const GroupRows = memo(
           quick={quick}
           expanded={view.disclosure ? view.expanded : undefined}
           description={`${spoken}${view.disclosure ? `. ${view.expanded ? 'Expanded' : 'Collapsed'}` : ''}${group.nudge && !nudged ? `. R reminds ${group.nudge.reviewer}` : ''}`}
+          link={view.disclosure ? undefined : first?.target}
           onActivate={() => (view.disclosure ? actions.toggle(id) : first && actions.open(first.row, first.target))}
         />
         {view.lines.map((line) => {
@@ -2302,6 +2307,7 @@ const DecisionRow = memo(
         menu={prMenu(item.id, row, actions, unread([member]), member, [member], prTarget(member.url) ?? row.target)}
         menuLabel={`PR #${member.number}`}
         description={`${item.label}${item.conflicts ? ', conflicts' : ''}, ${label(member.repo)} #${member.number}, ${item.check.spoken}, ${extrasSpoken(item.comments, waited)}. C closes, Z snoozes`}
+        link={row.target}
         onActivate={() => actions.open(row)}
       />
     );
@@ -2410,6 +2416,7 @@ function StarredLineRow({ id, line, item, now, tabStop, actions, chain = false, 
       isNew={!!line.isNew}
       unread={unread([member])}
       description={starredSpoken(line, label(member.repo), waited)}
+      link={line.target}
       onActivate={opens}
     />
   );

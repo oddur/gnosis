@@ -368,6 +368,22 @@ void test('a new tab from an Overview action keeps its thread, check, focus and 
   dom.window.close();
 });
 
+void test('a disabled control with a tab link opens nothing', () => {
+  const dom = new JSDOM('<button disabled>busy</button><button aria-disabled="true">pending</button><button>ready</button>');
+  const opened: unknown[] = [];
+  const props = tabLink({ open: (target) => opened.push(target) }, { kind: 'home', url: fixtureMember(3).url });
+  for (const button of dom.window.document.querySelectorAll('button')) {
+    const click = new dom.window.MouseEvent('click', { metaKey: true, cancelable: true });
+    Object.defineProperty(click, 'currentTarget', { value: button });
+    props.onClickCapture!(click);
+    const middle = new dom.window.MouseEvent('auxclick', { button: 1, cancelable: true });
+    Object.defineProperty(middle, 'currentTarget', { value: button });
+    props.onAuxClickCapture!(middle);
+  }
+  assert.equal(opened.length, 2, 'only the enabled control opens, once per gesture');
+  dom.window.close();
+});
+
 void test('search hits keep their exact destination and only close the picker on a tab gesture', () => {
   const dom = new JSDOM();
   const destination = { kind: 'review', reviewId: 'review', slideId: 'slide', filePath: 'file.ts', line: 42 } as const;
