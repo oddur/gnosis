@@ -42,6 +42,19 @@ export function parseInterdiffRequest(value: unknown): InterdiffRequest | undefi
   // GitHub and Git answer in lower case: one comparison, one cache key, whatever case the request used.
   return { url, from: from.toLowerCase(), to: to.toLowerCase() };
 }
+export interface BaselineFilesRequest {
+  url: string;
+  /** The PR's base commit now: its fork point with the baseline is where the PR's changes start. */
+  baseSha: string;
+  baseline: string;
+}
+export function parseBaselineFilesRequest(value: unknown): BaselineFilesRequest | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { url, baseSha, baseline } = value as Record<string, unknown>;
+  if (typeof url !== 'string' || !PR_URL.test(url) || !isCommitSha(baseSha) || !isCommitSha(baseline)) return undefined;
+  return { url, baseSha: baseSha.toLowerCase(), baseline: baseline.toLowerCase() };
+}
+const isPathList = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string');
 const cacheKey = (request: InterdiffRequest) => `since-review:v1:${request.url}:${request.from}:${request.to}`;
 const isInterdiff = (value: unknown): value is Interdiff =>
   !!value &&
@@ -125,7 +138,43 @@ export function createSinceReviewService(clones = localClones) {
     pending.set(key, job);
     return job;
   }
-  return { read };
+  /**
+   * The PR's changed files at the baseline: the comparison from the fork point of the base and the baseline commit
+   * (`baseSha...baseline`, three dots) to the baseline, from the local clone or GitHub. Cached per PR and baseline. Null
+   * when the list can't be read whole: the caller then lists no reverted files.
+   */
+  const baselineMemory = new Map<string, string[] | null>();
+  async function baselineFiles(client: Octokit, request: BaselineFilesRequest): Promise<string[] | null> {
+    const key = `since-review-baseline-files:v1:${request.url}:${request.baseline}`;
+    const known = baselineMemory.get(key) ?? githubCacheFor(client)?.get(key, isPathList)?.value;
+    if (known) return known;
+    const { owner, repo } = parsePrUrl(request.url);
+    const paths = (files: readonly { filename: string; previous_filename?: string }[]) => [
+      ...new Set(files.flatMap((file) => [file.filename, ...(file.previous_filename ? [file.previous_filename] : [])])),
+    ];
+    let value: string[] | null = null;
+    const local = await clones.read(`${owner}/${repo}`, (clone) => clone.changes(request.baseSha, request.baseline));
+    if (local) value = paths(local.files);
+    else {
+      try {
+        const { data } = await client.repos.compareCommits({ owner, repo, base: request.baseSha, head: request.baseline, per_page: 1 });
+        let files = (data.files ?? []) as ApiFile[];
+        if (files.length >= 300) {
+          const whole = await wholeDiffFiles(client, owner, repo, data.merge_base_commit.sha, request.baseline, files);
+          if (!whole) return null;
+          files = whole.files;
+        }
+        value = paths(files);
+      } catch (error) {
+        console.warn('[since-review] The PR files at the baseline are unavailable:', error instanceof Error ? error.message : error);
+        return null;
+      }
+    }
+    baselineMemory.set(key, value);
+    githubCacheFor(client)?.set(key, value);
+    return value;
+  }
+  return { read, baselineFiles };
 }
 
 /** A request for the generated summary of the changed sections (lib/since-review-summary.ts), from the renderer. */

@@ -590,6 +590,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     request: import('../lib/pr-actions').PrActionRequest
   ): Promise<import('../lib/pr-actions').PrActionResult> => ipcRenderer.invoke('perform-pr-action', request),
   getOverviewSince: (since: number): Promise<import('../lib/since-log').SinceEvent[]> => ipcRenderer.invoke('overview-since', since),
+  sinceReviewBaselineFiles: (request: { url: string; baseSha: string; baseline: string }): Promise<string[] | null> =>
+    ipcRenderer.invoke('since-review-baseline-files', request),
   sinceReviewInterdiff: (request: { url: string; from: string; to: string }): Promise<import('../lib/since-review').Interdiff | null> =>
     ipcRenderer.invoke('since-review-interdiff', request),
   sinceReviewSummary: (request: import('./since-review-service').SummaryRequest): Promise<import('./since-review-service').SummaryAnswer | null> =>

@@ -309,7 +309,7 @@ import { createAppWindows } from './app-windows';
 import { createNotificationStore } from './notification-store';
 import { createSinceLog } from './since-log-service';
 import { sinceEventsFromNotifications, type SinceEvent } from '../lib/since-log';
-import { createSinceReviewService, createSinceReviewSummaries, parseInterdiffRequest, parseSummaryRequest, type SummaryAnswer } from './since-review-service';
+import { createSinceReviewService, createSinceReviewSummaries, parseBaselineFilesRequest, parseInterdiffRequest, parseSummaryRequest, type SummaryAnswer } from './since-review-service';
 import type { Interdiff } from '../lib/since-review';
 import { isRereviewLines, parseRereviewTargets, rereviewCacheKey, rereviewCompare, rereviewSize, type RereviewLines } from '../lib/rereview-lines';
 import { createNotificationService, type ToastAction } from './notification-service';
@@ -5559,6 +5559,13 @@ ipcMain.handle('since-review-summary', async (_event, raw: unknown): Promise<Sum
     console.warn('[since-review] Summary unavailable:', error instanceof Error ? error.message : error);
     return null;
   }
+});
+// The PR's files at the baseline, so a file the PR changed then and no longer does reads as reverted.
+ipcMain.handle('since-review-baseline-files', async (_event, raw: unknown): Promise<string[] | null> => {
+  const request = parseBaselineFilesRequest(raw);
+  const token = getResolvedToken();
+  if (!request || !token) return null;
+  return sinceReview.baselineFiles(getGitHubClient(token), request);
 });
 ipcMain.handle('since-review-interdiff', async (_event, raw: unknown): Promise<Interdiff | null> => {
   const request = parseInterdiffRequest(raw);

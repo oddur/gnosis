@@ -76,3 +76,24 @@ void test('a 404 is cached as rewritten only when the baseline commit is gone an
   assert.equal((await service.read(gone as never, request)).kind, 'rewritten');
   assert.equal(gone.compares(), 1, 'cached');
 });
+
+void test('the PR files at the baseline are read once per baseline, and unreadable ones are null', async () => {
+  const { createSinceReviewService } = await import('../src/since-review-service');
+  let compares = 0;
+  const ok = {
+    repos: {
+      compareCommits: (args: { base: string; head: string }) => {
+        compares++;
+        assert.equal(args.head, 'b'.repeat(40));
+        return Promise.resolve({ data: { files: [{ filename: 'src/feature.ts' }, { filename: 'new.ts', previous_filename: 'old.ts' }], merge_base_commit: { sha: 'f'.repeat(40) } } });
+      },
+    },
+  };
+  const service = createSinceReviewService({ read: () => Promise.resolve(undefined) } as never);
+  const request = { url: URL, baseSha: 'e'.repeat(40), baseline: 'b'.repeat(40) };
+  assert.deepEqual(await service.baselineFiles(ok as never, request), ['src/feature.ts', 'new.ts', 'old.ts']);
+  await service.baselineFiles(ok as never, request);
+  assert.equal(compares, 1, 'cached per baseline');
+  const failing = { repos: { compareCommits: () => Promise.reject(new Error('offline')) } };
+  assert.equal(await service.baselineFiles(failing as never, { ...request, baseline: 'c'.repeat(40) }), null);
+});

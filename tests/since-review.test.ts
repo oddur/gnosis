@@ -6,6 +6,7 @@ import {
   createRecordWriter,
   filterDefaultFor,
   splitComparisonFiles,
+  revertedFiles,
   chooseBaseline,
   comparisonPair,
   contextSymbol,
@@ -370,4 +371,17 @@ void test('a file without a patch marks the sections that show it, and is uncove
   assert.deepEqual(mapping.sections.get('shows')?.unknown, ['big.ts']);
   assert.ok(factsLine(mapping.sections.get('shows')!).includes('can’t be shown'));
   assert.deepEqual(mapping.uncovered.map((entry) => entry.path), ['lone.bin']);
+});
+
+void test('a reverted file is one the PR changed at the baseline; a merge from the base is not listed; unknown lists none', () => {
+  const comparison = [
+    { path: 'src/feature.ts', status: 'modified' as const, additions: 0, deletions: 4, patch: '@@ -1,4 +0,0 @@\n-a\n-b\n-c\n-d' },
+    { path: 'src/from-main.ts', status: 'modified' as const, additions: 3, deletions: 1, patch: '@@ -1 +1,3 @@\n-x\n+y\n+z\n+w' },
+    { path: 'src/kept.ts', status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' },
+  ];
+  // The PR now changes only src/kept.ts; at the baseline it also changed src/feature.ts, since reverted.
+  const { reverted } = splitComparisonFiles(comparison, new Set(['src/kept.ts']));
+  const atBaseline = new Set(['src/kept.ts', 'src/feature.ts']);
+  assert.deepEqual(revertedFiles(reverted, atBaseline).map((file) => file.path), ['src/feature.ts'], 'the fully reverted PR file is listed, the merged-in one is not');
+  assert.deepEqual(revertedFiles(reverted, undefined), [], 'the baseline’s files unknown: no reverted entries');
 });

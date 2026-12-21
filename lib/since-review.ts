@@ -554,3 +554,13 @@ export function createRecordWriter(read: () => SinceReviewRecord, write: (record
     settled: () => queue,
   };
 }
+
+/**
+ * The reverted files to list: comparison files the PR diff no longer has (`splitComparisonFiles`) that the PR changed
+ * at the baseline (`atBaseline`, its file paths then). A file a merge from the base brought in was never the PR's, so
+ * it is not listed. Without the baseline's file list, nothing is (fail closed).
+ */
+export function revertedFiles(candidates: readonly InterdiffFile[], atBaseline: ReadonlySet<string> | undefined): InterdiffFile[] {
+  if (!atBaseline) return [];
+  return candidates.filter((file) => atBaseline.has(file.path) || (!!file.previousPath && atBaseline.has(file.previousPath)));
+}

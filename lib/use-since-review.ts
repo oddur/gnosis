@@ -7,6 +7,7 @@ import {
   comparisonPair,
   createRecordWriter,
   splitComparisonFiles,
+  revertedFiles,
   forPair,
   lastReadHead,
   readSinceReviewRecord,
@@ -16,7 +17,7 @@ import {
   type SinceReviewBaseline,
   type SinceReviewRecord,
 } from './since-review';
-import { INTERDIFF_RETRY_MS, interdiffState, loadInterdiff, registerComparisons, retryFailed, useSinceReviewStore, type InterdiffState } from './since-review-store';
+import { INTERDIFF_RETRY_MS, baselineFilesOf, interdiffState, loadInterdiff, registerComparisons, retryFailed, useSinceReviewStore, type InterdiffState } from './since-review-store';
 import { viewerReview, type QueueSignals } from './queue-signals';
 import type { ReviewSubject } from './workbench';
 
@@ -147,8 +148,12 @@ export function useSinceReview(subject: ReviewSubject, login: string | null, sig
     const snapshot = inspectionData.peekChanges(member);
     const own = snapshot?.metadata.headSha === member.headSha ? new Set(snapshot.files.flatMap((file) => [file.path, ...(file.previousPath ? [file.previousPath] : [])])) : undefined;
     // Files the PR diff no longer has stay: the push since the review took them back out (reverted).
+    // Only files the PR changed at the baseline count as reverted: a merge from the base brings in others. Without the
+    // baseline's list, none are listed (fail closed).
     const split = state?.kind === 'files' ? splitComparisonFiles(state.files, own) : undefined;
-    return [{ url: member.url, number: member.number, title: member.title, headSha: member.headSha, baseline, ...(state ? { state } : {}), ...(split ? { files: split.files, reverted: split.reverted } : {}) }];
+    const atBaseline = split?.reverted.length ? (baselineFilesOf(member.url, member.baseSha, baseline.sha) ?? undefined) : undefined;
+    const reverted = split ? revertedFiles(split.reverted, atBaseline) : undefined;
+    return [{ url: member.url, number: member.number, title: member.title, headSha: member.headSha, baseline, ...(state ? { state } : {}), ...(split ? { files: split.files, reverted } : {}) }];
   }), [subject.members, baselines, storeVersion, inspectionVersion]);
   return useMemo((): SinceReviewSubject | undefined => {
     if (!pairs.length) return undefined;

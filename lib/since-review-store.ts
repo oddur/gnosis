@@ -98,3 +98,23 @@ const subscribe = (listener: () => void) => {
 export function useSinceReviewStore(): number {
   return useSyncExternalStore(subscribe, () => version);
 }
+
+/** The PR's changed files at each baseline (lib/since-review.ts `revertedFiles`): a set, `null` when unreadable. */
+const baselineFiles = new Map<string, ReadonlySet<string> | null | 'loading'>();
+/** Reads the PR's files at a baseline once per session; undefined while loading, null when they can't be read. */
+export function baselineFilesOf(url: string, baseSha: string, baseline: string): ReadonlySet<string> | null | undefined {
+  const id = `${url}\u0000${baseline}`;
+  const known = baselineFiles.get(id);
+  if (known !== undefined) return known === 'loading' ? undefined : known;
+  const read = typeof window === 'undefined' ? undefined : window.electronAPI.sinceReviewBaselineFiles;
+  if (!read) {
+    baselineFiles.set(id, null);
+    return null;
+  }
+  baselineFiles.set(id, 'loading');
+  void read({ url, baseSha, baseline })
+    .then((paths) => baselineFiles.set(id, paths ? new Set(paths) : null))
+    .catch(() => baselineFiles.set(id, null))
+    .finally(notify);
+  return undefined;
+}
