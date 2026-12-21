@@ -51,6 +51,9 @@ void app.whenReady().then(async () => {
     await waitSettled(win.webContents, 'since-review');
     await wait("!!document.querySelector('[data-since-review-card] [data-since-review-overall]')", 'the card');
   };
+  const started = Date.now();
+  /** Prints how far the suite got, for the job log. */
+  const step = (name: string) => console.log(`[since-review] ${name} at ${((Date.now() - started) / 1000).toFixed(1)}s`);
   const collapsed = "[...document.querySelectorAll('.explanation-document > .explanation-section')].map(s=>s.hasAttribute('data-collapsed')).join()";
   const card = "document.querySelector('[data-since-review-card]')";
   const sectionOne = "document.querySelector('[data-explanation-section=\"1\"]')";
@@ -84,6 +87,7 @@ void app.whenReady().then(async () => {
     await js(`${filter}.click()`);
     await wait(`${filter}.getAttribute('aria-pressed')==='false' && document.querySelectorAll('.commit-stream-row').length>1`, 'every file again');
 
+    step('first visit');
     // ── Explanation, first visit: everything shows, under the card ──
     await openExplanation();
     assert.equal(await js(`${card}.hasAttribute('data-return-mode')`), false, 'a first visit is not return mode');
@@ -93,6 +97,7 @@ void app.whenReady().then(async () => {
     // The facts first, then the sentence once it arrives.
     await wait(`!!${card}.querySelector('[data-since-review-section="1"] [data-since-review-summary=ready]')`, 'the summary sentence');
 
+    step('return');
     // ── Explanation, on return: return mode ──
     await openPr('');
     await openExplanation();
@@ -107,6 +112,7 @@ void app.whenReady().then(async () => {
     // The explanation's diff shows only what changed, as Changes does.
     await js(`${sectionOne}.querySelector('[data-since-review-only]').click()`);
     await wait(`!!${sectionOne}.querySelector('[data-since-review-interdiff]')`, 'only what changed in the explanation');
+    step('whole');
     // Show the whole explanation: every section opens, and it is remembered until the next push.
     await js(`${card}.querySelector('[data-since-review-whole]').click()`);
     await wait(`${collapsed}==='false,false,false' && !${card}.hasAttribute('data-return-mode')`, 'the whole explanation');
@@ -115,6 +121,7 @@ void app.whenReady().then(async () => {
     await openExplanation();
     assert.equal(await js(`${card}.hasAttribute('data-return-mode')`), false, 'the whole explanation is remembered');
     assert.equal(await js(collapsed), 'false,false,false');
+    step('jump');
     // A changed section on the card jumps to it, and reading every changed section reads the changes.
     await js(`${card}.querySelector('[data-since-review-section="1"]').click()`);
     await waitSettled(win.webContents, 'explanation-navigation');
@@ -124,6 +131,7 @@ void app.whenReady().then(async () => {
     // Changes no longer filters: every change is read.
     await clickControl(win.webContents, 'changes');
     await wait("!document.querySelector('[data-since-review-filter]')", 'no filter once read');
+    step('mark read');
     // Mark changes as read, from a fresh start: the card says so at once.
     await js("for (const key of Object.keys(localStorage)) if (key.startsWith('gnosis-since-review:')) localStorage.removeItem(key)");
     await openPr('');
