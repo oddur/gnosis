@@ -1,7 +1,0 @@
-{
-  "name": "lab",
-  "exports": {
-    ".": "./index.js",
-    "./package.json": "./package.json"
-  }
-}

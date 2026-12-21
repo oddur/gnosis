@@ -1,3 +1,0 @@
-motion/prores/*.mov filter=lfs diff=lfs merge=lfs -text
-macos/Default.png filter=lfs diff=lfs merge=lfs -text
-macos/Dark.png filter=lfs diff=lfs merge=lfs -text

@@ -1,5 +1,0 @@
-MIDDLEWARE = [
-    "security",
-    "sessions",
-    "auth",
-]
