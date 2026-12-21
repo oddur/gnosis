@@ -1,0 +1,32 @@
+diff --git a/apps/storefront/src/cart-summary.ts b/apps/storefront/src/cart-summary.ts
+index 15475fd..08019ea 100644
+--- a/apps/storefront/src/cart-summary.ts
++++ b/apps/storefront/src/cart-summary.ts
+@@ -3,5 +3,5 @@ import type { Cart } from './cart';
+ 
+ /** The line under the cart button, such as "3 items, €42.00". */
+ export function cartSummary(cart: Cart): string {
+-  return `${cart.items.length} items, ${formatAmount(cart.totalCents, cart.currency)}`;
++  return `${cart.items.length} items, ${formatAmount({ cents: cart.totalCents, currency: cart.currency, locale: cart.locale })}`;
+ }
+diff --git a/packages/money/src/format.ts b/packages/money/src/format.ts
+index dde4f88..3c476a5 100644
+--- a/packages/money/src/format.ts
++++ b/packages/money/src/format.ts
+@@ -1,7 +1,11 @@
+-const SYMBOLS: Record<string, string> = { EUR: '€', USD: '$', GBP: '£' };
++export interface FormatAmountOptions {
++  cents: number;
++  currency: string;
++  /** A BCP 47 locale; en-US when unset. */
++  locale?: string;
++}
+ 
+-/** An amount in cents as text, such as €19.99. */
+-export function formatAmount(cents: number, currency: string): string {
+-  const symbol = SYMBOLS[currency] ?? `${currency} `;
+-  return `${symbol}${(cents / 100).toFixed(2)}`;
++/** An amount in cents as text in the locale's form, such as €19.99 in en-US or 19,99 € in de-DE. */
++export function formatAmount({ cents, currency, locale = 'en-US' }: FormatAmountOptions): string {
++  return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(cents / 100);
+ }

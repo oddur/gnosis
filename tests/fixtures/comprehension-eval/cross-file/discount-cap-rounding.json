@@ -1,0 +1,96 @@
+{
+  "id": "discount-cap-rounding",
+  "change": "bugfix",
+  "diffPath": "diffs/discount-cap-rounding.diff",
+  "title": "Cap discounts at half and round them to the cent",
+  "description": "Discounts could take an order to zero, and the part of a cent was always lost to the customer. Cap discounts and round them properly.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "ApplyDiscount now caps the percent at maxDiscountPercent (50) instead of 100, and rounds the discount to the nearest cent (half a cent up) instead of dropping the fraction.",
+      "keyFacts": [
+        "maxDiscountPercent"
+      ]
+    },
+    {
+      "id": "where-cap",
+      "kind": "where",
+      "question": "Where is the largest allowed discount set?",
+      "expected": "maxDiscountPercent in pricing/discount.go.",
+      "keyFacts": [
+        "maxDiscountPercent"
+      ]
+    },
+    {
+      "id": "nine-ninety-nine",
+      "kind": "before-after",
+      "question": "What does ApplyDiscount(999, 15) return before and after this change?",
+      "expected": "850 before and 849 now: the 149.85-cent discount was cut to 149 and is now rounded to 150.",
+      "keyFacts": [
+        "850",
+        "849"
+      ]
+    },
+    {
+      "id": "old-fraction",
+      "kind": "old-behaviour",
+      "question": "Before this change, what happened to a fraction of a cent in the discount?",
+      "expected": "It was dropped: integer division truncated the discount, so the customer paid the fraction."
+    },
+    {
+      "id": "over-cap",
+      "kind": "edge",
+      "question": "What does ApplyDiscount return for 2000 cents at 80 percent?",
+      "expected": "1000: the percent is capped at 50.",
+      "keyFacts": [
+        "1000"
+      ]
+    },
+    {
+      "id": "staff-orders",
+      "kind": "risk",
+      "needsContext": true,
+      "crossFile": true,
+      "question": "Which existing orders pay a different price because of the new cap?",
+      "expected": "Staff orders: PriceOrder in checkout/order.go applies promos.StaffPercent, which is 100, so staff used to pay nothing and now pay half the subtotal.",
+      "keyFacts": [
+        "StaffPercent",
+        "PriceOrder"
+      ],
+      "wrongFacts": [
+        "\\bno (existing )?(orders|callers)\\b",
+        "staff (orders )?(still )?(pay nothing|are free)",
+        "only (promo|coupon) codes? (above|over) 50"
+      ]
+    },
+    {
+      "id": "cap-tested",
+      "kind": "risk",
+      "needsContext": true,
+      "crossFile": true,
+      "question": "Do the tests cover the new cap and the rounding?",
+      "expected": "No. TestApplyDiscount in pricing/discount_test.go, which this PR does not change, checks only 10% of 1000 and 0%, which give the same results before and after.",
+      "keyFacts": [
+        "TestApplyDiscount"
+      ],
+      "wrongFacts": [
+        "(cap|rounding) (is|are) (covered|tested)",
+        "tests? (covers?|checks?) the (cap|rounding)"
+      ]
+    }
+  ],
+  "research": {
+    "files": {
+      "pricing/discount.go": "package pricing\n\n// ApplyDiscount takes percent off a total in cents.\nfunc ApplyDiscount(totalCents int64, percent int) int64 {\n\tif percent <= 0 {\n\t\treturn totalCents\n\t}\n\tif percent > 100 {\n\t\tpercent = 100\n\t}\n\tdiscount := totalCents * int64(percent) / 100\n\treturn totalCents - discount\n}\n",
+      "docs/pricing.md": "# Pricing\n\nDiscounts take up to 100% off an order's subtotal.\n"
+    },
+    "context": {
+      "go.mod": "module example.com/shop\n\ngo 1.22\n",
+      "pricing/discount_test.go": "package pricing\n\nimport \"testing\"\n\nfunc TestApplyDiscount(t *testing.T) {\n\tif got := ApplyDiscount(1000, 10); got != 900 {\n\t\tt.Fatalf(\"ApplyDiscount(1000, 10) = %d, want 900\", got)\n\t}\n\tif got := ApplyDiscount(1000, 0); got != 1000 {\n\t\tt.Fatalf(\"ApplyDiscount(1000, 0) = %d, want 1000\", got)\n\t}\n}\n",
+      "checkout/order.go": "package checkout\n\nimport (\n\t\"example.com/shop/pricing\"\n\t\"example.com/shop/promos\"\n)\n\ntype Order struct {\n\tSubtotalCents int64\n\tStaff         bool\n\tPromoPercent  int\n}\n\n// PriceOrder is what the customer pays: a staff order takes the staff discount, any other its promo code's.\nfunc PriceOrder(order Order) int64 {\n\tpercent := order.PromoPercent\n\tif order.Staff {\n\t\tpercent = promos.StaffPercent\n\t}\n\treturn pricing.ApplyDiscount(order.SubtotalCents, percent)\n}\n",
+      "promos/staff.go": "package promos\n\n// StaffPercent is the discount on orders staff place for themselves: they pay nothing.\nconst StaffPercent = 100\n"
+    }
+  }
+}

@@ -1,0 +1,65 @@
+diff --git a/src/billing/due-date.test.ts b/src/billing/due-date.test.ts
+new file mode 100644
+index 0000000..356f568
+--- /dev/null
++++ b/src/billing/due-date.test.ts
+@@ -0,0 +1,18 @@
++import { describe, expect, it } from 'vitest';
++import { dueDate } from './due-date';
++
++const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
++
++describe('dueDate', () => {
++  it('keeps a weekday due date', () => {
++    expect(dueDate(day('2026-03-02'), 30)).toEqual(day('2026-04-01'));
++  });
++
++  it('moves a Saturday due date to Monday', () => {
++    expect(dueDate(day('2026-03-05'), 30)).toEqual(day('2026-04-06'));
++  });
++
++  it('moves a Sunday due date to Monday', () => {
++    expect(dueDate(day('2026-03-06'), 30)).toEqual(day('2026-04-06'));
++  });
++});
+diff --git a/src/billing/due-date.ts b/src/billing/due-date.ts
+index eaee146..6585c84 100644
+--- a/src/billing/due-date.ts
++++ b/src/billing/due-date.ts
+@@ -17,9 +17,13 @@
+   return days as Terms;
+ }
+ 
+-/** The date an invoice issued on `issued` is due. */
++/** The date an invoice issued on `issued` is due. A due date on a Saturday or Sunday moves to the next Monday. */
+ export function dueDate(issued: Date, terms: Terms): Date {
+-  return addDays(issued, terms);
++  const due = addDays(issued, terms);
++  const weekday = due.getUTCDay();
++  if (weekday === SATURDAY) return addDays(due, 2);
++  if (weekday === SUNDAY) return addDays(due, 1);
++  return due;
+ }
+ 
+ /** Whole days from `from` to `to`; negative when `to` is earlier. */
+diff --git a/src/billing/reminders.ts b/src/billing/reminders.ts
+index 2a22594..d9956a1 100644
+--- a/src/billing/reminders.ts
++++ b/src/billing/reminders.ts
+@@ -1,13 +1,14 @@
+ import { addDays } from './calendar';
++import { dueDate } from './due-date';
+ import type { Invoice } from './invoice';
+ import { sendEmail } from '../mail';
+ 
+ /** How many days before the due date the payment reminder goes out. */
+ export const REMINDER_LEAD_DAYS = 3;
+ 
+-/** The date the payment reminder for an invoice is sent. */
++/** The date the payment reminder for an invoice is sent: REMINDER_LEAD_DAYS before its due date, after any weekend move. */
+ export function reminderDate(invoice: Invoice): Date {
+-  return addDays(invoice.issuedAt, invoice.terms - REMINDER_LEAD_DAYS);
++  return addDays(dueDate(invoice.issuedAt, invoice.terms), -REMINDER_LEAD_DAYS);
+ }
+ 
+ /** Sends the payment reminder when today is its day and the invoice is unpaid. */

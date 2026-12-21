@@ -1,0 +1,40 @@
+{
+  "id": "blob-store-trait",
+  "change": "A trait with two implementations replaces a concrete field",
+  "title": "Store uploads behind a BlobStore trait, with a disk store for local runs",
+  "description": "Uploader held an S3Store. A BlobStore trait now names put, get and delete; S3Store implements it (upload and download become put and get) and a new DiskStore implements it on the file system. Uploader holds an Arc<dyn BlobStore> and gains discard.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "The change is how three types relate to a new trait; the section with the trait draws it.",
+      "diagrams": "none",
+      "alsoAcceptable": ["class"]
+    },
+    {
+      "place": "topic",
+      "hint": "the BlobStore trait and the stores",
+      "files": ["src/storage/mod.rs", "src/storage/s3.rs", "src/storage/disk.rs", "src/upload.rs"],
+      "why": "Which type implements the trait, and what Uploader holds now, is the question this change raises.",
+      "diagrams": [
+        {
+          "kind": "class",
+          "mustInclude": ["BlobStore", "S3Store", "DiskStore", "Uploader", "put"],
+          "mustShow": [
+            "S3Store and DiskStore implement BlobStore",
+            "Uploader holds a BlobStore in store instead of an S3Store in s3",
+            "upload and download are replaced by put and get"
+          ],
+          "why": "A trait, its implementations and a field that changed type are a change to types, not to runtime order.",
+          "types": {
+            "types": ["BlobStore", "S3Store", "DiskStore", "Uploader"],
+            "relations": [
+              { "from": "S3Store", "to": "BlobStore", "kinds": ["implements", "inherits"] },
+              { "from": "DiskStore", "to": "BlobStore", "kinds": ["implements", "inherits"] },
+              { "from": "Uploader", "to": "BlobStore", "kinds": ["composition", "aggregation", "association", "dependency"] }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+---
+/**
+ * The docs pages in their groups, used by the sidebar and by the mobile menu. Each group is a list labelled by a small
+ * muted label. `idPrefix` keeps the label ids unique, because the page renders this twice.
+ */
+export interface DocsLink {
+  id: string;
+  title: string;
+  prerelease?: boolean;
+}
+export interface DocsGroup {
+  label: string;
+  pages: DocsLink[];
+}
+interface Props {
+  groups: DocsGroup[];
+  current?: string;
+  idPrefix: string;
+}
+const { groups, current, idPrefix } = Astro.props;
+const labelId = (label: string) => `${idPrefix}-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+---
+
+{groups.map((group) => (
+  <div class="docs-nav-group">
+    <p class="docs-nav-label" id={labelId(group.label)}>
+      {group.label}
+    </p>
+    <ol class="docs-nav-list" aria-labelledby={labelId(group.label)}>
+      {group.pages.map((page) => (
+        <li>
+          <a href={`/docs/${page.id}/`} aria-current={page.id === current ? 'page' : undefined}>
+            {page.title}
+            {page.prerelease && <span class="prerelease-tag">Pre-release</span>}
+          </a>
+        </li>
+      ))}
+    </ol>
+  </div>
+))}
+
+<style>
+  .docs-nav-group {
+    margin-top: 16px;
+  }
+  .docs-nav-label {
+    margin: 0 0 4px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 550;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+</style>

@@ -1,0 +1,32 @@
+diff --git a/src/money/index.ts b/src/money/index.ts
+index cfa06b2..a4d33f6 100644
+--- a/src/money/index.ts
++++ b/src/money/index.ts
+@@ -1,2 +1,2 @@
+-export { parseAmount } from './parse';
++export { InvalidAmountError, parseAmount } from './parse';
+ export { formatCents } from './format';
+diff --git a/src/money/parse.ts b/src/money/parse.ts
+index 73cce60..d17b833 100644
+--- a/src/money/parse.ts
++++ b/src/money/parse.ts
+@@ -1,8 +1,16 @@
+ // Parses amounts typed by people or read from files.
+ 
+-/** "12.50", "$12.50" or "12" as a number of dollars; NaN when it is not an amount. */
++export class InvalidAmountError extends Error {
++  constructor(input: string) {
++    super(`Not an amount: ${input}`);
++    this.name = 'InvalidAmountError';
++  }
++}
++
++/** "12.50", "$12.50" or "12" as a whole number of cents. Throws InvalidAmountError when it is not an amount. */
+ export function parseAmount(input: string): number {
+   const cleaned = input.trim().replace(/^\$/, '');
+-  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return NaN;
+-  return Number(cleaned);
++  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) throw new InvalidAmountError(input);
++  const [whole, fraction = ''] = cleaned.split('.');
++  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+ }

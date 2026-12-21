@@ -1,0 +1,10 @@
+{
+  "description": "Both sides rename the same file to different names.",
+  "language": "typescript",
+  "category": "files/rename",
+  "expected": {
+    "src/old.ts": "local",
+    "src/left.ts": "local",
+    "src/right.ts": "local"
+  }
+}

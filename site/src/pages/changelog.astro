@@ -1,0 +1,91 @@
+---
+import Base from '../layouts/Base.astro';
+import Icon from '../components/Icon.astro';
+import { changelogReleases, getReleases, releasesUrl } from '../lib/releases';
+import { marked, type Tokens } from 'marked';
+const { releases: all, unavailable, more } = await getReleases();
+const releases = changelogReleases(all);
+function formatDate(iso: string) {
+  return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+}
+// Release Markdown is authored by the repository's maintainers, like website source. The version title is an h2, so
+// the body's top headings become h3 and the rest follow below them. This covers Markdown headings only: a raw HTML
+// heading such as <h2> in a release body stays as written (our release notes use Markdown).
+function renderBody(body: string) {
+  const tokens = marked.lexer(body, { gfm: true });
+  const headings: Tokens.Heading[] = [];
+  marked.walkTokens(tokens, (token) => {
+    if (token.type === 'heading') headings.push(token as Tokens.Heading);
+  });
+  const shift = headings.length ? 3 - Math.min(...headings.map((heading) => heading.depth)) : 0;
+  for (const heading of headings) heading.depth = Math.min(6, Math.max(3, heading.depth + shift));
+  return marked.parser(tokens, { gfm: true, async: false });
+}
+---
+
+<Base title="Changelog — Gnosis" description="What's new in Gnosis. Release notes and downloads from GitHub.">
+  <main id="main" class="changelog frame">
+    <header class="changelog-intro">
+      <h1>Changelog</h1>
+      <div>
+        <p>What's new in Gnosis.</p>
+        <a href={releasesUrl} class="text-link">
+          All releases on GitHub <Icon name="arrow" size={18} />
+        </a>
+      </div>
+    </header>
+    {(unavailable || releases.length === 0) && (
+      <section class="release-unavailable">
+        <h2>Release notes are available on GitHub.</h2>
+        <p>We couldn't include them in this version of the site.</p>
+        <a class="button button-primary" href={releasesUrl}>
+          Open release notes <Icon name="arrow" size={18} />
+        </a>
+      </section>
+    )}
+    {releases.length > 1 && (
+      <nav class="release-index" aria-label="Versions">
+        <ul>
+          {releases.map((release) => (
+            <li>
+              <a href={`#${release.tag_name}`}>{release.tag_name}</a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    )}
+    <ol class="release-list">
+      {releases.map((release) => (
+        <li class="release" id={release.tag_name}>
+          <aside class="release-meta">
+            <a href={`#${release.tag_name}`} class="release-version">
+              {release.tag_name}
+            </a>
+            <time datetime={release.published_at}>{formatDate(release.published_at)}</time>
+            {release.prerelease && <span class="release-preview">Preview release</span>}
+          </aside>
+          <article>
+            <h2>
+              {release.name && release.name !== release.tag_name
+                ? release.name
+                : `Gnosis ${release.tag_name.replace(/^v/, '')}`}
+            </h2>
+            {release.body?.trim() ? (
+              <div class="release-body" set:html={renderBody(release.body)} />
+            ) : (
+              <p>See the release on GitHub for details and downloads.</p>
+            )}
+            <a class="text-link" href={release.html_url}>
+              Release and downloads <Icon name="arrow" size={17} />
+            </a>
+          </article>
+        </li>
+      ))}
+    </ol>
+    {more && (
+      <a class="text-link release-older" href={releasesUrl}>
+        Older releases on GitHub <Icon name="arrow" size={18} />
+      </a>
+    )}
+  </main>
+</Base>

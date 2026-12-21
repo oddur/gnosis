@@ -1,0 +1,77 @@
+diff --git a/migrations/20250312101500_projects_archived_at.up.sql b/migrations/20250312101500_projects_archived_at.up.sql
+new file mode 100644
+index 0000000..73d74c5
+--- /dev/null
++++ b/migrations/20250312101500_projects_archived_at.up.sql
+@@ -0,0 +1,10 @@
++-- Replaces the boolean projects.archived with the time it was archived.
++ALTER TABLE projects ADD COLUMN archived_at timestamptz NULL;
++
++-- Archived projects before this migration get their last update time; the exact time is not known.
++UPDATE projects SET archived_at = updated_at WHERE archived;
++
++DROP INDEX IF EXISTS projects_active_idx;
++CREATE INDEX projects_active_idx ON projects (workspace_id, name) WHERE archived_at IS NULL;
++
++ALTER TABLE projects DROP COLUMN archived;
+diff --git a/migrations/20250312101500_projects_archived_at.down.sql b/migrations/20250312101500_projects_archived_at.down.sql
+new file mode 100644
+index 0000000..a5848f5
+--- /dev/null
++++ b/migrations/20250312101500_projects_archived_at.down.sql
+@@ -0,0 +1,7 @@
++ALTER TABLE projects ADD COLUMN archived boolean NOT NULL DEFAULT false;
++UPDATE projects SET archived = true WHERE archived_at IS NOT NULL;
++
++DROP INDEX IF EXISTS projects_active_idx;
++CREATE INDEX projects_active_idx ON projects (workspace_id, name) WHERE NOT archived;
++
++ALTER TABLE projects DROP COLUMN archived_at;
+diff --git a/internal/store/projects.go b/internal/store/projects.go
+index 8d1aff7..5eccc38 100644
+--- a/internal/store/projects.go
++++ b/internal/store/projects.go
+@@ -14,13 +14,16 @@ type Project struct {
+ 	WorkspaceID string
+ 	Name        string
+-	Archived    bool
++	ArchivedAt  *time.Time
+ 	UpdatedAt   time.Time
+ }
+ 
++// Archived reports whether the project is archived.
++func (p Project) Archived() bool { return p.ArchivedAt != nil }
++
+-const projectColumns = `id, workspace_id, name, archived, updated_at`
++const projectColumns = `id, workspace_id, name, archived_at, updated_at`
+ 
+ func scanProject(row pgx.Row) (Project, error) {
+ 	var p Project
+-	err := row.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Archived, &p.UpdatedAt)
++	err := row.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.ArchivedAt, &p.UpdatedAt)
+ 	return p, err
+ }
+@@ -52,3 +55,3 @@ func (s *Store) ArchiveProject(ctx context.Context, id string) error {
+-	_, err := s.db.Exec(ctx, `UPDATE projects SET archived = true, updated_at = now() WHERE id = $1`, id)
++	_, err := s.db.Exec(ctx, `UPDATE projects SET archived_at = now(), updated_at = now() WHERE id = $1 AND archived_at IS NULL`, id)
+ 	return err
+ }
+diff --git a/internal/httpapi/projects.go b/internal/httpapi/projects.go
+index 55372ba..dc51fc1 100644
+--- a/internal/httpapi/projects.go
++++ b/internal/httpapi/projects.go
+@@ -20,9 +20,10 @@ func toProjectJSONList(projects []store.Project) []projectJSON {
+ type projectJSON struct {
+-	ID       string `json:"id"`
+-	Name     string `json:"name"`
+-	Archived bool   `json:"archived"`
++	ID         string     `json:"id"`
++	Name       string     `json:"name"`
++	Archived   bool       `json:"archived"`
++	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
+ }
+ 
+ func toProjectJSON(p store.Project) projectJSON {
+-	return projectJSON{ID: p.ID, Name: p.Name, Archived: p.Archived}
++	return projectJSON{ID: p.ID, Name: p.Name, Archived: p.Archived(), ArchivedAt: p.ArchivedAt}
+ }

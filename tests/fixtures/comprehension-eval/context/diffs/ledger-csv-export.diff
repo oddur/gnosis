@@ -1,0 +1,25 @@
+diff --git a/src/reports/csv-export.ts b/src/reports/csv-export.ts
+index 2fa1628..e2d652a 100644
+--- a/src/reports/csv-export.ts
++++ b/src/reports/csv-export.ts
+@@ -1,8 +1,19 @@
+ import type { LedgerRow } from './ledger';
+ 
++/**
++ * One CSV field: wrapped in double quotes when it holds a comma, a double quote or a line break, with each double
++ * quote inside it doubled (RFC 4180).
++ */
++export function escapeCsvField(value: string): string {
++  if (!/[",\r\n]/.test(value)) return value;
++  return `"${value.replace(/"/g, '""')}"`;
++}
++
+ /** The ledger as CSV text: a header line, then one line per row. */
+ export function exportLedgerCsv(rows: readonly LedgerRow[]): string {
+   const header = ['date', 'account', 'memo', 'amount'].join(',');
+-  const lines = rows.map((row) => [row.date, row.account, row.memo, row.amount.toFixed(2)].join(','));
++  const lines = rows.map((row) =>
++    [row.date, row.account, row.memo, row.amount.toFixed(2)].map(escapeCsvField).join(',')
++  );
+   return [header, ...lines].join('\n');
+ }

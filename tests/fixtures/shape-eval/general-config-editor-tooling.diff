@@ -1,0 +1,73 @@
+diff --git a/.editorconfig b/.editorconfig
+new file mode 100644
+index 00000000..ebf08016
+--- /dev/null
++++ b/.editorconfig
+@@ -0,0 +1,15 @@
++root = true
++
++[*]
++charset = utf-8
++end_of_line = lf
++insert_final_newline = true
++indent_style = space
++indent_size = 2
++trim_trailing_whitespace = true
++
++[*.md]
++trim_trailing_whitespace = false
++
++[Makefile]
++indent_style = tab
+diff --git a/.gitattributes b/.gitattributes
+index 3f3c4fd6..8da48541 100644
+--- a/.gitattributes
++++ b/.gitattributes
+@@ -1,2 +1,4 @@
+ * text=auto
+ *.png binary
++# Snapshot fixtures are compared byte for byte: keep LF on every platform.
++test/fixtures/snapshots/** text eol=lf
+diff --git a/.prettierrc.json b/.prettierrc.json
+new file mode 100644
+index 00000000..30efa93b
+--- /dev/null
++++ b/.prettierrc.json
+@@ -0,0 +1,11 @@
++{
++  "printWidth": 120,
++  "singleQuote": true,
++  "trailingComma": "es5",
++  "overrides": [
++    {
++      "files": "*.md",
++      "options": { "proseWrap": "preserve" }
++    }
++  ]
++}
+diff --git a/.vscode/extensions.json b/.vscode/extensions.json
+new file mode 100644
+index 00000000..13bcf555
+--- /dev/null
++++ b/.vscode/extensions.json
+@@ -0,0 +1,3 @@
++{
++  "recommendations": ["editorconfig.editorconfig", "esbenp.prettier-vscode", "dbaeumer.vscode-eslint"]
++}
+diff --git a/.vscode/settings.json b/.vscode/settings.json
+new file mode 100644
+index 00000000..ab46f3e0
+--- /dev/null
++++ b/.vscode/settings.json
+@@ -0,0 +1,11 @@
++{
++  "editor.formatOnSave": true,
++  "editor.defaultFormatter": "esbenp.prettier-vscode",
++  "files.eol": "\n",
++  "search.exclude": {
++    "**/dist": true,
++    "**/coverage": true,
++    "test/fixtures/snapshots": true
++  },
++  "typescript.tsdk": "node_modules/typescript/lib"
++}

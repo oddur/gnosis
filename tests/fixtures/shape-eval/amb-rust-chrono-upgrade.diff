@@ -1,0 +1,79 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 4b10004..696fb55 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -11,4 +11,4 @@ edition = "2021"
+ [dependencies]
+ anyhow = "1"
+-chrono = { version = "0.4.31", default-features = false, features = ["clock", "serde"] }
++chrono = { version = "0.4.38", default-features = false, features = ["clock", "serde"] }
+ serde = { version = "1", features = ["derive"] }
+diff --git a/Cargo.lock b/Cargo.lock
+index a4435a7..9eac17b 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -88,12 +88,12 @@ dependencies = [
+ [[package]]
+ name = "chrono"
+-version = "0.4.31"
++version = "0.4.38"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7f2c685bad3eb3d45a01354cedb7d5faa66194d1d58ba6e267a8de788f79db38"
++checksum = "a21f936df1771bf62b77f047b726c4625ff2e8aa607c01ec06e5a05bd8463401"
+ dependencies = [
+  "android-tzdata",
+  "iana-time-zone",
+  "num-traits",
+  "serde",
+- "windows-targets 0.48.5",
++ "windows-targets 0.52.6",
+ ]
+diff --git a/src/event_log.rs b/src/event_log.rs
+index bf63630..1d90c41 100644
+--- a/src/event_log.rs
++++ b/src/event_log.rs
+@@ -1,20 +1,21 @@
+-use chrono::{NaiveDateTime, TimeZone, Utc};
++use chrono::{DateTime, Utc};
+ 
+ /// One line of the event log: `<unix seconds> <kind> <payload>`.
+ pub struct LogLine<'a> {
+-    pub at: NaiveDateTime,
++    pub at: DateTime<Utc>,
+     pub kind: &'a str,
+     pub payload: &'a str,
+ }
+ 
+-/// Parses a log line. Returns None for a malformed line.
++/// Parses a log line. Returns None for a malformed line or a timestamp chrono cannot represent.
+ pub fn parse_line(line: &str) -> Option<LogLine<'_>> {
+     let mut parts = line.splitn(3, ' ');
+     let secs: i64 = parts.next()?.parse().ok()?;
+-    let at = NaiveDateTime::from_timestamp_opt(secs, 0)?;
++    // chrono 0.4.35 deprecates NaiveDateTime::from_timestamp_opt for DateTime::from_timestamp.
++    let at = DateTime::from_timestamp(secs, 0)?;
+     Some(LogLine { at, kind: parts.next()?, payload: parts.next().unwrap_or("") })
+ }
+ 
+-pub fn format_day(at: NaiveDateTime) -> String {
+-    Utc.from_utc_datetime(&at).format("%Y-%m-%d").to_string()
++pub fn format_day(at: DateTime<Utc>) -> String {
++    at.format("%Y-%m-%d").to_string()
+ }
+diff --git a/src/report.rs b/src/report.rs
+index 4d4db92..da7ecee 100644
+--- a/src/report.rs
++++ b/src/report.rs
+@@ -22,3 +22,3 @@ pub fn daily_counts(lines: &[LogLine<'_>]) -> BTreeMap<String, usize> {
+ pub fn newest(lines: &[LogLine<'_>]) -> Option<String> {
+-    lines.iter().map(|line| line.at).max().map(|at| at.format("%Y-%m-%dT%H:%M:%S").to_string())
++    lines.iter().map(|line| line.at).max().map(|at| at.to_rfc3339())
+ }
+diff --git a/tests/event_log.rs b/tests/event_log.rs
+index 46b49ca..8fbda5e 100644
+--- a/tests/event_log.rs
++++ b/tests/event_log.rs
+@@ -9,2 +9,2 @@ fn parses_a_line() {
+-    assert_eq!(line.at.to_string(), "2024-03-01 12:00:00");
++    assert_eq!(line.at.to_rfc3339(), "2024-03-01T12:00:00+00:00");
+ }

@@ -1,0 +1,16 @@
+diff --git a/importer/batching.py b/importer/batching.py
+index 4d5e6f7..8a9b0c1 100644
+--- a/importer/batching.py
++++ b/importer/batching.py
+@@ -1,8 +1,10 @@
+ from .rows import Row
+ 
+ # Batches hold at most 32 rows so one failed insert retries a small set.
+-MAX_BATCH_ROWS = 40
++MAX_BATCH_ROWS = 50
+ 
+ 
+ def split_batches(rows: list[Row]) -> list[list[Row]]:
++    if not rows:
++        return []
+     return [rows[i : i + MAX_BATCH_ROWS] for i in range(0, len(rows), MAX_BATCH_ROWS)]

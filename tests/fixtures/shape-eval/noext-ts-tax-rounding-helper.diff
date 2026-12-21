@@ -1,0 +1,84 @@
+diff --git a/src/billing/invoice.ts b/src/billing/invoice.ts
+index 83d5511e..66665d7f 100644
+--- a/src/billing/invoice.ts
++++ b/src/billing/invoice.ts
+@@ -1,4 +1,4 @@
+-import { fromCents, toCents } from './money';
++import { fromCents, roundHalfEven, toCents } from './money';
+ import type { InvoiceLine } from './types';
+ 
+ export interface InvoiceTotals {
+@@ -7,9 +7,18 @@ export interface InvoiceTotals {
+   gross: number;
+ }
+ 
++/**
++ * The tax on one line, in whole cents. It is worked out in integer cents and basis points, so a float such as
++ * 1.15 * 0.1 * 100 = 11.499999… cannot round the wrong way.
++ */
++function lineTaxCents(line: InvoiceLine): number {
++  const rateBasisPoints = Math.round(line.taxRate * 10_000);
++  return roundHalfEven((toCents(line.netAmount) * rateBasisPoints) / 10_000);
++}
++
+ /** The tax on one line, in currency units. */
+ export function lineTax(line: InvoiceLine): number {
+-  return Math.round(line.netAmount * line.taxRate * 100) / 100;
++  return fromCents(lineTaxCents(line));
+ }
+ 
+ export function invoiceTotals(lines: readonly InvoiceLine[]): InvoiceTotals {
+@@ -17,7 +26,7 @@ export function invoiceTotals(lines: readonly InvoiceLine[]): InvoiceTotals {
+   let taxCents = 0;
+   for (const line of lines) {
+     netCents += toCents(line.netAmount);
+-    taxCents += toCents(lineTax(line));
++    taxCents += lineTaxCents(line);
+   }
+   return { net: fromCents(netCents), tax: fromCents(taxCents), gross: fromCents(netCents + taxCents) };
+ }
+diff --git a/src/billing/money.ts b/src/billing/money.ts
+index 8bfa2b73..1c64a504 100644
+--- a/src/billing/money.ts
++++ b/src/billing/money.ts
+@@ -8,6 +8,14 @@ export function fromCents(cents: number): number {
+   return cents / 100;
+ }
+ 
++/** Rounds a fractional cent amount to whole cents, with exact halves going to the even neighbour. */
++export function roundHalfEven(cents: number): number {
++  const floor = Math.floor(cents);
++  const rest = cents - floor;
++  if (Math.abs(rest - 0.5) < 1e-9) return floor % 2 === 0 ? floor : floor + 1;
++  return Math.round(cents);
++}
++
+ export function formatCents(cents: number, currency = 'EUR'): string {
+   return new Intl.NumberFormat('en', { style: 'currency', currency }).format(cents / 100);
+ }
+diff --git a/test/billing/invoice.test.ts b/test/billing/invoice.test.ts
+index ef981b0d..d721c491 100644
+--- a/test/billing/invoice.test.ts
++++ b/test/billing/invoice.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest';
+-import { invoiceTotals } from '../../src/billing/invoice';
++import { invoiceTotals, lineTax } from '../../src/billing/invoice';
+ 
+ describe('invoiceTotals', () => {
+   it('adds net, tax and gross over the lines', () => {
+@@ -9,4 +9,14 @@ describe('invoiceTotals', () => {
+     ]);
+     expect(totals).toEqual({ net: 15, tax: 2.5, gross: 17.5 });
+   });
++
++  it('does not lose a cent to float rounding', () => {
++    // 1.15 * 0.1 * 100 is 11.4999… as a float, which rounded down to 0.11.
++    expect(lineTax({ sku: 'WID-3', netAmount: 1.15, taxRate: 0.1 })).toBe(0.12);
++  });
++
++  it('rounds an exact half cent to the even cent', () => {
++    expect(lineTax({ sku: 'WID-4', netAmount: 0.25, taxRate: 0.1 })).toBe(0.02);
++    expect(lineTax({ sku: 'WID-5', netAmount: 0.35, taxRate: 0.1 })).toBe(0.04);
++  });
+ });

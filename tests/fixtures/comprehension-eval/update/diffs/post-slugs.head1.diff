@@ -1,0 +1,70 @@
+diff --git a/docs/posts.md b/docs/posts.md
+index a92e5ab..0007c7f 100644
+--- a/docs/posts.md
++++ b/docs/posts.md
+@@ -4,8 +4,10 @@
+ 
+ ## Slugs
+ 
+-The slug is the title in lowercase with spaces turned into dashes. When another post
+-already has the slug, a number is added: `my-post-2`, `my-post-3`.
++The slug is the title without accents, in lowercase ASCII words joined by dashes. Other
++characters separate words. A slug is at most 60 characters and is cut between words;
++a title with no letters or digits gets the slug `post`. When another post already has
++the slug, a number is added: `my-post-2`, `my-post-3`.
+ 
+ ## Publishing
+ 
+diff --git a/src/posts/create-post.ts b/src/posts/create-post.ts
+index 70e68a0..920d1ea 100644
+--- a/src/posts/create-post.ts
++++ b/src/posts/create-post.ts
+@@ -1,9 +1,10 @@
+ import { db } from '../db';
++import { makeSlug } from './index';
+ import type { Post, PostInput } from './types';
+ 
+ /** Saves a draft post. Its URL slug comes from the title. */
+ export async function createPost(input: PostInput, authorId: string): Promise<Post> {
+-  const slug = input.title.toLowerCase().replace(/\s+/g, '-');
++  const slug = makeSlug(input.title);
+   const taken = await db.posts.countBySlugPrefix(slug);
+   const unique = taken === 0 ? slug : `${slug}-${taken + 1}`;
+   return db.posts.insert({
+diff --git a/src/posts/index.ts b/src/posts/index.ts
+index e0cb38a..3d53672 100644
+--- a/src/posts/index.ts
++++ b/src/posts/index.ts
+@@ -1,3 +1,4 @@
+ export { createPost } from './create-post';
+ export { publishPost, unpublishPost } from './publish';
++export { buildSlug as makeSlug } from './slug';
+ export type { Post, PostInput } from './types';
+diff --git a/src/posts/slug.ts b/src/posts/slug.ts
+new file mode 100644
+index 0000000..882333b
+--- /dev/null
++++ b/src/posts/slug.ts
+@@ -0,0 +1,22 @@
++/** The longest slug a post URL takes, in characters. */
++export const MAX_SLUG_LENGTH = 60;
++
++/**
++ * A post title as a URL slug: accents removed, lowercase ASCII words joined by dashes, at most MAX_SLUG_LENGTH
++ * characters, cut between words. "post" when no word is left.
++ */
++export function buildSlug(title: string): string {
++  const words = title
++    .normalize('NFKD')
++    .replace(/[\u0300-\u036f]/g, '')
++    .toLowerCase()
++    .split(/[^a-z0-9]+/)
++    .filter(Boolean);
++  let slug = '';
++  for (const word of words) {
++    const next = slug ? `${slug}-${word}` : word;
++    if (next.length > MAX_SLUG_LENGTH) break;
++    slug = next;
++  }
++  return slug || 'post';
++}
