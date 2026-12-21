@@ -59,12 +59,13 @@ export const SUMMARY_SYSTEM_PROMPT = `You summarize what changed in a pull reque
 
 For each section you get its title, the explanation text the reviewer reads (which describes the pull request as a whole), and the diff of that section's code since the review (the interdiff). Lines starting with "-" were in the code at the review; lines starting with "+" are in the code now.
 
-For each section, write one or two short plain sentences that say what the interdiff changes: which value, name, condition, call or branch went from what to what. Rules:
+For each section, write one or two short plain sentences, at most 50 words in all, that say what the interdiff changes: which value, name, condition, call or branch went from what to what. Rules:
 - Describe only what the interdiff shows. The explanation text is background: never claim it changed, and never repeat its claims as if they were the change.
 - Name code exactly as the interdiff writes it, in backticks. Use numbers only as they appear in the interdiff.
 - Do not guess why the change was made, what it fixes or what it affects beyond the lines shown.
-- Do not use "should", "must", "always", "never", "probably", "likely" or other hedges and judgments.
-- If the change only moves, reformats or renames code, say exactly that.
+- Do not use "should", "must", "always", "never", "only", "probably", "likely" or other hedges and judgments. Describe the change with verbs such as adds, removes, renames, moves, changes, reformats.
+- If the change moves, reformats or renames code, say what moved, was reformatted or was renamed, and that the code itself stays the same.
+- For a long change, name the most important parts; do not list every line.
 - If the interdiff alone does not show what the change does, answer exactly "${UNKNOWN}" for that section.
 
 Answer with JSON only: {"sections":[{"id":"<section id>","summary":"<one or two sentences, or ${UNKNOWN}>"}]}`;
@@ -122,15 +123,19 @@ export function checkSummary(summary: string, section: SummarySection): SummaryR
   if (/^\W*unknown\W*$/i.test(text)) return 'unknown';
   if (text.length > MAX_LENGTH || splitSentences(text).length > MAX_SENTENCES) return 'too-long';
   const patch = sectionPatch(section.hunks);
+  // Every line of the comparison counts as code, removed ones too (a summary may name what was there at the review),
+  // and so does each hunk header's context, which names the enclosing definition.
   const byFile = new Map<string, string[]>();
-  for (const { path, hunk } of section.hunks) byFile.set(path, [...(byFile.get(path) ?? []), ...hunk.rows.map((row) => `${row.type}${row.text}`)]);
-  // Removed lines count as code too: a summary may name what was there at the review.
+  for (const { path, hunk } of section.hunks)
+    byFile.set(path, [...(byFile.get(path) ?? []), ...(hunk.context ? [hunk.context] : []), ...hunk.rows.map((row) => row.text)]);
   const material = buildGroundingMaterial({
-    diff: [...byFile].map(([filePath, rows]) => ({ filePath, content: rows.map((row) => ` ${row.slice(1)}`).join('\n') })),
+    diff: [...byFile].map(([filePath, lines]) => ({ filePath, content: lines.map((line) => ` ${line}`).join('\n') })),
   });
   if (checkGrounding(text, material).length) return 'ungrounded';
-  const removed = section.hunks.flatMap(({ hunk }) => hunk.rows.filter((row) => row.type === '-').map((row) => row.text));
-  const sources = meaningSources(`${patch}\n<context>\n${removed.join('\n')}\n${section.text}\n</context>`);
+  // The comparison's own words (its code, comments and docs) and the section's text may support condition, negation
+  // and modal words; numbers must come from them too.
+  const lines = [...byFile.values()].flat();
+  const sources = meaningSources(`${patch}\n<context>\n${lines.join('\n')}\n${section.text}\n</context>`);
   if (checkProseMeaning('', text, { sources, mode: 'narrow' })) return 'meaning';
   return undefined;
 }

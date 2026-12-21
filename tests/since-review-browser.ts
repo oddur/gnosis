@@ -34,8 +34,9 @@ void app.whenReady().then(async () => {
     fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
   };
   const openPr = async (query: string) => {
-    // Saved progress stays across reloads, but not the open tabs: each visit starts from the queue.
-    await js("for (const key of Object.keys(localStorage)) if (key.startsWith('gnosis-workspace-tabs')) localStorage.removeItem(key)").catch(() => undefined);
+    // What the reader read and chose stays across reloads (since-review and since-read records), but nothing else:
+    // each visit starts from the queue, not the PR it was on.
+    await js("for (const key of Object.keys(localStorage)) if (!/^gnosis-(since-review|explanation-read):/.test(key)) localStorage.removeItem(key); sessionStorage.clear()").catch(() => undefined);
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?since-review&keep-progress&theme=light${query}`);
     await waitForWorkbenchQueue(win.webContents);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
