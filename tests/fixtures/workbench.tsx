@@ -1833,6 +1833,9 @@ if (new URLSearchParams(location.search).has('since-review')) {
       (await getQueueSignals(requests)).map((value) =>
         value.url === url ? { ...value, mine: { url: `${url}#pullrequestreview-1`, author: 'oddur', state: 'COMMENTED', submittedAt: '2026-12-18T10:00:00Z', headSha: baseline } } : value
       ),
+    // The generated summary (lib/since-review-summary.ts), as main answers once its checks pass. No model runs here.
+    sinceReviewSummary: (request: { sections: { id: string }[] }) =>
+      Promise.resolve(Object.fromEntries(request.sections.map((section) => [section.id, { kind: 'ready' as const, text: '`value3` goes from 300 to 30.' }]))),
     // The comparison from the baseline to the head (src/since-review-service.ts): one changed line in src/since.ts.
     sinceReviewInterdiff: (request: { url: string; from: string; to: string }) =>
       Promise.resolve(

@@ -43,6 +43,7 @@ export type ModelCallKind =
   | 'exploration'
   | 'conflict'
   | 'conflict-suggest'
+  | 'since-review'
   | 'other';
 
 /** A reported token count as a whole number, at most Number.MAX_SAFE_INTEGER; undefined when it isn't a count. */
@@ -258,6 +259,7 @@ export const USAGE_FEATURES = [
   'research',
   'cross-check',
   'schema',
+  'since-review',
   'other',
 ] as const;
 export type UsageFeature = (typeof USAGE_FEATURES)[number];

@@ -310,6 +310,8 @@ declare global {
       getOverviewSince?: (since: number) => Promise<import('../lib/since-log').SinceEvent[]>;
       /** Lines changed since your review, one compare read per PR, cached (#390). */
       /** "Changes since your review" (lib/since-review.ts): the comparison from a baseline commit to the head; null when signed out. */
+      /** The generated summary of the changed sections (lib/since-review-summary.ts); null when it can't be had. */
+      sinceReviewSummary?: (request: import('./since-review-service').SummaryRequest) => Promise<import('./since-review-service').SummaryAnswer | null>;
       sinceReviewInterdiff?: (request: { url: string; from: string; to: string }) => Promise<import('../lib/since-review').Interdiff | null>;
       getRereviewLines?: (targets: import('../lib/rereview-lines').RereviewTarget[]) => Promise<import('../lib/rereview-lines').RereviewLines[]>;
       submitReview: (req: SubmitReviewRequest) => Promise<{ reviewUrl: string; droppedCommentCount: number }>;

@@ -34,11 +34,13 @@ void app.whenReady().then(async () => {
     fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
   };
   const openPr = async (query: string) => {
+    // Saved progress stays across reloads, but not the open tabs: each visit starts from the queue.
+    await js("for (const key of Object.keys(localStorage)) if (key.startsWith('gnosis-workspace-tabs')) localStorage.removeItem(key)").catch(() => undefined);
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?since-review&keep-progress&theme=light${query}`);
     await waitForWorkbenchQueue(win.webContents);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
     await clickControl(win.webContents, 'openPr');
-    await wait("!!document.querySelector('.pr-description')", 'the PR page');
+    await wait("!!document.querySelector('[role=tab][data-pr-tab=explanation]')", 'the PR page');
   };
   const openExplanation = async () => {
     await clickControl(win.webContents, 'explanation');
@@ -85,6 +87,8 @@ void app.whenReady().then(async () => {
     assert.equal(await js(collapsed), 'false,false,false', 'a first visit shows every section');
     assert.deepEqual(await js(`[...${card}.querySelectorAll('[data-since-review-section]')].map(b=>b.dataset.sinceReviewSection)`), ['1']);
     assert.ok(/since\.ts/.test(await js<string>(`${card}.querySelector('[data-since-review-facts]').textContent`)), 'the facts line names the file');
+    // The facts first, then the sentence once it arrives.
+    await wait(`!!${card}.querySelector('[data-since-review-section="1"] [data-since-review-summary=ready]')`, 'the summary sentence');
 
     // ── Explanation, on return: return mode ──
     await openPr('');

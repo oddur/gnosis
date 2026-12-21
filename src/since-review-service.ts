@@ -1,8 +1,18 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import type { Octokit } from '@octokit/rest';
+import { getProvider, type GenerateOptions } from '../lib/provider';
+import { usageTarget } from '../lib/model-usage';
+import { withUsageFeature } from '../lib/model-usage-scope';
+import { explanationModel } from '../lib/explanation-options';
+import { summarizeSections, summaryCacheKey, type SummarySection } from '../lib/since-review-summary';
+import type { Provider } from '../lib/models';
+import type { Preferences, ReviewGuide } from '../lib/types';
 import { parsePrUrl, wholeDiffFiles } from '../lib/github';
 import { githubCacheFor } from '../lib/github-client';
 import { localClones } from '../lib/local-clone';
-import { baselineIsAncestor, isCommitSha, type Interdiff, type InterdiffFile } from '../lib/since-review';
+import { baselineIsAncestor, isCommitSha, type Interdiff, type InterdiffFile, type InterdiffHunk } from '../lib/since-review';
 
 /**
  * Reads the comparison from the reader's review baseline to the PR's head ("Changes since your review",
@@ -100,4 +110,145 @@ export function createSinceReviewService(clones = localClones) {
     return job;
   }
   return { read };
+}
+
+/** A request for the generated summary of the changed sections (lib/since-review-summary.ts), from the renderer. */
+export interface SummaryRequest {
+  reviewId: string;
+  subject: string;
+  /** The baseline commits and the heads, each one string (a stack's, comma-joined). */
+  baseline: string;
+  head: string;
+  sections: SummarySection[];
+}
+const REVIEW_ID = /^[a-zA-Z0-9-]{1,100}$/;
+const MAX_SECTIONS = 60;
+const isHunk = (value: unknown): value is InterdiffHunk => {
+  if (!value || typeof value !== 'object') return false;
+  const hunk = value as Record<string, unknown>;
+  return (
+    ['oldStart', 'oldLines', 'newStart', 'newLines'].every((key) => Number.isInteger(hunk[key])) &&
+    typeof hunk.context === 'string' &&
+    Array.isArray(hunk.rows) &&
+    hunk.rows.length <= 4_000 &&
+    hunk.rows.every((row: unknown) => !!row && typeof row === 'object' && ['+', '-', ' '].includes((row as { type?: unknown }).type as string) && typeof (row as { text?: unknown }).text === 'string')
+  );
+};
+export function parseSummaryRequest(value: unknown): SummaryRequest | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.reviewId !== 'string' || !REVIEW_ID.test(raw.reviewId) || typeof raw.subject !== 'string' || typeof raw.baseline !== 'string' || typeof raw.head !== 'string') return undefined;
+  if (!Array.isArray(raw.sections) || raw.sections.length > MAX_SECTIONS) return undefined;
+  const sections: SummarySection[] = [];
+  for (const entry of raw.sections) {
+    if (!entry || typeof entry !== 'object') return undefined;
+    const section = entry as Record<string, unknown>;
+    if (typeof section.id !== 'string' || typeof section.title !== 'string' || typeof section.text !== 'string' || !Array.isArray(section.hunks)) return undefined;
+    const hunks = section.hunks.flatMap((one: unknown) => {
+      const item = one as { path?: unknown; hunk?: unknown } | null;
+      return item && typeof item.path === 'string' && isHunk(item.hunk) ? [{ path: item.path, hunk: item.hunk }] : [];
+    });
+    if (hunks.length !== section.hunks.length) return undefined;
+    sections.push({ id: section.id, title: section.title, text: section.text, hunks });
+  }
+  return { reviewId: raw.reviewId, subject: raw.subject, baseline: raw.baseline, head: raw.head, sections };
+}
+
+interface SummaryDependencies {
+  reviewsDir: () => string;
+  preferences: () => Preferences;
+  /** Where summaries are kept between runs. */
+  cacheFile: string;
+  provider?: typeof getProvider;
+  installed: (provider: Provider) => boolean;
+  paused: (provider: Provider) => string | undefined;
+  repositoryModel?: (review: ReviewGuide) => Parameters<typeof explanationModel>[2];
+  /** How long the one call may take before the facts line stands alone. */
+  timeoutMs?: number;
+}
+/** What a summary request answers per section: a checked sentence, "Can't tell", or nothing (facts only). */
+export type SummaryAnswer = Record<string, { kind: 'ready'; text: string } | { kind: 'cant-tell' }>;
+const CACHE_LIMIT = 500;
+
+/**
+ * Summaries with the explanation's own provider and model, cached by the subject, the comparison and the section's
+ * stable id (lib/since-review-summary.ts `summaryCacheKey`). One request runs per comparison at a time; a second
+ * request for the same sections shares it.
+ */
+export function createSinceReviewSummaries(deps: SummaryDependencies) {
+  let cache: Map<string, SummaryAnswer[string]> | undefined;
+  const load = () => {
+    if (cache) return cache;
+    cache = new Map();
+    try {
+      const saved = JSON.parse(fs.readFileSync(deps.cacheFile, 'utf8')) as unknown;
+      if (Array.isArray(saved))
+        for (const entry of saved)
+          if (Array.isArray(entry) && typeof entry[0] === 'string' && entry[1] && typeof entry[1] === 'object') cache.set(entry[0], entry[1] as SummaryAnswer[string]);
+    } catch {
+      /* No cache yet, or an unreadable one: summaries are written again. */
+    }
+    return cache;
+  };
+  const save = () => {
+    const entries = [...load()].slice(-CACHE_LIMIT);
+    const temp = `${deps.cacheFile}.${randomUUID()}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(deps.cacheFile), { recursive: true });
+      fs.writeFileSync(temp, JSON.stringify(entries), { mode: 0o600 });
+      fs.renameSync(temp, deps.cacheFile);
+    } catch (error) {
+      console.warn('[since-review] Could not save summaries:', error instanceof Error ? error.message : error);
+    } finally {
+      fs.rmSync(temp, { force: true });
+    }
+  };
+  const running = new Map<string, Promise<SummaryAnswer>>();
+  async function run(request: SummaryRequest): Promise<SummaryAnswer> {
+    const key = (section: string) => summaryCacheKey({ subject: request.subject, baseline: request.baseline, head: request.head, section });
+    const known = load();
+    const answer: SummaryAnswer = {};
+    const missing = request.sections.filter((section) => {
+      const saved = known.get(key(section.id));
+      if (saved) answer[section.id] = saved;
+      return !saved;
+    });
+    if (!missing.length) return answer;
+    const review = JSON.parse(fs.readFileSync(path.join(deps.reviewsDir(), `${request.reviewId}.json`), 'utf8')) as ReviewGuide;
+    const prefs = deps.preferences();
+    // The explanation's own provider, model and effort, as Write Brief uses.
+    const { provider, model, effort } = explanationModel(
+      { ...(review.explanationOptions ?? {}), ...(review.generatedWith ?? {}) },
+      { provider: prefs.provider, model: prefs.model, effort: prefs.effort, thinking: prefs.thinking },
+      deps.repositoryModel?.(review)
+    );
+    if (!deps.installed(provider) || deps.paused(provider)) return answer;
+    const signal = AbortSignal.timeout(deps.timeoutMs ?? 120_000);
+    const outcomes = await summarizeSections(missing, {
+      model,
+      effort,
+      signal,
+      generate: (options: GenerateOptions) => withUsageFeature('since-review', usageTarget(review.prUrl), () => (deps.provider ?? getProvider)(provider).generate(options)),
+    });
+    for (const [id, outcome] of outcomes) {
+      // A section the answer left out shows its facts alone, and is asked again next time.
+      if (outcome.kind === 'cant-tell' && outcome.reason === 'missing') continue;
+      const value = outcome.kind === 'ready' ? { kind: 'ready' as const, text: outcome.text } : { kind: 'cant-tell' as const };
+      answer[id] = value;
+      known.delete(key(id));
+      known.set(key(id), value);
+    }
+    save();
+    return answer;
+  }
+  return {
+    summarize(request: SummaryRequest): Promise<SummaryAnswer> {
+      const id = JSON.stringify([request.subject, request.baseline, request.head, request.sections.map((section) => section.id)]);
+      const active = running.get(id);
+      if (active) return active;
+      const job = run(request).finally(() => running.delete(id));
+      running.set(id, job);
+      return job;
+    },
+  };
 }

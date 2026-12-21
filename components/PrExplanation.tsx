@@ -26,9 +26,9 @@ import { explanationVersions } from '../lib/explanation-regenerate';
 import { landOnSection, MOVED_SECTION_NOTICE, sectionStableId } from '../lib/section-ids';
 import { useSinceRead } from '../lib/use-since-read';
 import { SinceReviewContext, explanationOpenedBefore, recordExplanationOpened } from '../lib/use-since-review';
-import { baselineLabel, markChangesRead, returnMode, showWhole, withSeenSections } from '../lib/since-review';
+import { CANT_TELL, baselineLabel, markChangesRead, returnMode, showWhole, withSeenSections } from '../lib/since-review';
 import { explanationChanges, type MemberComparison } from '../lib/since-review-explanation';
-import type { SinceReviewView } from './SinceReviewCard';
+import type { SectionSummary, SinceReviewView } from './SinceReviewCard';
 import { SinceReviewDiffContext } from './SinceReviewDiff';
 import { commitsSince, sectionsRewritten } from '../lib/since-read';
 import { explanationStyleChanged, savedExplanationStyle, styleChangeText } from '../lib/explanation-style';
@@ -467,6 +467,37 @@ function ExplanationWorkspace({
     [reviewReady, shownForReview, comparisons]
   );
   const changedIds = useMemo(() => reviewChanges?.sections.map((one) => one.id) ?? [], [reviewChanges]);
+  // The generated summary (lib/since-review-summary.ts): one call as the card shows, facts first, sentences after.
+  const [summaries, setSummaries] = useState<{ key: string; map: ReadonlyMap<string, SectionSummary> }>();
+  const summaryKey = sinceReview && reviewChanges && shownForReview?.reviewId ? `${sinceReview.subject}|${sinceReview.pair}|${shownForReview.reviewId}|${changedIds.join(',')}` : '';
+  useEffect(() => {
+    const ask = window.electronAPI.sinceReviewSummary;
+    if (!summaryKey || !ask || !active || !sinceReview || !reviewChanges?.sections.length || sinceReview.record.read || summaries?.key === summaryKey) return;
+    const reviewId = shownForReview?.reviewId;
+    if (!reviewId) return;
+    const slides = new Map(shownForReview.slides.map((slide) => [sectionStableId(slide), slide]));
+    const sections = reviewChanges.sections.map((one) => ({ id: one.id, title: one.title, text: slides.get(one.id)?.narrative ?? '', hunks: one.changes.hunks.map(({ path, hunk }) => ({ path, hunk })) }));
+    setSummaries({ key: summaryKey, map: new Map(sections.map((one) => [one.id, { state: 'loading' as const }])) });
+    let current = true;
+    void ask({
+      reviewId,
+      subject: sinceReview.subject,
+      baseline: sinceReview.members.map((member) => member.baseline.sha).join(','),
+      head: sinceReview.head,
+      sections,
+    })
+      .catch(() => null)
+      .then((answer) => {
+        if (!current) return;
+        const map = new Map<string, SectionSummary>();
+        for (const [id, value] of Object.entries(answer ?? {}))
+          map.set(id, value.kind === 'ready' ? { state: 'ready', text: value.text } : { state: 'ready', text: CANT_TELL });
+        setSummaries({ key: summaryKey, map });
+      });
+    return () => {
+      current = false;
+    };
+  }, [summaryKey, active]);
   const sinceReviewView = useMemo((): SinceReviewView | undefined => {
     if (!sinceReview || !reviewChanges) return undefined;
     const update = sinceReview.update;
@@ -476,13 +507,14 @@ function ExplanationWorkspace({
       stack: item.subject.kind === 'stack',
       returnMode: reviewReturn,
       allRead: !!sinceReview.record.read,
+      ...(summaries?.key === summaryKey ? { summaries: summaries.map } : {}),
       briefUpdated: !!sinceRead,
       onShowWhole: () => update((record) => showWhole(record, sinceReview.head)),
       onMarkRead: () => update(markChangesRead),
       onSeen: (ids) => update((record) => withSeenSections(record, ids, changedIds)),
       ...(reviewChanges.behind && !limited.length ? { onUpdate: () => generate('update') } : {}),
     };
-  }, [sinceReview, reviewChanges, reviewReturn, !!sinceRead, changedIds, limited.length]);
+  }, [sinceReview, reviewChanges, reviewReturn, !!sinceRead, changedIds, limited.length, summaries, summaryKey]);
   const showEmpty = !shownReview && !wanted && !running && !failed && !error && !loadError;
   // The inline form's own start: the form stays while it is pending, and after it fails, with the reader's choices and
   // the error, as the dialog did. A started build replaces it.

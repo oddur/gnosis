@@ -441,3 +441,6 @@ export function baselineLabel(baseline: SinceReviewBaseline, now = Date.now()): 
   const day = at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
   return `Since your review on ${day} (${short})`;
 }
+
+/** A changed section's summary when the comparison alone does not show what the change is for (lib/since-review-summary.ts). */
+export const CANT_TELL = 'Can’t tell what this change is for.';
