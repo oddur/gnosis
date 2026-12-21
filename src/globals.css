@@ -2396,6 +2396,7 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
    comparison's rows use the code tier's inks. */
 .since-review-hunk-bar { display:flex;justify-content:flex-end;padding:2px var(--diff-code-inset, 12px);background:var(--diff-code-bg, #171719); }
 .since-review-only { display:inline-flex;align-items:center;gap:4px;font-size:var(--type-caption);color:var(--diff-header-fg); }
+.since-review-only:hover { color:var(--code-info-strong);background:color-mix(in srgb, var(--code-info) 16%, transparent); }
 .since-review-only[aria-pressed=true] { color:var(--code-info-strong); }
 .since-review-interdiff { background:var(--diff-code-bg, #171719);font-family:var(--font-mono);font-size:var(--type-code);color:var(--code-neutral);overflow-x:auto; }
 .since-review-interdiff-hunk { border-collapse:collapse;width:100%; }

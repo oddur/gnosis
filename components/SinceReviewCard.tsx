@@ -68,7 +68,8 @@ function SectionRow({ section, summary, onNavigate }: { section: ChangedSection;
         </span>
         {summary?.state === 'ready' && (
           <span className="since-review-summary" data-since-review-summary="ready">
-            {summary.text}
+            {/* Names in backticks show as code. */}
+            {summary.text.split(/(`[^`]+`)/).map((part, i) => (part.length > 2 && part.startsWith('`') && part.endsWith('`') ? <code key={i}>{part.slice(1, -1)}</code> : part))}
           </span>
         )}
         {summary?.state === 'loading' && (

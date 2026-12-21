@@ -60,16 +60,21 @@ void app.whenReady().then(async () => {
   try {
     // ── Changes: the filter, the fold and Only what changed ──
     await openPr('');
+    step('changes tab');
     await clickControl(win.webContents, 'changes');
     await wait("document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab==='changes'", 'the Changes tab');
+    step('settle');
     await waitSettled(win.webContents, 'since-review');
     const filter = "document.querySelector('[data-since-review-filter]')";
     await wait(`${filter}?.getAttribute('aria-pressed')==='true'`, 'the filter, on by default on return');
+    step('filter on');
     await wait("[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file).join()==='src/since.ts'", 'only the changed file');
+    step('one file');
     const changes = "document.querySelector('.commit-stream-row[data-file=\"src/since.ts\"]')";
     await wait(`${changes}?.querySelectorAll('[data-since-review-fold]').length===1 && ${changes}.querySelectorAll('[data-since-review-only]').length===1`, 'one folded hunk, one changed');
     assert.equal(await js(`${changes}.querySelector('[data-since-review-fold]').dataset.sinceReviewFold`), '1');
     await capture('changes-folded');
+    step('folds');
     await js(`${changes}.querySelector('[data-since-review-only]').click()`);
     await wait(`!!${changes}.querySelector('[data-since-review-interdiff]')`, 'only what changed');
     assert.equal(await js(`${changes}.querySelector('[data-since-review-only]').getAttribute('aria-pressed')`), 'true');
@@ -83,6 +88,7 @@ void app.whenReady().then(async () => {
     await wait(`!${changes}.querySelector('[data-since-review-interdiff]')`, 'the PR diff again');
     await js(`${changes}.querySelector('[data-since-review-show]').click()`);
     await wait(`!${changes}.querySelector('[data-since-review-fold]')`, 'the folded hunk shown');
+    step('fold shown');
     // Off, every file of the PR lists again.
     await js(`${filter}.click()`);
     await wait(`${filter}.getAttribute('aria-pressed')==='false' && document.querySelectorAll('.commit-stream-row').length>1`, 'every file again');

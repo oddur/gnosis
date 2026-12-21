@@ -1546,6 +1546,8 @@ export function ChangesDiff<A>({
   const latestWritten = useRef(written);
   latestWritten.current = written;
   const sinceLines = since?.kind === 'lines' ? since.changed : NO_SINCE;
+  const latestSinceReview = useRef(sinceReview);
+  latestSinceReview.current = sinceReview;
   const latestSince = useRef(sinceLines);
   latestSince.current = sinceLines;
   // The kinds of the blocks still hidden: those the reader opened show.
@@ -1599,7 +1601,7 @@ export function ChangesDiff<A>({
   const openExplained = (marker: ExplainedMarker) => latestExplained.current?.(marker);
   const [stableRender] = useState(() => (annotation: DiffLineAnnotation<A>) => {
     const metadata: unknown = annotation.metadata;
-    if (isSinceRemovedAnnotation(metadata)) return <SinceRemovedNote run={metadata.gnosisSinceRemoved} />;
+    if (isSinceRemovedAnnotation(metadata)) return <SinceRemovedNote run={metadata.gnosisSinceRemoved} {...(latestSinceReview.current ? { since: 'your review' } : {})} />;
     if (isSymbolNoteAnnotation(metadata)) return <SymbolNoteView note={metadata.gnosisSymbolNote} />;
     if (isExplainedAnnotation(metadata))
       return <ExplainedNote marker={metadata.gnosisExplained} onOpen={latestExplained.current ? openExplained : undefined} />;
@@ -2054,7 +2056,7 @@ export function ChangesDiff<A>({
   latestGoToSince.current = goToSince;
   const sinceLabel = (key: string): SinceLabel | undefined => {
     const first = sinceHunks.get(key);
-    return first ? { onGo: () => latestGoToSince.current(first) } : undefined;
+    return first ? { onGo: () => latestGoToSince.current(first), ...(sinceReview ? { label: 'Changed since your review' } : {}) } : undefined;
   };
   // y and Shift+Y step through the runs (lib/since-viewed-nav.ts), in every diff of the view that has them.
   const latestLineCount = useRef(lineCount);
@@ -2811,7 +2813,7 @@ export function ChangesDiff<A>({
           {split && <div aria-hidden="true" />}
           <div>
             {removedLead.map((run) => (
-              <SinceRemovedNote key={`since-removed-${run.at}`} run={run} lead={split ? 'right' : 'left'} />
+              <SinceRemovedNote key={`since-removed-${run.at}`} run={run} lead={split ? 'right' : 'left'} {...(sinceReview ? { since: 'your review' } : {})} />
             ))}
           </div>
         </div>

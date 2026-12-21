@@ -15,7 +15,7 @@ const CLOSE_DELAY_MS = 200;
  * purple. Hovering, focusing or clicking it shows the removed lines, as code, as a hover card does: it stays while the
  * pointer moves onto it, so a long list can be scrolled, and a click never closes it.
  */
-export function SinceRemovedNote({ run, lead }: { run: SinceRemoved; lead?: 'left' | 'right' }) {
+export function SinceRemovedNote({ run, lead, since = 'you viewed' }: { run: SinceRemoved; lead?: 'left' | 'right'; /** "you viewed", or "your review" (lib/since-review.ts). */ since?: string }) {
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // The pointer is over the popover: leaving the note, or its focus, does not close it.
@@ -31,7 +31,7 @@ export function SinceRemovedNote({ run, lead }: { run: SinceRemoved; lead?: 'lef
     }, CLOSE_DELAY_MS);
   };
   useEffect(() => () => clearTimeout(timer.current), []);
-  const label = `${lines(run.lines.length)} removed since you viewed`;
+  const label = `${lines(run.lines.length)} removed since ${since}`;
   const shown = run.lines.slice(0, SHOWN_LINES);
   return (
     <div

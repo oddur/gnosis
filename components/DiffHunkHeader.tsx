@@ -209,6 +209,8 @@ function placeMeaning(chip: HTMLElement) {
 /** A hunk header's "Changed since you viewed", with the way to its first such line when the diff can go there. */
 export interface SinceLabel {
   onGo?: () => void;
+  /** Whose change it is: "Changed since you viewed" by default, "Changed since your review" (lib/since-review.ts). */
+  label?: string;
 }
 
 /**
@@ -282,13 +284,13 @@ export function HeaderRow({
                 type="button"
                 className="diff-gap-since"
                 data-since-jump=""
-                title="Go to the first line that changed since you viewed this file"
+                title={`Go to the first line ${(since.label ?? 'Changed since you viewed').toLowerCase().replace('changed', 'that changed')}`}
                 onClick={since.onGo}
               >
-                Changed since you viewed
+                {since.label ?? 'Changed since you viewed'}
               </button>
             ) : (
-              <span className="diff-gap-since">Changed since you viewed</span>
+              <span className="diff-gap-since">{since.label ?? 'Changed since you viewed'}</span>
             ))}
           {counts && <CountsLabel counts={counts} />}
           <span className="diff-gap-lines">
