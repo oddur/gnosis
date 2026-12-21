@@ -4,7 +4,7 @@ import { useLiveExplanation } from './useLiveExplanation';
 import { LoadingState } from './LoadingState';
 import { WorkspaceIcon } from './WorkspaceIcon';
 import { usePrReadVisit } from '../lib/pr-read-context';
-import { useCallback, useEffect, useMemo, useRef, useState, useId, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useId, useSyncExternalStore } from 'react';
 import { ExplanationBuild, LiveBuildStatus, type ExplanationRowActions } from './ExplanationBuild';
 import { inspectionData } from '../lib/inspection-cache';
 import { GITHUB_PR_FILE_LIMIT } from '../lib/inspection-limits';
@@ -25,6 +25,8 @@ import { noiseLevelChanged, savedNoiseLevel } from '../lib/explanation-noise';
 import { explanationVersions } from '../lib/explanation-regenerate';
 import { landOnSection, MOVED_SECTION_NOTICE, sectionStableId } from '../lib/section-ids';
 import { useSinceRead } from '../lib/use-since-read';
+import { SinceReviewContext } from '../lib/use-since-review';
+import { SinceReviewDiffContext } from './SinceReviewDiff';
 import { commitsSince, sectionsRewritten } from '../lib/since-read';
 import { explanationStyleChanged, savedExplanationStyle, styleChangeText } from '../lib/explanation-style';
 
@@ -423,6 +425,13 @@ function ExplanationWorkspace({
       ? inspectionData.peekCommits({ url: onlyMember.url, baseSha: onlyMember.baseSha, headSha: onlyMember.headSha })
       : undefined;
   const commits = commitList && commitsSince(commitList.commits.map((commit) => commit.sha), sinceRead?.baselineHead, review?.headSha);
+  // "Changes since your review" (lib/since-review.ts): the explanation's diffs fold the hunks that did not change since
+  // the reader's review. A baseline the branch no longer has (a force-push or rebase) leaves the section badges alone.
+  const sinceReview = useContext(SinceReviewContext);
+  const sinceReviewDiff = useMemo(
+    () => (sinceReview && sinceReview.changes && !sinceReview.record.read ? { fold: true } : undefined),
+    [sinceReview?.changes, sinceReview?.record.read]
+  );
   const showEmpty = !shownReview && !wanted && !running && !failed && !error && !loadError;
   // The inline form's own start: the form stays while it is pending, and after it fails, with the reader's choices and
   // the error, as the dialog did. A started build replaces it.
@@ -614,6 +623,11 @@ function ExplanationWorkspace({
           </Button>
         </div>
       )}
+      {sinceReview?.rewritten && shownReview && !readingDraft && (
+        <div className="explanation-status" role="status" data-since-review-rewritten="">
+          <span>The branch was rewritten since your review, so the changes since then show by section only.</span>
+        </div>
+      )}
       {movedNotice && shownReview?.reviewId === review?.reviewId && (
         <div className="explanation-status explanation-moved-notice" role="status">
           <span>{MOVED_SECTION_NOTICE}</span>
@@ -639,6 +653,7 @@ function ExplanationWorkspace({
         </div>
       ) : shownReview && visited ? (
         <div className="explanation-live-layout">
+          <SinceReviewDiffContext.Provider value={readingDraft ? undefined : sinceReviewDiff}>
           <ReviewDraftBoundary
             value={`${shownReview.reviewId ?? shownReview.prUrl}:${shownReview.snapshot?.fingerprint ?? shownReview.headSha ?? ''}`}
           >
@@ -681,6 +696,7 @@ function ExplanationWorkspace({
               }
             />
           </ReviewDraftBoundary>
+          </SinceReviewDiffContext.Provider>
           {showProgress && buildTask && (
             <section
               className="explanation-build-inline"

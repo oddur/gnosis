@@ -7,7 +7,7 @@ let saved: Record<string, unknown> | undefined;
  */
 const stateListeners = new Set<() => void>();
 let stateVersion = 0;
-const watched = (key: string) => key.startsWith('gnosis-explanation-read:');
+const watched = (key: string) => key.startsWith('gnosis-explanation-read:') || key.startsWith('gnosis-since-review:');
 function notifyState() {
   stateVersion++;
   for (const listener of stateListeners) listener();

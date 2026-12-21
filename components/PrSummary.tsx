@@ -74,6 +74,7 @@ import { countRender } from '../lib/render-count';
 import type { PrStatus } from '../lib/types';
 import { timeAgo } from '../lib/utils';
 import { useQueueSignals } from '../lib/use-queue-signals';
+import { SinceReviewContext, useSinceReview } from '../lib/use-since-review';
 import { conflictStateFrom } from '../lib/merge-conflicts';
 import { stackMergeStatus } from '../lib/stack-merge-status';
 import { mergeReadiness, readinessDetails } from '../lib/merge-readiness';
@@ -512,6 +513,8 @@ function PrSummaryContent({
     account,
     item.subject.members.map((m) => ({ url: m.url, headSha: m.headSha }))
   );
+  // "Changes since your review" (lib/since-review.ts): each PR's baseline and comparison, for Changes and the Explanation.
+  const sinceReview = useSinceReview(item.subject, account, signals);
   // Opening a PR warms the tabs the reader is likely to open next: Changes, then Checks or Feedback when they need attention.
   const predictMembers = account ? predictableMembers(item.subject.members) : [];
   usePredictions(`pr:${item.subject.id}`, prOpenPredictions({
@@ -772,6 +775,7 @@ function PrSummaryContent({
   return (
     <SymbolLinkProvider scope={item.subject.id} open={openSymbol} changes={symbolChanges}>
     <MoveNavigation.Provider value={openMove}>
+    <SinceReviewContext.Provider value={sinceReview}>
     <Tabs.Root
       value={tab}
       onValueChange={(value) => {
@@ -1075,6 +1079,7 @@ function PrSummaryContent({
         </ReviewWorkspace>
       </main>
     </Tabs.Root>
+    </SinceReviewContext.Provider>
     </MoveNavigation.Provider>
     </SymbolLinkProvider>
   );

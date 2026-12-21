@@ -51,7 +51,7 @@ import {
   commitPositionId,
   inspectionData,
 } from '../lib/inspection-cache';
-import { ArrowDown, ArrowUp, Files, ListChecks, MessageSquare, Search, PanelRight, ChevronDown, ChevronRight, FoldVertical, Network, PanelLeft, RefreshCw, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Files, GitCompareArrows, ListChecks, MessageSquare, Search, PanelRight, ChevronDown, ChevronRight, FoldVertical, Network, PanelLeft, RefreshCw, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { lazyComponent } from '../lib/lazy-component';
 import type { DependencyGraphRequest } from '../lib/dependency-graph';
@@ -110,6 +110,9 @@ import { preferencesUpdated } from '../lib/use-repository-settings';
 import { usePrDiscussions } from '../lib/use-pr-discussions';
 import { countRender } from '../lib/render-count';
 import { openDiffComments } from '../lib/response-needed';
+import { SinceReviewContext } from '../lib/use-since-review';
+import { changesFilterDefault } from '../lib/since-review';
+import { SinceReviewDiffContext } from './SinceReviewDiff';
 // Changes' Dependencies view, with the diagram card it draws through: loaded when the view first opens.
 const DependencyGraphPanel = lazyComponent(() => import('./DependencyGraphCard').then((module) => module.DependencyGraphPanel));
 
@@ -533,7 +536,21 @@ export function PrChangesView({
   const hidden = entries.length - allowed.length;
   // A file its ticks just marked Viewed stays listed under Unviewed only until the reader moves on from it.
   const heldFiles = useHeldFiles();
-  const visible = allowed.filter((e) => !unviewed || !progress.isFileViewed(viewKey(e)) || heldFiles.has(viewKey(e)));
+  // "Changed since your review" (lib/since-review.ts): the PR's own diff lists only the files the comparison from the
+  // review baseline changed. On return, it is on by default, as the reader found it when the comparison arrived.
+  const sinceReview = useContext(SinceReviewContext);
+  const sinceReviewOn = !commit && !supplied && !!sinceReview && sinceReview.changes && !sinceReview.record.read;
+  const sinceDefault = useRef<boolean>(undefined);
+  if (sinceReview && !sinceReview.loading && sinceDefault.current === undefined)
+    sinceDefault.current = changesFilterDefault({ record: sinceReview.record, changes: sinceReview.changes, firstVisit: sinceReview.firstVisit });
+  const [sinceChosen, setSinceChosen] = useState<boolean>();
+  const changedSince = sinceReviewOn && (sinceChosen ?? sinceDefault.current ?? false);
+  const sinceDiff = useMemo(() => (sinceReviewOn ? { fold: changedSince } : undefined), [sinceReviewOn, changedSince]);
+  const visible = allowed.filter(
+    (e) =>
+      (!unviewed || !progress.isFileViewed(viewKey(e)) || heldFiles.has(viewKey(e))) &&
+      (!changedSince || sinceReview?.fileChanged(e.snapshot.url, e.file.path, e.file.previousPath))
+  );
   const selectionIndex = entries.findIndex((e) => e.key === selected);
   const visibleKeys = new Set(visible.map((e) => e.key));
   const entry =
@@ -1784,6 +1801,7 @@ export function PrChangesView({
     </span>
   );
   return (
+    <SinceReviewDiffContext.Provider value={sinceDiff}>
     <MoveNavigation.Provider value={openMove}>
     <section
       ref={workspace}
@@ -1868,6 +1886,19 @@ export function PrChangesView({
                   : undefined
               }
             />
+          </Button>
+        )}
+        {sinceReviewOn && (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-pressed={changedSince}
+            data-since-review-filter=""
+            title={changedSince ? 'Show every changed file' : 'Show only the files changed since your review'}
+            onClick={() => setSinceChosen(!changedSince)}
+          >
+            <GitCompareArrows size={15} aria-hidden="true" />
+            <span className="toolbar-label">Changed since your review</span>
           </Button>
         )}
         <RawFileFilters
@@ -2127,7 +2158,9 @@ export function PrChangesView({
                   <p role="status">
                     {hidden
                       ? `${hidden} ${hidden === 1 ? 'file' : 'files'} hidden by your filters.`
-                      : unviewed
+                      : changedSince
+                        ? 'No file changed since your review.'
+                        : unviewed
                         ? 'All files viewed. Turn off Unviewed only to browse again.'
                         : loadErrors.length ? 'Changed files are unavailable.' : 'No changed files.'}
                     {hidden > 0 && (
@@ -2374,5 +2407,6 @@ export function PrChangesView({
       </div>
     </section>
     </MoveNavigation.Provider>
+    </SinceReviewDiffContext.Provider>
   );
 }

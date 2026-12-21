@@ -309,6 +309,8 @@ import { createAppWindows } from './app-windows';
 import { createNotificationStore } from './notification-store';
 import { createSinceLog } from './since-log-service';
 import { sinceEventsFromNotifications, type SinceEvent } from '../lib/since-log';
+import { createSinceReviewService, parseInterdiffRequest } from './since-review-service';
+import type { Interdiff } from '../lib/since-review';
 import { isRereviewLines, parseRereviewTargets, rereviewCacheKey, rereviewCompare, rereviewSize, type RereviewLines } from '../lib/rereview-lines';
 import { createNotificationService, type ToastAction } from './notification-service';
 import { createDeepLinks } from './deep-link-service';
@@ -5524,6 +5526,15 @@ ipcMain.handle('rereview-lines', async (_event, raw: unknown): Promise<RereviewL
     }
   }
   return results;
+});
+// "Changes since your review" (lib/since-review.ts): the comparison from the reader's review baseline to the PR's head,
+// from the local clone or GitHub, cached for good. Interactive priority: the reader is looking at the PR.
+const sinceReview = createSinceReviewService();
+ipcMain.handle('since-review-interdiff', async (_event, raw: unknown): Promise<Interdiff | null> => {
+  const request = parseInterdiffRequest(raw);
+  const token = getResolvedToken();
+  if (!request || !token) return null;
+  return sinceReview.read(getGitHubClient(token), request);
 });
 ipcMain.handle('overview-since', (_event, since: unknown) => {
   const account = cachedLogin;

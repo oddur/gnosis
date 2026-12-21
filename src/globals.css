@@ -2391,6 +2391,23 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
 .diff-since-removed-line { display:block; padding-inline:6px; }
 /* A file too large to compare with the revision the reader viewed: said once, quietly, above its code. */
 .diff-since-note-large { margin:0; padding:4px var(--diff-code-inset, 12px); color:var(--muted-foreground); font-size:var(--type-caption); }
+/* "Changes since your review" (lib/since-review.ts, components/SinceReviewDiff.tsx): the same in Changes and the
+   Explanation's diffs. A changed hunk's "Only what changed" switch sits on the code surface above its rows, and the
+   comparison's rows use the code tier's inks. */
+.since-review-hunk-bar { display:flex;justify-content:flex-end;padding:2px var(--diff-code-inset, 12px);background:var(--diff-code-bg, #171719); }
+.since-review-only { display:inline-flex;align-items:center;gap:4px;font-size:var(--type-caption);color:var(--diff-header-fg); }
+.since-review-only[aria-pressed=true] { color:var(--code-info-strong); }
+.since-review-interdiff { background:var(--diff-code-bg, #171719);font-family:var(--font-mono);font-size:var(--type-code);color:var(--code-neutral);overflow-x:auto; }
+.since-review-interdiff-hunk { border-collapse:collapse;width:100%; }
+.since-review-interdiff-header td { padding:4px var(--diff-code-inset, 12px);color:var(--diff-header-fg);font-size:var(--type-caption); }
+.since-review-interdiff-number { width:1%;padding:0 8px;text-align:right;color:var(--diff-header-muted);user-select:none;white-space:nowrap; }
+.since-review-interdiff-code { padding:0 var(--diff-code-inset, 12px) 0 0;white-space:pre; }
+.since-review-interdiff-code > span { display:inline-block;width:2ch;user-select:none; }
+.since-review-interdiff tr[data-row=added] .since-review-interdiff-code { color:var(--code-added);background:color-mix(in srgb, var(--code-added) 12%, transparent); }
+.since-review-interdiff tr[data-row=removed] .since-review-interdiff-code { color:var(--code-deleted);background:color-mix(in srgb, var(--code-deleted) 12%, transparent); }
+.since-review-interdiff-empty { margin:0;padding:6px var(--diff-code-inset, 12px);color:var(--diff-header-muted);font-family:var(--font-sans);font-size:var(--type-caption); }
+.since-review-outside { background:var(--diff-code-bg, #171719); }
+.since-review-outside > summary { padding:6px var(--diff-code-inset, 12px);color:var(--diff-header-fg);font-size:var(--type-caption);cursor:pointer; }
 .diff-outline-more { position:relative; padding:0; color:var(--outline-muted); font:inherit; text-decoration:underline; text-decoration-color:var(--outline-line); text-underline-offset:3px; }
 .diff-outline-more:hover { color:var(--outline-fg); }
 .diff-outline-more::after { content:''; position:absolute; inset:50% -3px auto; height:24px; translate:0 -50%; }
