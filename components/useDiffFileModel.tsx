@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   afterLines,
   diffGaps,
@@ -42,6 +42,10 @@ import { outlineListing } from '../lib/outline-listing';
 import { isUpdated, useCarry } from '../lib/symbol-carry';
 import { progressVersion, useFileProgress } from '../lib/file-view-progress';
 import { useSinceViewed } from '../lib/use-since-viewed';
+import { interdiffFileAt, useSinceReviewStore } from '../lib/since-review-store';
+import { outsideOfFile, patchRanges } from '../lib/since-review';
+import { inspectionData } from '../lib/inspection-cache';
+import { SinceReviewDiffContext, UNCHANGED_SINCE, type SinceReviewFile } from './SinceReviewDiff';
 import { pinnedTopicLost } from '../lib/local-explanation';
 import { useSemanticNoise } from '../lib/use-semantic-noise';
 import { useFileMoves } from '../lib/use-moved-symbols';
@@ -565,9 +569,39 @@ export function useDiffFileModel({
   }, [symbols, symbolLines, fileKey, carry, progressVersion()]);
   // The lines themselves (lib/since-viewed.ts): what changed between the commit the reader viewed and this one. A
   // deleted file has no lines to mark.
-  const sinceRead = useSinceViewed({ fileKey, request, enabled: sinceViewed && active && status !== 'deleted' && !lost });
+  // "Changes since your review" (lib/since-review.ts): where the surface shows them, the file's comparison from the
+  // review baseline to this head replaces the since-viewed lines, so both surfaces mark and fold the same changes.
+  useSinceReviewStore();
+  const reviewMode = useContext(SinceReviewDiffContext);
+  const reviewFile =
+    reviewMode && request && !request.comparison && !request.stackComparison && !isWorktreeUrl(request.url) && status !== 'deleted'
+      ? interdiffFileAt(request.url, request.headSha, request.path, previousPath)
+      : undefined;
+  // Since-viewed lines are read only where the comparison since the review does not replace them.
+  const sinceRead = useSinceViewed({ fileKey, request, enabled: sinceViewed && active && status !== 'deleted' && !lost && reviewFile === undefined });
+  // What lies outside the diff is judged against all of the PR file's hunks: a topic shows some of them, from the PR's
+  // patch when it is loaded; without it, nothing is called outside.
+  const prPatch =
+    partial && request && reviewFile
+      ? (() => {
+          const snapshot = inspectionData.peekChanges(request);
+          return snapshot?.metadata.headSha === request.headSha && snapshot.metadata.baseSha === request.baseSha
+            ? snapshot.files.find((file) => file.path === request.path)?.patch
+            : undefined;
+        })()
+      : undefined;
+  const sinceReview = useMemo((): SinceReviewFile | undefined => {
+    if (!reviewMode || reviewFile === undefined) return undefined;
+    const hunks = reviewFile?.hunks ?? [];
+    const ranges = partial
+      ? prPatch === undefined
+        ? undefined
+        : patchRanges(prPatch)
+      : (baseHunks ?? []).map((hunk): [number, number] => [hunk.newStart, hunk.newStart + Math.max(hunk.rows.filter((row) => row.type !== '-').length, 1) - 1]);
+    return { hunks, lines: reviewFile?.lines ?? UNCHANGED_SINCE, fold: reviewMode.fold, outside: outsideOfFile(hunks, ranges) };
+  }, [reviewMode, reviewFile, partial, prPatch, baseHunks]);
   // Only where the contents agree with the patch: the lines are numbered by the contents, the rows by the patch.
-  const since = afterMatches === false ? undefined : sinceRead;
+  const since = afterMatches === false ? undefined : (sinceReview?.lines ?? sinceRead);
   // Symbols whose every change is hidden, for the outline's quiet note: definitions only.
   const quietSymbols = useMemo(() => {
     if (!listed || !quietLines || !fileDefinitions.after || !baseHunks) return 0;
@@ -722,6 +756,7 @@ export function useDiffFileModel({
     symbolLines,
     changedLines,
     since,
+    sinceReview: afterMatches === false ? undefined : sinceReview,
     quietSymbols,
     outlinePending,
     noise: diffNoise,

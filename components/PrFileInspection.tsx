@@ -1465,6 +1465,7 @@ export function PrFileInspection({
                   autoView={symbolTree ? autoView : undefined}
                   changedLines={model.changedLines}
                   since={model.since}
+                  sinceReview={model.sinceReview}
                   pager={pager}
                   onRetry={model.retry}
                   target={sourceLocation ? { side: sourceLocation.side, line: sourceLocation.start } : undefined}

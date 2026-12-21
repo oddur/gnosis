@@ -4,7 +4,7 @@ import { useLiveExplanation } from './useLiveExplanation';
 import { LoadingState } from './LoadingState';
 import { WorkspaceIcon } from './WorkspaceIcon';
 import { usePrReadVisit } from '../lib/pr-read-context';
-import { useCallback, useEffect, useMemo, useRef, useState, useId, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useId, useSyncExternalStore } from 'react';
 import { ExplanationBuild, LiveBuildStatus, type ExplanationRowActions } from './ExplanationBuild';
 import { inspectionData } from '../lib/inspection-cache';
 import { GITHUB_PR_FILE_LIMIT } from '../lib/inspection-limits';
@@ -16,7 +16,7 @@ import { modelLabel, PROVIDERS } from '../lib/models';
 import type { GenerateReviewRequest, Preferences, ReviewGuide, ReviewHistoryEntry } from '../lib/types';
 import { ExplanationSetupForm } from './ExplanationSetupDialog';
 import { Button } from './ui/button';
-import { readReviewState } from '../lib/renderer-review-state';
+import { readReviewState, reviewStateVersion, subscribeReviewState } from '../lib/renderer-review-state';
 import { explanationPositionKey } from '../lib/use-explanation-scroll';
 import { isActiveTask, type ActivityTask } from '../lib/activity';
 import { countRender } from '../lib/render-count';
@@ -25,7 +25,12 @@ import { noiseLevelChanged, savedNoiseLevel } from '../lib/explanation-noise';
 import { explanationVersions } from '../lib/explanation-regenerate';
 import { landOnSection, MOVED_SECTION_NOTICE, sectionStableId } from '../lib/section-ids';
 import { useSinceRead } from '../lib/use-since-read';
-import { commitsSince, sectionsRewritten } from '../lib/since-read';
+import { SinceReviewContext, explanationOpenedBefore, recordExplanationOpened } from '../lib/use-since-review';
+import { CANT_TELL, baselineLabel, markChangesRead, returnMode, showWhole, withSeenSections } from '../lib/since-review';
+import { explanationChanges, type MemberComparison } from '../lib/since-review-explanation';
+import type { SectionSummary, SinceReviewView } from './SinceReviewCard';
+import { SinceReviewDiffContext } from './SinceReviewDiff';
+import { briefChanged, briefFingerprint, commitsSince, sectionsRewritten } from '../lib/since-read';
 import { explanationStyleChanged, savedExplanationStyle, styleChangeText } from '../lib/explanation-style';
 
 export function PrExplanation(props: Parameters<typeof ExplanationWorkspace>[0]) {
@@ -423,6 +428,92 @@ function ExplanationWorkspace({
       ? inspectionData.peekCommits({ url: onlyMember.url, baseSha: onlyMember.baseSha, headSha: onlyMember.headSha })
       : undefined;
   const commits = commitList && commitsSince(commitList.commits.map((commit) => commit.sha), sinceRead?.baselineHead, review?.headSha);
+  // "Changes since your review" (lib/since-review.ts): the explanation's diffs fold the hunks that did not change since
+  // the reader's review. A baseline the branch no longer has (a force-push or rebase) leaves the section badges alone.
+  const sinceReview = useContext(SinceReviewContext);
+  // A first visit shows the whole explanation: whether the reader opened one before is taken once, as it opens.
+  const stateVersion = useSyncExternalStore(subscribeReviewState, reviewStateVersion);
+  const [visit, setVisit] = useState<{ subject: string; first: boolean }>();
+  useEffect(() => {
+    if (!active || !visited || !review || visit?.subject === item.subject.id) return;
+    const before = explanationOpenedBefore(item.subject.id);
+    if (before === undefined) return;
+    setVisit({ subject: item.subject.id, first: !before });
+    if (!before) recordExplanationOpened(item.subject.id);
+  }, [active, visited, !!review, stateVersion, item.subject.id]);
+  const firstVisit = visit?.subject === item.subject.id ? visit.first : true;
+  const reviewReady = !!sinceReview && !sinceReview.loading && !sinceReview.rewritten && sinceReview.changes;
+  // Return mode is decided as the explanation opens, and holds while the reader reads: reading the last change, or
+  // marking them read, does not fold the page open under them. "Show the whole explanation" ends it.
+  const holdKey = `${item.subject.id}|${sinceReview?.pair ?? ''}`;
+  const [held, setHeld] = useState<{ key: string; on: boolean }>();
+  useEffect(() => {
+    if (!reviewReady || !visit || visit.subject !== item.subject.id || held?.key === holdKey) return;
+    setHeld({ key: holdKey, on: returnMode({ record: sinceReview.record, head: sinceReview.head, changes: sinceReview.changes, firstVisit }) });
+  }, [reviewReady, visit, holdKey]);
+  const reviewReturn = reviewReady && held?.key === holdKey && held.on && sinceReview.record.whole !== sinceReview.head;
+  const sinceReviewDiff = useMemo(
+    () => (reviewReady && !sinceReview.record.read ? { fold: reviewReturn } : undefined),
+    [reviewReady, sinceReview?.record.read, reviewReturn]
+  );
+  const comparisons = useMemo(
+    (): MemberComparison[] =>
+      sinceReview?.members.flatMap((member) => (member.files ? [{ url: member.url, headSha: member.headSha, baseline: member.baseline, files: member.files }] : [])) ?? [],
+    [sinceReview?.members]
+  );
+  const shownForReview = readingDraft ? undefined : review;
+  const reviewChanges = useMemo(
+    () => (reviewReady && shownForReview ? explanationChanges(shownForReview, comparisons) : undefined),
+    [reviewReady, shownForReview, comparisons]
+  );
+  const changedIds = useMemo(() => reviewChanges?.sections.map((one) => one.id) ?? [], [reviewChanges]);
+  // The generated summary (lib/since-review-summary.ts): one call as the card shows, facts first, sentences after.
+  const [summaries, setSummaries] = useState<{ key: string; map: ReadonlyMap<string, SectionSummary> }>();
+  const summaryKey = sinceReview && reviewChanges && shownForReview?.reviewId ? `${sinceReview.subject}|${sinceReview.pair}|${shownForReview.reviewId}|${changedIds.join(',')}` : '';
+  useEffect(() => {
+    const ask = window.electronAPI.sinceReviewSummary;
+    if (!summaryKey || !ask || !active || !sinceReview || !reviewChanges?.sections.length || sinceReview.record.read || summaries?.key === summaryKey) return;
+    const reviewId = shownForReview?.reviewId;
+    if (!reviewId) return;
+    const slides = new Map(shownForReview.slides.map((slide) => [sectionStableId(slide), slide]));
+    const sections = reviewChanges.sections.map((one) => ({ id: one.id, title: one.title, text: slides.get(one.id)?.narrative ?? '', hunks: one.changes.hunks.map(({ path, hunk }) => ({ path, hunk })) }));
+    setSummaries({ key: summaryKey, map: new Map(sections.map((one) => [one.id, { state: 'loading' as const }])) });
+    // The request runs to its end whatever the tab does: its answer is kept for this key even after the reader left,
+    // so the card never stays on "Summarizing…". A newer key wins.
+    const key = summaryKey;
+    void ask({
+      reviewId,
+      subject: sinceReview.subject,
+      baseline: sinceReview.members.map((member) => member.baseline.sha).join(','),
+      head: sinceReview.head,
+      sections,
+    })
+      .catch(() => null)
+      .then((answer) => {
+        const map = new Map<string, SectionSummary>();
+        for (const [id, value] of Object.entries(answer ?? {}))
+          map.set(id, value.kind === 'ready' ? { state: 'ready', text: value.text } : { state: 'ready', text: CANT_TELL });
+        setSummaries((previous) => (previous?.key === key ? { key, map } : previous));
+      });
+  }, [summaryKey, active]);
+  const sinceReviewView = useMemo((): SinceReviewView | undefined => {
+    if (!sinceReview || !reviewChanges) return undefined;
+    const update = sinceReview.update;
+    return {
+      ...reviewChanges,
+      reverted: sinceReview.members.flatMap((member) => (member.reverted ?? []).map((file) => ({ url: member.url, path: file.path }))),
+      groups: sinceReview.members.map((member) => ({ url: member.url, label: baselineLabel(member.baseline), number: member.number, title: member.title })),
+      stack: item.subject.kind === 'stack',
+      returnMode: reviewReturn,
+      allRead: !!sinceReview.record.read,
+      ...(summaries?.key === summaryKey ? { summaries: summaries.map } : {}),
+      briefUpdated: !!shownForReview && briefChanged(sinceRead?.result, sinceRead?.baselineBrief, briefFingerprint(shownForReview)),
+      onShowWhole: () => update((record) => showWhole(record, sinceReview.head)),
+      onMarkRead: () => update(markChangesRead),
+      onSeen: (ids) => update((record) => withSeenSections(record, ids, changedIds)),
+      ...(reviewChanges.behind && !limited.length ? { onUpdate: () => generate('update') } : {}),
+    };
+  }, [sinceReview, reviewChanges, reviewReturn, sinceRead?.result, sinceRead?.baselineBrief, shownForReview, changedIds, limited.length, summaries, summaryKey]);
   const showEmpty = !shownReview && !wanted && !running && !failed && !error && !loadError;
   // The inline form's own start: the form stays while it is pending, and after it fails, with the reader's choices and
   // the error, as the dialog did. A started build replaces it.
@@ -614,6 +705,11 @@ function ExplanationWorkspace({
           </Button>
         </div>
       )}
+      {sinceReview?.rewritten && shownReview && !readingDraft && (
+        <div className="explanation-status" role="status" data-since-review-rewritten="">
+          <span>The branch was rewritten since your review, so the changes since then show by section only.</span>
+        </div>
+      )}
       {movedNotice && shownReview?.reviewId === review?.reviewId && (
         <div className="explanation-status explanation-moved-notice" role="status">
           <span>{MOVED_SECTION_NOTICE}</span>
@@ -639,6 +735,7 @@ function ExplanationWorkspace({
         </div>
       ) : shownReview && visited ? (
         <div className="explanation-live-layout">
+          <SinceReviewDiffContext.Provider value={readingDraft ? undefined : sinceReviewDiff}>
           <ReviewDraftBoundary
             value={`${shownReview.reviewId ?? shownReview.prUrl}:${shownReview.snapshot?.fingerprint ?? shownReview.headSha ?? ''}`}
           >
@@ -666,6 +763,7 @@ function ExplanationWorkspace({
                     }
                   : undefined
               }
+              sinceReview={readingDraft ? undefined : sinceReviewView}
               onShowActivity={onShowActivity}
               onExplanationSaved={reloadShown}
               onOpenChanges={onOpenChanges}
@@ -681,6 +779,7 @@ function ExplanationWorkspace({
               }
             />
           </ReviewDraftBoundary>
+          </SinceReviewDiffContext.Provider>
           {showProgress && buildTask && (
             <section
               className="explanation-build-inline"

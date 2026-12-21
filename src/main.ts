@@ -309,6 +309,8 @@ import { createAppWindows } from './app-windows';
 import { createNotificationStore } from './notification-store';
 import { createSinceLog } from './since-log-service';
 import { sinceEventsFromNotifications, type SinceEvent } from '../lib/since-log';
+import { createSinceReviewService, createSinceReviewSummaries, parseBaselineFilesRequest, parseInterdiffRequest, parseSummaryRequest, type SummaryAnswer } from './since-review-service';
+import type { Interdiff } from '../lib/since-review';
 import { isRereviewLines, parseRereviewTargets, rereviewCacheKey, rereviewCompare, rereviewSize, type RereviewLines } from '../lib/rereview-lines';
 import { createNotificationService, type ToastAction } from './notification-service';
 import { createDeepLinks } from './deep-link-service';
@@ -5524,6 +5526,52 @@ ipcMain.handle('rereview-lines', async (_event, raw: unknown): Promise<RereviewL
     }
   }
   return results;
+});
+// "Changes since your review" (lib/since-review.ts): the comparison from the reader's review baseline to the PR's head,
+// from the local clone or GitHub, cached for good. Interactive priority: the reader is looking at the PR.
+const sinceReview = createSinceReviewService();
+// The generated summary of the changed sections (lib/since-review-summary.ts): the explanation's own provider and
+// model, one call, checked sentences, cached by comparison and section.
+const sinceReviewSummaries = createSinceReviewSummaries({
+  reviewsDir: getReviewsDir,
+  preferences: loadPreferences,
+  cacheFile: path.join(app.getPath('userData'), 'since-review-summaries.json'),
+  installed: (provider) => checkCliInstalled(provider, [`${os.homedir()}/.volta/bin/${provider}`]).installed,
+  paused: (provider) => {
+    const pause = workbench.providerPause(provider);
+    return pause && conflictPauseNotice(pause, Date.now());
+  },
+  repositoryModel: (review) => {
+    try {
+      const local = review.prUrl.startsWith('local:');
+      return explanationDefaults({ kind: local ? 'local' : 'github', key: review.prUrl, cwd: local ? review.local?.path : undefined });
+    } catch {
+      return undefined;
+    }
+  },
+});
+ipcMain.handle('since-review-summary', async (_event, raw: unknown): Promise<SummaryAnswer | null> => {
+  const request = parseSummaryRequest(raw);
+  if (!request) return null;
+  try {
+    return await sinceReviewSummaries.summarize(request);
+  } catch (error) {
+    console.warn('[since-review] Summary unavailable:', error instanceof Error ? error.message : error);
+    return null;
+  }
+});
+// The PR's files at the baseline, so a file the PR changed then and no longer does reads as reverted.
+ipcMain.handle('since-review-baseline-files', async (_event, raw: unknown): Promise<string[] | null> => {
+  const request = parseBaselineFilesRequest(raw);
+  const token = getResolvedToken();
+  if (!request || !token) return null;
+  return sinceReview.baselineFiles(getGitHubClient(token), request);
+});
+ipcMain.handle('since-review-interdiff', async (_event, raw: unknown): Promise<Interdiff | null> => {
+  const request = parseInterdiffRequest(raw);
+  const token = getResolvedToken();
+  if (!request || !token) return null;
+  return sinceReview.read(getGitHubClient(token), request);
 });
 ipcMain.handle('overview-since', (_event, since: unknown) => {
   const account = cachedLogin;

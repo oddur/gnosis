@@ -10,6 +10,7 @@ import {
   seenRecorder,
   sinceRead,
   sinceReadKey,
+  briefFingerprint,
   type ReadVersion,
   type SinceRead,
 } from './since-read';
@@ -20,6 +21,8 @@ export interface SinceReadState {
   result: SinceRead;
   baselineHead?: string;
   baselineId: string;
+  /** The baseline's Brief fingerprint, when its record has one (lib/since-read.ts `briefFingerprint`). */
+  baselineBrief?: string;
   /** What the reader had seen of this version when it opened (`ReadVersion.seen`). */
   seenAtOpen: ReadonlySet<string>;
   /** Saves sections the reader has now read in this version. */
@@ -66,6 +69,7 @@ export function useSinceRead(
       savedAt: entry.savedAt,
       ...(review.headSha ? { headSha: review.headSha } : {}),
       sections: readSections(review.slides),
+      brief: briefFingerprint(review),
     };
     const record = readSinceReadRecord(saved);
     const { save, baseline } = openVersion(record, version);
@@ -113,7 +117,7 @@ export function useSinceRead(
     [baseline, review, chainKey, loadedGuides]
   );
   return opened && result && baseline && opened.reviewId === reviewId
-    ? { reviewId, result, baselineId: baseline.reviewId, ...(baseline.headSha ? { baselineHead: baseline.headSha } : {}), seenAtOpen: opened.seenAtOpen, markSeen: opened.markSeen }
+    ? { reviewId, result, baselineId: baseline.reviewId, ...(baseline.headSha ? { baselineHead: baseline.headSha } : {}), ...(baseline.brief ? { baselineBrief: baseline.brief } : {}), seenAtOpen: opened.seenAtOpen, markSeen: opened.markSeen }
     : undefined;
 }
 

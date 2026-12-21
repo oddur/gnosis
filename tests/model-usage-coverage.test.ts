@@ -157,6 +157,7 @@ void test('every model call in app code names its kind and runs under a feature'
     'src/main.ts: research',
     'src/main.ts: schema',
     'src/main.ts: symbol-notes',
+    'src/since-review-service.ts: since-review',
     'src/workbench-service.ts: briefing',
   ]);
 });

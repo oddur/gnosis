@@ -614,6 +614,7 @@ export function ReviewDiff({
           stickyUnder={stickyUnder}
           changedLines={model.changedLines}
           since={model.since}
+          sinceReview={model.sinceReview}
           target={sourceLocation ? { side: sourceLocation.side, line: sourceLocation.start } : undefined}
           lineCount={model.lineCount}
           plainGaps={plainGaps}

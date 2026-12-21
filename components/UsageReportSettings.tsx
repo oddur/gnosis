@@ -32,6 +32,7 @@ const FEATURE_NAMES: Record<string, string> = {
   research: 'Research',
   'cross-check': 'Cross-check',
   schema: 'Schema',
+  'since-review': 'Since your review',
   other: 'Other',
 };
 const STATUS_NAMES: Record<string, string> = { completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled', stopped: 'Stopped at limit' };
