@@ -107,10 +107,6 @@ void app.whenReady().then(async () => {
     // The explanation's diff shows only what changed, as Changes does.
     await js(`${sectionOne}.querySelector('[data-since-review-only]').click()`);
     await wait(`!!${sectionOne}.querySelector('[data-since-review-interdiff]')`, 'only what changed in the explanation');
-    // A changed section on the card jumps to it.
-    await js(`${card}.querySelector('[data-since-review-section="1"]').click()`);
-    await waitSettled(win.webContents, 'explanation-navigation');
-    await wait("document.querySelector('[aria-label=\"Explanation section\"]')?.title===document.querySelector('[data-explanation-section=\"1\"] h2')?.textContent", 'the jump');
     // Show the whole explanation: every section opens, and it is remembered until the next push.
     await js(`${card}.querySelector('[data-since-review-whole]').click()`);
     await wait(`${collapsed}==='false,false,false' && !${card}.hasAttribute('data-return-mode')`, 'the whole explanation');
@@ -119,13 +115,21 @@ void app.whenReady().then(async () => {
     await openExplanation();
     assert.equal(await js(`${card}.hasAttribute('data-return-mode')`), false, 'the whole explanation is remembered');
     assert.equal(await js(collapsed), 'false,false,false');
-    // Mark changes as read: the card says so, and the review anchor stays.
-    await js(`${card}.querySelector('[data-since-review-mark-read]').click()`);
-    await wait(`!!${card}.querySelector('[data-since-review-read]') && !${card}.querySelector('[data-since-review-mark-read]')`, 'all read');
+    // A changed section on the card jumps to it, and reading every changed section reads the changes.
+    await js(`${card}.querySelector('[data-since-review-section="1"]').click()`);
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await wait("document.querySelector('[aria-label=\"Explanation section\"]')?.title===document.querySelector('[data-explanation-section=\"1\"] h2')?.textContent", 'the jump');
+    await wait(`!!${card}.querySelector('[data-since-review-read]') && !${card}.querySelector('[data-since-review-mark-read]')`, 'all read by reading');
     await capture('all-read');
     // Changes no longer filters: every change is read.
     await clickControl(win.webContents, 'changes');
     await wait("!document.querySelector('[data-since-review-filter]')", 'no filter once read');
+    // Mark changes as read, from a fresh start: the card says so at once.
+    await js("for (const key of Object.keys(localStorage)) if (key.startsWith('gnosis-since-review:')) localStorage.removeItem(key)");
+    await openPr('');
+    await openExplanation();
+    await js(`${card}.querySelector('[data-since-review-mark-read]').click()`);
+    await wait(`!!${card}.querySelector('[data-since-review-read]') && !${card}.querySelector('[data-since-review-mark-read]')`, 'all read by Mark changes as read');
     console.log('Since your review browser checks passed');
   } catch (e) {
     console.error(e);

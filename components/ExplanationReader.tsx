@@ -389,12 +389,16 @@ export function ExplanationReader({
   const onReviewSeen = sinceReview?.onSeen;
   // The section the reader is at as the page opens is not read yet: only one they go or scroll to.
   const reviewSeenAtOpen = useRef<{ id: string; seen?: string }>(undefined);
+  /** The reader scrolled, pressed a key or jumped in the document since it opened. */
+  const readerMoved = useRef(false);
   const reviewOpenKey = `${id}|${sinceReview ? 'shown' : ''}`;
   useEffect(() => {
     if (reviewSeenAtOpen.current?.id !== reviewOpenKey) {
       reviewSeenAtOpen.current = { id: reviewOpenKey, seen: reviewSeen };
       return;
     }
+    // Only a section the reader moved to counts: layout settling as the page opens moves the reading line by itself.
+    if (!readerMoved.current) return;
     if (reviewSeen && reviewSeen !== reviewSeenAtOpen.current.seen && !sinceReview?.allRead) onReviewSeen?.([reviewSeen]);
     reviewSeenAtOpen.current.seen = undefined;
   }, [reviewSeen, reviewOpenKey]);
@@ -571,6 +575,7 @@ export function ExplanationReader({
   function navigate(requestedIndex: number, block?: { filePath: string; run: number; at?: string }, { keepFocus = false }: { keepFocus?: boolean } = {}) {
     const index = Math.max(first, Math.min(review.slides.length, Math.trunc(requestedIndex)));
     if (!Number.isFinite(index)) return;
+    readerMoved.current = true;
     setOrigin(undefined);
     onCancelCodeJump();
     if (floating()) setTopicsOpen(false);
@@ -704,14 +709,17 @@ export function ExplanationReader({
       }}
       onWheelCapture={() => {
         navigating.current = false;
+        readerMoved.current = true;
         jumped.current = false;
       }}
       onPointerDownCapture={() => {
         navigating.current = false;
+        readerMoved.current = true;
         jumped.current = false;
       }}
       onKeyDownCapture={() => {
         navigating.current = false;
+        readerMoved.current = true;
         jumped.current = false;
       }}
       aria-label="Explanation document"
