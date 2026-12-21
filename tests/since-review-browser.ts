@@ -40,7 +40,9 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?since-review&keep-progress&theme=light${query}`);
     await waitForWorkbenchQueue(win.webContents);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await clickControl(win.webContents, 'openPr');
+    // The row opens its drawer, or, once the PR was opened before in this window, the PR itself.
+    await wait("!!document.querySelector('button[data-open-subject=pr]') || !!document.querySelector('[role=tab][data-pr-tab=explanation]')", 'the drawer or the PR');
+    if (!(await js<boolean>("!!document.querySelector('[role=tab][data-pr-tab=explanation]')"))) await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('[role=tab][data-pr-tab=explanation]')", 'the PR page');
   };
   const openExplanation = async () => {
