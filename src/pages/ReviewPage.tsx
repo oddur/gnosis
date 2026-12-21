@@ -138,6 +138,8 @@ interface Props {
    * last opened, and how many commits ago that was. Absent without one.
    */
   sinceRead?: Omit<import('../../components/SinceRead').SinceReadView, 'viewed' | 'viewedSettled'>;
+  /** "Changes since your review" (lib/since-review.ts, components/PrExplanation.tsx). Absent without a baseline. */
+  sinceReview?: import('../../components/SinceReviewCard').SinceReviewView;
   initialSlideId?: string;
   commandDestination?: { destination: Extract<SearchDestination, { kind: 'review' }>; nonce: number };
   exploreInitially?: boolean;
@@ -216,6 +218,7 @@ function ReviewPageContent({
   onShowDraftProgress,
   draftStopped,
   sinceRead,
+  sinceReview,
   initialSlideId: requestedSlide,
   commandDestination,
   exploreInitially,
@@ -1608,6 +1611,7 @@ function ReviewPageContent({
                 }),
               }
             }
+            sinceReview={sinceReview}
             viewedFiles={viewedFiles}
             onReadingSection={(index) => {
               readingSection.current = index;

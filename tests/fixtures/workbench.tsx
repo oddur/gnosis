@@ -1776,6 +1776,72 @@ if (dependencyHubs) {
     loadReview: (id: string) => (id === entry.id ? Promise.resolve(explained) : loadReview(id)),
   });
 }
+// ?since-review (tests/since-review-browser.ts): "Changes since your review" (lib/since-review.ts). "Fix reconnect"
+// (#150) has an explanation at its head, and the reader's last review was on an earlier commit. Since then, one line of
+// src/since.ts changed: its first hunk changed since the review, its second did not. The explanation's first section
+// shows both hunks; the second shows src/worker.ts, unchanged; the third has no code.
+if (new URLSearchParams(location.search).has('since-review')) {
+  const url = 'https://github.com/klang/engine/pull/150';
+  const baseline = 'a'.repeat(40);
+  const path = 'src/since.ts';
+  const before = Array.from({ length: 90 }, (_, i) => `const value${i} = ${i};`).join('\n');
+  const after = before.replace('value3 = 3;', 'value3 = 30;').replace('value60 = 60;', 'value60 = 600;');
+  const first = '@@ -3,3 +3,3 @@';
+  const firstBody = ' const value2 = 2;\n-const value3 = 3;\n+const value3 = 30;\n const value4 = 4;';
+  const second = '@@ -60,3 +60,3 @@';
+  const secondBody = ' const value59 = 59;\n-const value60 = 60;\n+const value60 = 600;\n const value61 = 61;';
+  const hunk = (header: string, content: string, file = path) => ({ filePath: file, hunkHeader: header, content, language: 'typescript', renderedHtml: '' });
+  const plain = { fileSummaries: [], inlineExplanations: [], reviewChecks: [], explainer: undefined, explainerIdea: undefined, mermaidDiagram: undefined, d2Diagram: undefined };
+  const base = review.slides[0];
+  const explained: ReviewGuide = {
+    ...review,
+    reviewId: 'since-review-explanation',
+    prUrl: url,
+    prTitle: otherTitles[0],
+    snapshot: undefined,
+    headSha: members[0].headSha,
+    baseSha: members[0].baseSha,
+    brief: undefined,
+    changedFiles: [
+      { filename: path, status: 'modified', additions: 2, deletions: 2 },
+      { filename: 'src/worker.ts', status: 'modified', additions: 1, deletions: 1 },
+    ],
+    totalFilesChanged: 2,
+    slides: [
+      { ...base, ...plain, id: 'slide-1', slideNumber: 1, stableId: 'since-limits', title: 'Raise the queue values', narrative: 'Two values in the queue settings go up.', affectedFiles: [path], diffHunks: [hunk(first, firstBody), hunk(second, secondBody)] },
+      { ...base, ...plain, id: 'slide-2', slideNumber: 2, stableId: 'since-worker', title: 'Bump the worker value', narrative: 'The worker reads one new value.', affectedFiles: ['src/worker.ts'], diffHunks: [hunk('@@ -33,7 +33,7 @@', ' const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = 36;\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;', 'src/worker.ts')] },
+      { ...base, ...plain, id: 'slide-3', slideNumber: 3, stableId: 'since-notes', title: 'Notes on the rollout', narrative: 'Nothing else changes.', affectedFiles: [], diffHunks: [] },
+    ],
+  };
+  const entry: ReviewHistoryEntry = { id: 'since-review-explanation', prTitle: otherTitles[0], prUrl: url, author: 'lena', savedAt: date, riskLevel: 'medium', status: 'completed', summary: review.summary };
+  const target = items.find((item) => item.subject.members[0]?.url === url);
+  if (target) target.review = entry;
+  const { listReviews, loadReview, getPrChanges, getPrChangeFile, getQueueSignals } = mocks;
+  Object.assign(mocks, {
+    listReviews: async () => [...(await listReviews()), entry],
+    loadReview: (id: string) => (id === entry.id ? Promise.resolve(explained) : loadReview(id)),
+    getPrChanges: (prUrl: string) =>
+      getPrChanges(prUrl).then((changes) =>
+        prUrl === url ? { ...changes, files: [{ path, status: 'modified' as const, additions: 2, deletions: 2, changeId: 'since-v1', patch: `${first}\n${firstBody}\n${second}\n${secondBody}` }, ...changes.files] } : changes
+      ),
+    getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest) =>
+      request.path === path ? Promise.resolve({ before: { kind: 'text' as const, content: before }, after: { kind: 'text' as const, content: after } }) : getPrChangeFile(request),
+    getPrChangeFileAfter: (request: import('../../lib/pr-changes').PrFileRequest) =>
+      request.path === path ? Promise.resolve({ kind: 'text' as const, content: after }) : getPrChangeFile(request).then((value) => value.after),
+    // The reader's own review, on the baseline commit (lib/queue-signals.ts `viewerReview`).
+    getQueueSignals: async (requests: import('../../lib/queue-signals').QueueSignalRequest[]) =>
+      (await getQueueSignals(requests)).map((value) =>
+        value.url === url ? { ...value, mine: { url: `${url}#pullrequestreview-1`, author: 'oddur', state: 'COMMENTED', submittedAt: '2026-12-18T10:00:00Z', headSha: baseline } } : value
+      ),
+    // The comparison from the baseline to the head (src/since-review-service.ts): one changed line in src/since.ts.
+    sinceReviewInterdiff: (request: { url: string; from: string; to: string }) =>
+      Promise.resolve(
+        request.url === url && request.from === baseline
+          ? { kind: 'files' as const, ...request, files: [{ path, status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -3,3 +3,3 @@\n const value2 = 2;\n-const value3 = 300;\n+const value3 = 30;\n const value4 = 4;' }] }
+          : { kind: 'files' as const, ...request, files: [] }
+      ),
+  });
+}
 // ?symbol-links, with ?tree-symbols (tests/tree-symbols-browser.ts): symbol links in review text (components/SymbolLink.tsx).
 // "Fix reconnect" gets an explanation whose one section shows store.ts's `added` and tasks.ts's `start` (which calls
 // `flush`, for ⌘-click in its diff), and a review thread on store.ts; both

@@ -130,6 +130,7 @@ export const OS_AGNOSTIC_SUITES = [
   'sync',
   'sync-health',
   'usage-report',
+  'since-review',
   'cache-reset',
   'setup-hardening',
   'inspection-hardening',

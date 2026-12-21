@@ -41,6 +41,8 @@ export interface SinceReviewSubject {
   changes: boolean;
   /** The comparison key the record is kept for (`comparisonPair`). */
   pair: string;
+  /** The heads the comparisons end at, one string: "Show the whole explanation" holds until it changes. */
+  head: string;
   /** The reader's state for this comparison. */
   record: SinceReviewRecord;
   /** The reader never opened an explanation of this subject before: everything shows, nothing folds. */
@@ -134,10 +136,32 @@ export function useSinceReview(subject: ReviewSubject, login: string | null, sig
     rewritten: members.some((member) => member.state?.kind === 'rewritten'),
     changes: members.some((member) => (member.files?.length ?? 0) > 0),
     pair,
+    head,
     record,
     firstVisit: !record.opened,
     update,
     fileChanged: (url, path, previousPath) =>
       !!changed.get(url)?.some((file) => file.path === path || (!!previousPath && file.path === previousPath) || file.previousPath === path),
   };
+}
+
+/**
+ * Whether the reader opened an explanation of `subject` before, from saved review state; undefined while it loads.
+ * The first open records it: a first visit shows the whole explanation, later ones open in return mode.
+ */
+export function explanationOpenedBefore(subject: string): boolean | undefined {
+  try {
+    return readSinceReviewRecord(readReviewState(sinceReviewKey(subject))).opened === true;
+  } catch {
+    return undefined;
+  }
+}
+export function recordExplanationOpened(subject: string) {
+  let record: SinceReviewRecord;
+  try {
+    record = readSinceReviewRecord(readReviewState(sinceReviewKey(subject)));
+  } catch {
+    return;
+  }
+  if (!record.opened) void writeReviewState(sinceReviewKey(subject), { ...record, opened: true }).catch(() => {});
 }

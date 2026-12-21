@@ -9372,3 +9372,28 @@ button.schema-row-button:hover { background:var(--accent); }
 @container checks (max-width:650px) {
   .checks-graph-panes.with-detail .check-detail { position:absolute; inset:0; width:100%; z-index:6; border-left:0; }
 }
+/* "Changes since your review" (components/SinceReviewCard.tsx): the card the Explanation opens on after a push. A
+   bordered panel at the top of the document, no side stripe; the facts line is muted, the sentence plain. */
+.since-review-card { margin:20px 24px 0;padding:14px 16px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--card);color:var(--card-foreground);display:grid;gap:10px;max-width:min(84ch, 100%); }
+.since-review-card-heading { display:flex;align-items:center;gap:8px; }
+.since-review-card-heading h2 { margin:0;font-size:var(--type-panel-title);font-weight:650;line-height:1.4; }
+.since-review-overall { margin:0;display:flex;align-items:center;gap:6px;color:var(--muted-foreground);font-size:var(--type-caption); }
+.since-review-group { display:grid;gap:6px; }
+.since-review-baseline { margin:0;font-size:var(--type-caption);color:var(--muted-foreground); }
+.since-review-baseline strong { color:var(--foreground);font-weight:550; }
+.since-review-sections { margin:0;padding:0;list-style:none;display:grid;gap:2px; }
+.since-review-section { display:grid;gap:2px;width:100%;padding:6px 8px;border-radius:var(--radius-sm);text-align:left;background:none;border:0;color:inherit;cursor:pointer; }
+.since-review-section:hover { background:var(--hover); }
+.since-review-section:focus-visible { outline:2px solid var(--ring);outline-offset:-2px; }
+.since-review-section-title { display:flex;align-items:center;gap:6px;font-weight:550; }
+.since-review-section-title svg { margin-left:auto;color:var(--muted-foreground);flex:none; }
+.since-review-section-index { min-width:2ch;color:var(--muted-foreground);font-variant-numeric:tabular-nums;font-weight:400; }
+.since-review-facts { color:var(--muted-foreground);font-size:var(--type-caption);font-variant-numeric:tabular-nums;overflow-wrap:anywhere; }
+.since-review-summary { font-size:var(--type-caption);line-height:1.5; }
+.since-review-summary[data-since-review-summary=loading] { color:var(--muted-foreground); }
+.since-review-uncovered { display:grid;gap:4px;font-size:var(--type-caption); }
+.since-review-uncovered strong { font-weight:550; }
+.since-review-uncovered ul { margin:0;padding:0;list-style:none;display:grid;gap:2px; }
+.since-review-uncovered li { display:flex;gap:8px;justify-content:space-between;overflow-wrap:anywhere; }
+.since-review-actions { display:flex;flex-wrap:wrap;gap:6px; }
+.since-review-actions:empty { display:none; }

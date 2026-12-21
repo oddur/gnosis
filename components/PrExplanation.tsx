@@ -16,7 +16,7 @@ import { modelLabel, PROVIDERS } from '../lib/models';
 import type { GenerateReviewRequest, Preferences, ReviewGuide, ReviewHistoryEntry } from '../lib/types';
 import { ExplanationSetupForm } from './ExplanationSetupDialog';
 import { Button } from './ui/button';
-import { readReviewState } from '../lib/renderer-review-state';
+import { readReviewState, reviewStateVersion, subscribeReviewState } from '../lib/renderer-review-state';
 import { explanationPositionKey } from '../lib/use-explanation-scroll';
 import { isActiveTask, type ActivityTask } from '../lib/activity';
 import { countRender } from '../lib/render-count';
@@ -25,7 +25,10 @@ import { noiseLevelChanged, savedNoiseLevel } from '../lib/explanation-noise';
 import { explanationVersions } from '../lib/explanation-regenerate';
 import { landOnSection, MOVED_SECTION_NOTICE, sectionStableId } from '../lib/section-ids';
 import { useSinceRead } from '../lib/use-since-read';
-import { SinceReviewContext } from '../lib/use-since-review';
+import { SinceReviewContext, explanationOpenedBefore, recordExplanationOpened } from '../lib/use-since-review';
+import { baselineLabel, markChangesRead, returnMode, showWhole, withSeenSections } from '../lib/since-review';
+import { explanationChanges, type MemberComparison } from '../lib/since-review-explanation';
+import type { SinceReviewView } from './SinceReviewCard';
 import { SinceReviewDiffContext } from './SinceReviewDiff';
 import { commitsSince, sectionsRewritten } from '../lib/since-read';
 import { explanationStyleChanged, savedExplanationStyle, styleChangeText } from '../lib/explanation-style';
@@ -428,10 +431,58 @@ function ExplanationWorkspace({
   // "Changes since your review" (lib/since-review.ts): the explanation's diffs fold the hunks that did not change since
   // the reader's review. A baseline the branch no longer has (a force-push or rebase) leaves the section badges alone.
   const sinceReview = useContext(SinceReviewContext);
+  // A first visit shows the whole explanation: whether the reader opened one before is taken once, as it opens.
+  const stateVersion = useSyncExternalStore(subscribeReviewState, reviewStateVersion);
+  const [visit, setVisit] = useState<{ subject: string; first: boolean }>();
+  useEffect(() => {
+    if (!active || !visited || !review || visit?.subject === item.subject.id) return;
+    const before = explanationOpenedBefore(item.subject.id);
+    if (before === undefined) return;
+    setVisit({ subject: item.subject.id, first: !before });
+    if (!before) recordExplanationOpened(item.subject.id);
+  }, [active, visited, !!review, stateVersion, item.subject.id]);
+  const firstVisit = visit?.subject === item.subject.id ? visit.first : true;
+  const reviewReady = !!sinceReview && !sinceReview.loading && !sinceReview.rewritten && sinceReview.changes;
+  // Return mode is decided as the explanation opens, and holds while the reader reads: reading the last change, or
+  // marking them read, does not fold the page open under them. "Show the whole explanation" ends it.
+  const holdKey = `${item.subject.id}|${sinceReview?.pair ?? ''}`;
+  const [held, setHeld] = useState<{ key: string; on: boolean }>();
+  useEffect(() => {
+    if (!reviewReady || !visit || visit.subject !== item.subject.id || held?.key === holdKey) return;
+    setHeld({ key: holdKey, on: returnMode({ record: sinceReview.record, head: sinceReview.head, changes: sinceReview.changes, firstVisit }) });
+  }, [reviewReady, visit, holdKey]);
+  const reviewReturn = reviewReady && held?.key === holdKey && held.on && sinceReview.record.whole !== sinceReview.head;
   const sinceReviewDiff = useMemo(
-    () => (sinceReview && sinceReview.changes && !sinceReview.record.read ? { fold: true } : undefined),
-    [sinceReview?.changes, sinceReview?.record.read]
+    () => (reviewReady && !sinceReview.record.read ? { fold: reviewReturn } : undefined),
+    [reviewReady, sinceReview?.record.read, reviewReturn]
   );
+  const comparisons = useMemo(
+    (): MemberComparison[] =>
+      sinceReview?.members.flatMap((member) => (member.files ? [{ url: member.url, headSha: member.headSha, baseline: member.baseline, files: member.files }] : [])) ?? [],
+    [sinceReview?.members]
+  );
+  const shownForReview = readingDraft ? undefined : review;
+  const reviewChanges = useMemo(
+    () => (reviewReady && shownForReview ? explanationChanges(shownForReview, comparisons) : undefined),
+    [reviewReady, shownForReview, comparisons]
+  );
+  const changedIds = useMemo(() => reviewChanges?.sections.map((one) => one.id) ?? [], [reviewChanges]);
+  const sinceReviewView = useMemo((): SinceReviewView | undefined => {
+    if (!sinceReview || !reviewChanges) return undefined;
+    const update = sinceReview.update;
+    return {
+      ...reviewChanges,
+      groups: sinceReview.members.map((member) => ({ url: member.url, label: baselineLabel(member.baseline), number: member.number, title: member.title })),
+      stack: item.subject.kind === 'stack',
+      returnMode: reviewReturn,
+      allRead: !!sinceReview.record.read,
+      briefUpdated: !!sinceRead,
+      onShowWhole: () => update((record) => showWhole(record, sinceReview.head)),
+      onMarkRead: () => update(markChangesRead),
+      onSeen: (ids) => update((record) => withSeenSections(record, ids, changedIds)),
+      ...(reviewChanges.behind && !limited.length ? { onUpdate: () => generate('update') } : {}),
+    };
+  }, [sinceReview, reviewChanges, reviewReturn, !!sinceRead, changedIds, limited.length]);
   const showEmpty = !shownReview && !wanted && !running && !failed && !error && !loadError;
   // The inline form's own start: the form stays while it is pending, and after it fails, with the reader's choices and
   // the error, as the dialog did. A started build replaces it.
@@ -681,6 +732,7 @@ function ExplanationWorkspace({
                     }
                   : undefined
               }
+              sinceReview={readingDraft ? undefined : sinceReviewView}
               onShowActivity={onShowActivity}
               onExplanationSaved={reloadShown}
               onOpenChanges={onOpenChanges}

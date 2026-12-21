@@ -542,7 +542,7 @@ export function PrChangesView({
   const sinceReviewOn = !commit && !supplied && !!sinceReview && sinceReview.changes && !sinceReview.record.read;
   const sinceDefault = useRef<boolean>(undefined);
   if (sinceReview && !sinceReview.loading && sinceDefault.current === undefined)
-    sinceDefault.current = changesFilterDefault({ record: sinceReview.record, changes: sinceReview.changes, firstVisit: sinceReview.firstVisit });
+    sinceDefault.current = changesFilterDefault({ record: sinceReview.record, changes: sinceReview.changes, firstVisit: false });
   const [sinceChosen, setSinceChosen] = useState<boolean>();
   const changedSince = sinceReviewOn && (sinceChosen ?? sinceDefault.current ?? false);
   const sinceDiff = useMemo(() => (sinceReviewOn ? { fold: changedSince } : undefined), [sinceReviewOn, changedSince]);

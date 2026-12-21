@@ -55,6 +55,7 @@ import { ExplanationCantTell } from './ExplanationCantTell';
 import { ExplanationBriefTop, WriteBriefOffer, type WriteBriefOutcome } from './ExplanationBrief';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 import { SinceReadBadge, SinceReadStrip, type SinceReadView } from './SinceRead';
+import { SinceReviewCard, type SinceReviewView } from './SinceReviewCard';
 import { changedSections, REMOVALS_SHOWN, sectionBadge, sectionsNowSeen, unreadTopics } from '../lib/since-read';
 import { sectionStableId } from '../lib/section-ids';
 
@@ -109,6 +110,8 @@ interface Props {
   onCancelBrief?: () => void;
   /** "Since you read" (lib/since-read.ts): badges, the strip and Show only changes. Absent without a baseline. */
   sinceRead?: SinceReadView;
+  /** "Changes since your review" (lib/since-review.ts): the card, and return mode's folds. Absent without a baseline. */
+  sinceReview?: SinceReviewView;
 }
 export function ExplanationReader({
   ref,
@@ -132,6 +135,7 @@ export function ExplanationReader({
   onWriteBrief,
   onCancelBrief,
   sinceRead,
+  sinceReview,
   diffAppearance,
 }: Props) {
   // Section 0 (lib/explanation-brief.ts): the Brief when a valid one is saved, else the Change overview, with Write
@@ -374,6 +378,26 @@ export function ExplanationReader({
   }, [unfolded]);
   const canCollapse = sinceRead?.result.kind === 'sections' && !single && changed.length > 0 && sinceRead.result.counts.unchanged > 0;
   const collapseUnchanged = onlyChanges && canCollapse;
+  // "Changes since your review" (lib/since-review.ts): in return mode, the sections the changes fall in stay open and
+  // the rest fold to their headings, as Show only changes folds them; the Brief folds too.
+  const reviewChanged = useMemo(() => new Set(sinceReview?.sections.map((one) => one.index)), [sinceReview?.sections]);
+  const reviewReturn = !!sinceReview?.returnMode && !single;
+  const [briefOpen, setBriefOpen] = useState<string>();
+  const briefFolded = reviewReturn && briefOpen !== id;
+  // Reaching a changed section reads it.
+  const reviewSeen = sinceReview?.sections.find((one) => one.index === section)?.id;
+  const onReviewSeen = sinceReview?.onSeen;
+  // The section the reader is at as the page opens is not read yet: only one they go or scroll to.
+  const reviewSeenAtOpen = useRef<{ id: string; seen?: string }>(undefined);
+  const reviewOpenKey = `${id}|${sinceReview ? 'shown' : ''}`;
+  useEffect(() => {
+    if (reviewSeenAtOpen.current?.id !== reviewOpenKey) {
+      reviewSeenAtOpen.current = { id: reviewOpenKey, seen: reviewSeen };
+      return;
+    }
+    if (reviewSeen && reviewSeen !== reviewSeenAtOpen.current.seen && !sinceReview?.allRead) onReviewSeen?.([reviewSeen]);
+    reviewSeenAtOpen.current.seen = undefined;
+  }, [reviewSeen, reviewOpenKey]);
   // The count line under the section list (lib/hunk-tags.ts): each "look closely" tag, and the way to its hunks.
   const kindOverrides = useFileKindOverrides();
   const lookClosely = useMemo(
@@ -693,7 +717,32 @@ export function ExplanationReader({
       aria-label="Explanation document"
       tabIndex={0}
     >
-      {!single && brief && (
+      {sinceReview && <SinceReviewCard view={sinceReview} onNavigate={(index) => navigate(index)} />}
+      {!single && briefFolded && (
+        <section
+          className="explanation-introduction explanation-section-collapsed"
+          data-explanation-section="0"
+          data-collapsed=""
+          data-brief-folded=""
+          aria-label={brief ? 'Brief' : 'Change overview'}
+          tabIndex={-1}
+        >
+          <div className="explanation-section-text">
+            <h2 className="slide-title">
+              <button type="button" className="since-read-unfold" aria-expanded={false} data-since-review-brief="" onClick={() => setBriefOpen(id)}>
+                <ChevronRight size={16} aria-hidden="true" />
+                {brief ? 'Brief' : 'Change overview'}
+                {sinceReview?.briefUpdated && (
+                  <span className="since-read-badge" data-since-review-brief-updated="">
+                    {brief ? 'Brief updated' : 'Overview updated'}
+                  </span>
+                )}
+              </button>
+            </h2>
+          </div>
+        </section>
+      )}
+      {!single && !briefFolded && brief && (
         <section
           className="explanation-introduction"
           data-explanation-section="0"
@@ -724,7 +773,7 @@ export function ExplanationReader({
           />
         </section>
       )}
-      {!single && !brief && (
+      {!single && !briefFolded && !brief && (
       <section
         className="explanation-introduction"
         data-explanation-section="0"
@@ -762,8 +811,11 @@ export function ExplanationReader({
           index={i + 1}
           title={s.title}
           hasCode={s.diffHunks.length > 0 || !!s.shownIn?.length}
-          collapsed={collapseUnchanged && !badges[i] && !unfoldedSections?.has(i + 1)}
-          onFold={collapseUnchanged && !badges[i] ? (open) => fold(i + 1, open) : undefined}
+          collapsed={
+            ((collapseUnchanged && !badges[i]) || (reviewReturn && !reviewChanged.has(i + 1))) && !unfoldedSections?.has(i + 1)
+          }
+          onFold={(collapseUnchanged && !badges[i]) || (reviewReturn && !reviewChanged.has(i + 1)) ? (open) => fold(i + 1, open) : undefined}
+          foldNote={reviewReturn && !reviewChanged.has(i + 1) ? 'Unchanged since your review' : undefined}
           forceReady={i < 2 || revealed === i + 1 || (inspected === i + 1 && !!tool)}
           narrative={renderSection(s, i + 1)}
           code={renderCode(s, i + 1)}
@@ -1084,7 +1136,10 @@ function PairedSection({
   reserve,
   collapsed,
   onFold,
+  foldNote = 'Unchanged since you read',
 }: {
+  /** What a folded section's note says: unchanged since the version read, or since the reader's review. */
+  foldNote?: string;
   /** Show only changes (lib/since-read.ts): an unchanged section shows only its heading. */
   collapsed?: boolean;
   /**
@@ -1158,7 +1213,7 @@ function PairedSection({
             </button>
           </h2>
           <p id={`${noteId}-note`} className="since-read-collapsed-note">
-            Unchanged since you read
+            {foldNote}
           </p>
         </div>
       </section>
@@ -1181,12 +1236,12 @@ function PairedSection({
             type="button"
             className="since-read-fold"
             aria-expanded={true}
-            aria-label={`Unchanged since you read · Hide ${title}`}
+            aria-label={`${foldNote} · Hide ${title}`}
             data-since-read-fold=""
             onClick={() => onFold(false)}
           >
             <ChevronDown size={14} aria-hidden="true" />
-            Unchanged since you read · Hide
+            {foldNote} · Hide
           </button>
         )}
         {narrative}
