@@ -31,14 +31,21 @@ function registerReadsSettled() {
   });
 }
 
-/** Reads a comparison once (again after a failure, after a while). */
-export function loadInterdiff(url: string, from: string, to: string): void {
+/**
+ * Reads a comparison once. A failed read is tried again after `RETRY_MS`, or at once with `force` (the window got
+ * focus, the PR was refreshed). Without the API (an older preload) the read fails, so nothing waits for it.
+ */
+export function loadInterdiff(url: string, from: string, to: string, force = false): void {
   registerReadsSettled();
   const id = key(url, from, to);
   const state = states.get(id);
-  if (state && (state.kind !== 'failed' || Date.now() - state.at < RETRY_MS)) return;
-  const read = window.electronAPI.sinceReviewInterdiff;
-  if (!read) return;
+  if (state && (state.kind !== 'failed' || (!force && Date.now() - state.at < RETRY_MS))) return;
+  const read = typeof window === 'undefined' ? undefined : window.electronAPI.sinceReviewInterdiff;
+  if (!read) {
+    states.set(id, { kind: 'failed', at: Date.now() });
+    notify();
+    return;
+  }
   states.set(id, { kind: 'loading' });
   notify();
   void read({ url, from, to })
@@ -46,6 +53,11 @@ export function loadInterdiff(url: string, from: string, to: string): void {
     .catch(() => states.set(id, { kind: 'failed', at: Date.now() }))
     .finally(notify);
 }
+/** Tries every failed comparison of `pairs` again: after `RETRY_MS`, or at once with `force`. */
+export function retryFailed(pairs: readonly { url: string; from: string; to: string }[], force = false): void {
+  for (const pair of pairs) if (states.get(key(pair.url, pair.from, pair.to))?.kind === 'failed') loadInterdiff(pair.url, pair.from, pair.to, force);
+}
+export { RETRY_MS as INTERDIFF_RETRY_MS };
 export const interdiffState = (url: string, from: string, to: string): InterdiffState | undefined => states.get(key(url, from, to));
 
 /** The PR view shows these comparisons; returns the cleanup that unregisters them. */

@@ -43,6 +43,8 @@ import { isUpdated, useCarry } from '../lib/symbol-carry';
 import { progressVersion, useFileProgress } from '../lib/file-view-progress';
 import { useSinceViewed } from '../lib/use-since-viewed';
 import { interdiffFileAt, useSinceReviewStore } from '../lib/since-review-store';
+import { outsideOfFile, patchRanges } from '../lib/since-review';
+import { inspectionData } from '../lib/inspection-cache';
 import { SinceReviewDiffContext, UNCHANGED_SINCE, type SinceReviewFile } from './SinceReviewDiff';
 import { pinnedTopicLost } from '../lib/local-explanation';
 import { useSemanticNoise } from '../lib/use-semantic-noise';
@@ -576,11 +578,27 @@ export function useDiffFileModel({
     reviewMode && request && !request.comparison && !request.stackComparison && !isWorktreeUrl(request.url) && status !== 'deleted'
       ? interdiffFileAt(request.url, request.headSha, request.path, previousPath)
       : undefined;
-  const sinceReview = useMemo(
-    (): SinceReviewFile | undefined =>
-      reviewMode && reviewFile !== undefined ? { hunks: reviewFile?.hunks ?? [], lines: reviewFile?.lines ?? UNCHANGED_SINCE, fold: reviewMode.fold } : undefined,
-    [reviewMode, reviewFile]
-  );
+  // What lies outside the diff is judged against all of the PR file's hunks: a topic shows some of them, from the PR's
+  // patch when it is loaded; without it, nothing is called outside.
+  const prPatch =
+    partial && request && reviewFile
+      ? (() => {
+          const snapshot = inspectionData.peekChanges(request);
+          return snapshot?.metadata.headSha === request.headSha && snapshot.metadata.baseSha === request.baseSha
+            ? snapshot.files.find((file) => file.path === request.path)?.patch
+            : undefined;
+        })()
+      : undefined;
+  const sinceReview = useMemo((): SinceReviewFile | undefined => {
+    if (!reviewMode || reviewFile === undefined) return undefined;
+    const hunks = reviewFile?.hunks ?? [];
+    const ranges = partial
+      ? prPatch === undefined
+        ? undefined
+        : patchRanges(prPatch)
+      : (baseHunks ?? []).map((hunk): [number, number] => [hunk.newStart, hunk.newStart + Math.max(hunk.rows.filter((row) => row.type !== '-').length, 1) - 1]);
+    return { hunks, lines: reviewFile?.lines ?? UNCHANGED_SINCE, fold: reviewMode.fold, outside: outsideOfFile(hunks, ranges) };
+  }, [reviewMode, reviewFile, partial, prPatch, baseHunks]);
   // Only where the contents agree with the patch: the lines are numbered by the contents, the rows by the patch.
   const since = afterMatches === false ? undefined : (sinceReview?.lines ?? sinceRead);
   // Symbols whose every change is hidden, for the outline's quiet note: definitions only.

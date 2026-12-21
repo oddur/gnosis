@@ -195,6 +195,14 @@ export function interdiffFileView(file: InterdiffFile): InterdiffFileView {
   return { file, hunks, lines: interdiffLines(hunks) };
 }
 
+const parsed = new WeakMap<InterdiffFile, InterdiffFileView>();
+/** `interdiffFileView`, parsed once per file object: a comparison's files never change once read. */
+export function interdiffViewOf(file: InterdiffFile): InterdiffFileView {
+  let view = parsed.get(file);
+  if (!view) parsed.set(file, (view = interdiffFileView(file)));
+  return view;
+}
+
 /** The comparison's file for a path of the PR diff: by its path, else the path it was renamed from. */
 export function interdiffFileFor(files: readonly InterdiffFile[], path: string, previousPath?: string): InterdiffFile | undefined {
   return files.find((file) => file.path === path) ?? (previousPath ? files.find((file) => file.path === previousPath) : undefined);
@@ -444,3 +452,46 @@ export function baselineLabel(baseline: SinceReviewBaseline, now = Date.now()): 
 
 /** A changed section's summary when the comparison alone does not show what the change is for (lib/since-review-summary.ts). */
 export const CANT_TELL = 'Can’t tell what this change is for.';
+
+/**
+ * When a changed section counts as read: the reader reaches it as the reading section after they moved (scrolled,
+ * pressed a key, jumped) in this explanation. The section the page opens on does not count until the reader leaves it
+ * and comes back. A new `openKey` (another explanation, or the card arriving) starts again, moved or not.
+ */
+export function sectionReadTracker() {
+  let key: string | undefined;
+  let atOpen: string | undefined;
+  let moved = false;
+  return {
+    moved() {
+      moved = true;
+    },
+    /** The reading section is now `id` under `openKey`: the section to mark read, if any. */
+    reach(openKey: string, id: string | undefined): string | undefined {
+      if (openKey !== key) {
+        key = openKey;
+        atOpen = id;
+        moved = false;
+        return undefined;
+      }
+      if (!moved) return undefined;
+      const read = id && id !== atOpen ? id : undefined;
+      atOpen = undefined;
+      return read;
+    },
+  };
+}
+
+/** The new-line ranges of a PR file's hunks, from its patch. */
+export function patchRanges(patch: string | undefined): [number, number][] {
+  return parseInterdiffPatch(patch).map((hunk) => [hunk.newStart, hunk.newStart + Math.max(hunk.newLines, 1) - 1]);
+}
+
+/**
+ * The comparison's changes that none of the PR file's hunks touch, against all of the file's hunks: an Explanation
+ * topic shows some of them, and a change another section shows is not outside the diff. Unknown hunks (`undefined`)
+ * claim nothing.
+ */
+export function outsideOfFile(hunks: readonly InterdiffHunk[], fileRanges: readonly (readonly [number, number])[] | undefined): InterdiffHunk[] {
+  return fileRanges ? interdiffOutside(hunks, fileRanges) : [];
+}

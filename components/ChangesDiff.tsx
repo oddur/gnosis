@@ -54,7 +54,7 @@ import { moveEditsLabel, moveNoteLines, moveWords, movedLineKeys } from '../lib/
 import { SINCE_CSS, markSince } from '../lib/since-viewed-marks';
 import { registerSinceTarget } from '../lib/since-viewed-nav';
 import type { SinceRemoved, SinceViewedLines } from '../lib/since-viewed';
-import { hunkChangedSince, interdiffOutside, interdiffWithin, unchangedRuns } from '../lib/since-review';
+import { hunkChangedSince, interdiffWithin, unchangedRuns } from '../lib/since-review';
 import { InterdiffView, OnlyChangedToggle, UnchangedHunksBar, type SinceReviewFile } from './SinceReviewDiff';
 import { SinceRemovedNote } from './SinceRemovedNote';
 import { SymbolNoteView } from './SymbolNoteView';
@@ -2662,8 +2662,7 @@ export function ChangesDiff<A>({
         const before: [number, number] = [members[0].lines.before[0], last.lines.before[1]];
         members.forEach((block, i) => folded.set(block.key, { first: i === 0, count: run.count, after, before, keys }));
       }
-    const outside = interdiffOutside(sinceReview.hunks, hunkBlocks.map((block) => block.lines.after));
-    return { folded, changedSince, outside };
+    return { folded, changedSince, outside: sinceReview.outside };
   }, [blocks, sinceReview, shownFolds, bySlice, targetKey]);
   const name = file.name.slice(file.name.lastIndexOf('/') + 1);
   // An added or deleted file is one hunk: the file header already says where it is.
@@ -2866,7 +2865,8 @@ export function ChangesDiff<A>({
         </div>
       );
     // A hunk changed since the review can show only what changed: the comparison's rows in place of the PR diff's.
-    if (sinceReview && reviewFolds.changedSince.has(block.key)) {
+    // Only where the comparison's lines are known: a file whose patch is missing says so once, above its hunks.
+    if (sinceReview?.lines.kind === 'lines' && reviewFolds.changedSince.has(block.key)) {
       const pressed = onlyChanged.has(block.key);
       current.children.push(
         <OnlyChangedToggle
@@ -2962,7 +2962,12 @@ export function ChangesDiff<A>({
       style={rootStyle}
     >
       {outline && !quietFile && <DiffOutline {...outline} onGo={goToSymbol} />}
-      {since?.kind === 'too-large' && (
+      {sinceReview && sinceReview.lines.kind !== 'lines' && (
+        <p className="diff-since-note-large" role="note" data-since-review-unknown="">
+          This file changed, but its changes can’t be shown here.
+        </p>
+      )}
+      {since?.kind === 'too-large' && !sinceReview && (
         <p className="diff-since-note-large" role="note">
           Too large to mark the lines changed since you viewed this file.
         </p>

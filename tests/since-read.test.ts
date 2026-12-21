@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  briefChanged,
+  briefFingerprint,
   changedSections,
   commitsSince,
   explanationStateLabel,
@@ -266,4 +268,18 @@ void test('what the reader has seen is saved on the version it belongs to', () =
   assert.deepEqual(readSinceReadRecord(JSON.parse(JSON.stringify(once)))?.current.seen, ['x']);
   // Moving on to a newer version starts with nothing seen.
   assert.equal(openVersion(once, version('v3', [section('a', 'A')])).save?.current.seen, undefined);
+});
+
+void test('Brief updated compares Brief fingerprints, else needs a changed section', () => {
+  const brief = briefFingerprint({ brief: { whatChanged: [] }, summary: 'x' });
+  assert.equal(brief, briefFingerprint({ brief: { whatChanged: [] }, summary: 'y' }), 'the Brief, not the overview, when there is one');
+  assert.notEqual(briefFingerprint({ summary: 'a' }), briefFingerprint({ summary: 'b' }));
+  const changed = sinceRead({ reviewId: 'b', sections: [{ id: 'x', title: 'X', files: [] }] }, { reviewId: 'a', sections: [] }, true);
+  const unchanged = sinceRead({ reviewId: 'b', sections: [{ id: 'x', title: 'X', files: [] }] }, { reviewId: 'a', sections: [{ id: 'x', title: 'X', files: [] }] }, true);
+  assert.equal(briefChanged(undefined, 'a', 'b'), false, 'no baseline: nothing to compare');
+  assert.equal(briefChanged(unchanged, 'a', 'b'), true, 'the fingerprints differ');
+  assert.equal(briefChanged(changed, 'a', 'a'), false, 'the same Brief, whatever the sections did');
+  assert.equal(briefChanged(changed), true, 'an older record: a new section means a new Brief');
+  assert.equal(briefChanged(unchanged), false, 'an older record with nothing changed');
+  assert.equal(briefChanged({ kind: 'rewritten' }), false, 'a regenerate without fingerprints says nothing');
 });

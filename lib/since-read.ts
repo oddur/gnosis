@@ -30,6 +30,8 @@ export interface ReadVersion {
   savedAt?: string;
   headSha?: string;
   sections: ReadSection[];
+  /** A fingerprint of the Brief, or the change overview without one (`briefFingerprint`): absent in older records. */
+  brief?: string;
   /**
    * The changed sections the reader has read in this version (`sectionsNowSeen`), and `REMOVALS_SHOWN` once a strip of
    * removals alone has shown. The strip clears once every changed section is in it.
@@ -74,6 +76,7 @@ function readVersion(value: unknown): ReadVersion | undefined {
     ...(isString(raw.savedAt) ? { savedAt: raw.savedAt } : {}),
     ...(isString(raw.headSha) ? { headSha: raw.headSha } : {}),
     sections,
+    ...(isString(raw.brief) ? { brief: raw.brief } : {}),
     ...(Array.isArray(raw.seen) ? { seen: raw.seen.filter(isString) } : {}),
   };
 }
@@ -309,3 +312,22 @@ export const explanationUpdateBadge = (update: { written?: number }) =>
 
 /** "2 sections rewritten": what an update after a push wrote again. */
 export const sectionsRewritten = (written: number) => `${plural(written, 'section')} rewritten`;
+
+/** A short fingerprint of the Brief, or the change overview without one: what "Brief updated" compares. */
+export function briefFingerprint(review: { brief?: unknown; summary?: string }): string {
+  const text = JSON.stringify(review.brief ?? review.summary ?? '');
+  let hash = 5381;
+  for (let i = 0; i < text.length; i++) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+  return `${text.length.toString(36)}-${hash.toString(36)}`;
+}
+
+/**
+ * Whether the Brief (or overview) changed since the version the reader read: by fingerprint when both versions have
+ * one; else, for an older record, when the update changed any section (a Brief is written from its sections). A full
+ * regenerate with no fingerprint says nothing either way, so no.
+ */
+export function briefChanged(result: SinceRead | undefined, baseline?: string, current?: string): boolean {
+  if (!result) return false;
+  if (baseline !== undefined && current !== undefined) return baseline !== current;
+  return result.kind === 'sections' && (result.counts.new > 0 || result.counts.rewritten > 0 || result.removed.length > 0);
+}

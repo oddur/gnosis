@@ -66,3 +66,16 @@ void test('a stack maps each member by its prefixed paths and its own head', () 
   const changes = explanationChanges(review, [comparison(OTHER, D)]);
   assert.deepEqual(changes.sections.map((one) => [one.index, one.changes.url]), [[2, OTHER]]);
 });
+
+void test('the overall line counts a change two sections show once', () => {
+  const review = {
+    prUrl: URL,
+    headSha: C,
+    slides: [slide(1, [{ filePath: 'src/queue.ts', hunkHeader: '@@ -8,6 +8,6 @@' }]), slide(2, [{ filePath: 'src/queue.ts', hunkHeader: '@@ -9,4 +9,4 @@' }])],
+  } as Pick<ReviewGuide, 'prUrl' | 'headSha' | 'slides' | 'snapshot'>;
+  const changes = explanationChanges(review, [comparison(URL)]);
+  assert.deepEqual(changes.sections.map((one) => [one.index, one.changes.added, one.changes.removed]), [[1, 1, 1], [2, 1, 1]], 'each section shows the change');
+  // The first hunk once, the uncovered second once: +2 −1 over one file.
+  assert.deepEqual(changes.totals, { files: 1, added: 2, removed: 1 });
+  assert.ok(overallLine(changes).includes('+2 −1'), overallLine(changes));
+});

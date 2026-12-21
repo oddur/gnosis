@@ -56,6 +56,7 @@ import { ExplanationBriefTop, WriteBriefOffer, type WriteBriefOutcome } from './
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 import { SinceReadBadge, SinceReadStrip, type SinceReadView } from './SinceRead';
 import { SinceReviewCard, type SinceReviewView } from './SinceReviewCard';
+import { sectionReadTracker } from '../lib/since-review';
 import { changedSections, REMOVALS_SHOWN, sectionBadge, sectionsNowSeen, unreadTopics } from '../lib/since-read';
 import { sectionStableId } from '../lib/section-ids';
 
@@ -388,19 +389,13 @@ export function ExplanationReader({
   const reviewSeen = sinceReview?.sections.find((one) => one.index === section)?.id;
   const onReviewSeen = sinceReview?.onSeen;
   // The section the reader is at as the page opens is not read yet: only one they go or scroll to.
-  const reviewSeenAtOpen = useRef<{ id: string; seen?: string }>(undefined);
-  /** The reader scrolled, pressed a key or jumped in the document since it opened. */
-  const readerMoved = useRef(false);
+  // Only a section the reader moved to counts (lib/since-review.ts `sectionReadTracker`): layout settling as the page
+  // opens moves the reading line by itself. A new explanation, or the card arriving, starts again.
+  const [seenTracker] = useState(sectionReadTracker);
   const reviewOpenKey = `${id}|${sinceReview ? 'shown' : ''}`;
   useEffect(() => {
-    if (reviewSeenAtOpen.current?.id !== reviewOpenKey) {
-      reviewSeenAtOpen.current = { id: reviewOpenKey, seen: reviewSeen };
-      return;
-    }
-    // Only a section the reader moved to counts: layout settling as the page opens moves the reading line by itself.
-    if (!readerMoved.current) return;
-    if (reviewSeen && reviewSeen !== reviewSeenAtOpen.current.seen && !sinceReview?.allRead) onReviewSeen?.([reviewSeen]);
-    reviewSeenAtOpen.current.seen = undefined;
+    const read = seenTracker.reach(reviewOpenKey, reviewSeen);
+    if (read && !sinceReview?.allRead) onReviewSeen?.([read]);
   }, [reviewSeen, reviewOpenKey]);
   // The count line under the section list (lib/hunk-tags.ts): each "look closely" tag, and the way to its hunks.
   const kindOverrides = useFileKindOverrides();
@@ -575,7 +570,7 @@ export function ExplanationReader({
   function navigate(requestedIndex: number, block?: { filePath: string; run: number; at?: string }, { keepFocus = false }: { keepFocus?: boolean } = {}) {
     const index = Math.max(first, Math.min(review.slides.length, Math.trunc(requestedIndex)));
     if (!Number.isFinite(index)) return;
-    readerMoved.current = true;
+    seenTracker.moved();
     setOrigin(undefined);
     onCancelCodeJump();
     if (floating()) setTopicsOpen(false);
@@ -709,17 +704,17 @@ export function ExplanationReader({
       }}
       onWheelCapture={() => {
         navigating.current = false;
-        readerMoved.current = true;
+        seenTracker.moved();
         jumped.current = false;
       }}
       onPointerDownCapture={() => {
         navigating.current = false;
-        readerMoved.current = true;
+        seenTracker.moved();
         jumped.current = false;
       }}
       onKeyDownCapture={() => {
         navigating.current = false;
-        readerMoved.current = true;
+        seenTracker.moved();
         jumped.current = false;
       }}
       aria-label="Explanation document"

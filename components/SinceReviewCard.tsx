@@ -31,20 +31,10 @@ export interface SinceReviewView extends ExplanationChanges {
 
 const plural = (count: number, one: string) => `${count.toLocaleString()} ${count === 1 ? one : `${one}s`}`;
 
-/** The card's one overall line: sections, files and lines. */
-export function overallLine(view: Pick<SinceReviewView, 'sections' | 'uncovered'>): string {
-  const files = new Set([...view.sections.flatMap((section) => section.changes.files.map((file) => `${section.changes.url}\u0000${file}`)), ...view.uncovered.map((file) => `${file.url}\u0000${file.path}`)]);
-  let added = 0,
-    removed = 0;
-  for (const section of view.sections) {
-    added += section.changes.added;
-    removed += section.changes.removed;
-  }
-  for (const file of view.uncovered) {
-    added += file.added;
-    removed += file.removed;
-  }
-  const parts = [plural(view.sections.length, 'section') + ' changed', plural(files.size, 'file'), `+${added.toLocaleString()} −${removed.toLocaleString()}`];
+/** The card's one overall line: sections, files and lines, each comparison hunk counted once. */
+export function overallLine(view: Pick<SinceReviewView, 'sections' | 'uncovered' | 'totals'>): string {
+  const { files, added, removed } = view.totals;
+  const parts = [plural(view.sections.length, 'section') + ' changed', plural(files, 'file'), `+${added.toLocaleString()} −${removed.toLocaleString()}`];
   if (view.uncovered.length) parts.splice(1, 0, `${view.uncovered.length.toLocaleString()} not covered yet`);
   return parts.join(' · ');
 }

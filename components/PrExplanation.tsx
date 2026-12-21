@@ -30,7 +30,7 @@ import { CANT_TELL, baselineLabel, markChangesRead, returnMode, showWhole, withS
 import { explanationChanges, type MemberComparison } from '../lib/since-review-explanation';
 import type { SectionSummary, SinceReviewView } from './SinceReviewCard';
 import { SinceReviewDiffContext } from './SinceReviewDiff';
-import { commitsSince, sectionsRewritten } from '../lib/since-read';
+import { briefChanged, briefFingerprint, commitsSince, sectionsRewritten } from '../lib/since-read';
 import { explanationStyleChanged, savedExplanationStyle, styleChangeText } from '../lib/explanation-style';
 
 export function PrExplanation(props: Parameters<typeof ExplanationWorkspace>[0]) {
@@ -478,7 +478,9 @@ function ExplanationWorkspace({
     const slides = new Map(shownForReview.slides.map((slide) => [sectionStableId(slide), slide]));
     const sections = reviewChanges.sections.map((one) => ({ id: one.id, title: one.title, text: slides.get(one.id)?.narrative ?? '', hunks: one.changes.hunks.map(({ path, hunk }) => ({ path, hunk })) }));
     setSummaries({ key: summaryKey, map: new Map(sections.map((one) => [one.id, { state: 'loading' as const }])) });
-    let current = true;
+    // The request runs to its end whatever the tab does: its answer is kept for this key even after the reader left,
+    // so the card never stays on "Summarizing…". A newer key wins.
+    const key = summaryKey;
     void ask({
       reviewId,
       subject: sinceReview.subject,
@@ -488,15 +490,11 @@ function ExplanationWorkspace({
     })
       .catch(() => null)
       .then((answer) => {
-        if (!current) return;
         const map = new Map<string, SectionSummary>();
         for (const [id, value] of Object.entries(answer ?? {}))
           map.set(id, value.kind === 'ready' ? { state: 'ready', text: value.text } : { state: 'ready', text: CANT_TELL });
-        setSummaries({ key: summaryKey, map });
+        setSummaries((previous) => (previous?.key === key ? { key, map } : previous));
       });
-    return () => {
-      current = false;
-    };
   }, [summaryKey, active]);
   const sinceReviewView = useMemo((): SinceReviewView | undefined => {
     if (!sinceReview || !reviewChanges) return undefined;
@@ -508,13 +506,13 @@ function ExplanationWorkspace({
       returnMode: reviewReturn,
       allRead: !!sinceReview.record.read,
       ...(summaries?.key === summaryKey ? { summaries: summaries.map } : {}),
-      briefUpdated: !!sinceRead,
+      briefUpdated: !!shownForReview && briefChanged(sinceRead?.result, sinceRead?.baselineBrief, briefFingerprint(shownForReview)),
       onShowWhole: () => update((record) => showWhole(record, sinceReview.head)),
       onMarkRead: () => update(markChangesRead),
       onSeen: (ids) => update((record) => withSeenSections(record, ids, changedIds)),
       ...(reviewChanges.behind && !limited.length ? { onUpdate: () => generate('update') } : {}),
     };
-  }, [sinceReview, reviewChanges, reviewReturn, !!sinceRead, changedIds, limited.length, summaries, summaryKey]);
+  }, [sinceReview, reviewChanges, reviewReturn, sinceRead?.result, sinceRead?.baselineBrief, shownForReview, changedIds, limited.length, summaries, summaryKey]);
   const showEmpty = !shownReview && !wanted && !running && !failed && !error && !loadError;
   // The inline form's own start: the form stays while it is pending, and after it fails, with the reader's choices and
   // the error, as the dialog did. A started build replaces it.

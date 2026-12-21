@@ -17,6 +17,8 @@ export interface SinceReviewFile {
   /** Its lines in the head's numbers: marked as the since-viewed lines are. */
   lines: SinceViewedLines;
   fold: boolean;
+  /** Changes none of the PR file's hunks touch, against all of them (lib/since-review.ts `outsideOfFile`). */
+  outside: readonly InterdiffHunk[];
 }
 /** A file the comparison does not list: nothing in it changed since the review. */
 export const UNCHANGED_SINCE: SinceViewedLines = { kind: 'lines', changed: new Set(), runs: [], removed: [] };

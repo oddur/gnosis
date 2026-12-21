@@ -17,6 +17,9 @@ import {
   interdiffWithin,
   lastReadHead,
   mapToSections,
+  outsideOfFile,
+  patchRanges,
+  sectionReadTracker,
   markChangesRead,
   parseInterdiffPatch,
   readSinceReviewRecord,
@@ -251,4 +254,33 @@ void test('a saved record that does not read is empty', () => {
   assert.deepEqual(readSinceReviewRecord(null), {});
   assert.deepEqual(readSinceReviewRecord({ seen: ['a', 3], read: 'yes', whole: 4 }), { seen: ['a'] });
   assert.equal(comparisonPair([{ from: B, to: D }, { from: A, to: C }]), `${A}..${C},${B}..${D}`);
+});
+
+void test('a changed section counts as read only once the reader moves, and a new explanation starts again', () => {
+  const tracker = sectionReadTracker();
+  assert.equal(tracker.reach('one', 'a'), undefined, 'the section at open');
+  assert.equal(tracker.reach('one', 'b'), undefined, 'layout settling moves the reading line: not read');
+  tracker.moved();
+  assert.equal(tracker.reach('one', 'c'), 'c');
+  // A new explanation: moved resets, so its settling reads nothing.
+  assert.equal(tracker.reach('two', 'a'), undefined);
+  assert.equal(tracker.reach('two', 'b'), undefined, 'moved was reset with the new key');
+  tracker.moved();
+  assert.equal(tracker.reach('two', 'a'), undefined, 'the section it opened on is not read by moving within it');
+  assert.equal(tracker.reach('two', 'b'), 'b');
+  assert.equal(tracker.reach('two', 'a'), 'a', 'coming back to it reads it');
+});
+
+void test('changes outside the diff are judged against all of the PR file’s hunks, and claim nothing unknown', () => {
+  const hunks = parseInterdiffPatch(PATCH);
+  const all = patchRanges('@@ -8,6 +8,6 @@\n a\n-b\n+c\n d\n e\n f\n@@ -40,4 +40,4 @@\n x\n-y\n+z\n w');
+  assert.deepEqual(all, [
+    [8, 13],
+    [40, 43],
+  ]);
+  // A topic shows only the first hunk; the second change is in another section's hunk, not outside.
+  assert.deepEqual(interdiffOutside(hunks, [all[0]]).map((hunk) => hunk.newStart), [41]);
+  assert.deepEqual(outsideOfFile(hunks, all), []);
+  assert.deepEqual(outsideOfFile(hunks, undefined), []);
+  assert.deepEqual(outsideOfFile(hunks, [[100, 120]]).map((hunk) => hunk.newStart), [10, 41]);
 });

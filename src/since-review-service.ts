@@ -39,7 +39,8 @@ export function parseInterdiffRequest(value: unknown): InterdiffRequest | undefi
   if (!value || typeof value !== 'object') return undefined;
   const { url, from, to } = value as Record<string, unknown>;
   if (typeof url !== 'string' || !PR_URL.test(url) || !isCommitSha(from) || !isCommitSha(to)) return undefined;
-  return { url, from, to };
+  // GitHub and Git answer in lower case: one comparison, one cache key, whatever case the request used.
+  return { url, from: from.toLowerCase(), to: to.toLowerCase() };
 }
 const cacheKey = (request: InterdiffRequest) => `since-review:v1:${request.url}:${request.from}:${request.to}`;
 const isInterdiff = (value: unknown): value is Interdiff =>
@@ -76,7 +77,7 @@ export function createSinceReviewService(clones = localClones) {
       const { owner, repo } = parsePrUrl(request.url);
       const base = { url: request.url, from: request.from, to: request.to };
       const local = await clones.read(`${owner}/${repo}`, async (clone) => {
-        if ((await clone.mergeBase(request.from, request.to)) !== request.from) return 'rewritten' as const;
+        if ((await clone.mergeBase(request.from, request.to)).toLowerCase() !== request.from.toLowerCase()) return 'rewritten' as const;
         return clone.between(request.from, request.to);
       });
       let value: Interdiff;

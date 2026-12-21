@@ -1791,6 +1791,8 @@ if (new URLSearchParams(location.search).has('since-review')) {
   const second = '@@ -60,3 +60,3 @@';
   const secondBody = ' const value59 = 59;\n-const value60 = 60;\n+const value60 = 600;\n const value61 = 61;';
   const hunk = (header: string, content: string, file = path) => ({ filePath: file, hunkHeader: header, content, language: 'typescript', renderedHtml: '' });
+  // src/big.ts changed since the review too, but its comparison has no patch (too large): nothing can be marked.
+  const bigPatch = '@@ -33,7 +33,7 @@\n const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = 36;\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;';
   const plain = { fileSummaries: [], inlineExplanations: [], reviewChecks: [], explainer: undefined, explainerIdea: undefined, mermaidDiagram: undefined, d2Diagram: undefined };
   const base = review.slides[0];
   const explained: ReviewGuide = {
@@ -1822,7 +1824,7 @@ if (new URLSearchParams(location.search).has('since-review')) {
     loadReview: (id: string) => (id === entry.id ? Promise.resolve(explained) : loadReview(id)),
     getPrChanges: (prUrl: string) =>
       getPrChanges(prUrl).then((changes) =>
-        prUrl === url ? { ...changes, files: [{ path, status: 'modified' as const, additions: 2, deletions: 2, changeId: 'since-v1', patch: `${first}\n${firstBody}\n${second}\n${secondBody}` }, ...changes.files] } : changes
+        prUrl === url ? { ...changes, files: [{ path, status: 'modified' as const, additions: 2, deletions: 2, changeId: 'since-v1', patch: `${first}\n${firstBody}\n${second}\n${secondBody}` }, { path: 'src/big.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'since-big-v1', patch: bigPatch }, ...changes.files] } : changes
       ),
     getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest) =>
       request.path === path ? Promise.resolve({ before: { kind: 'text' as const, content: before }, after: { kind: 'text' as const, content: after } }) : getPrChangeFile(request),
@@ -1834,13 +1836,22 @@ if (new URLSearchParams(location.search).has('since-review')) {
         value.url === url ? { ...value, mine: { url: `${url}#pullrequestreview-1`, author: 'oddur', state: 'COMMENTED', submittedAt: '2026-12-18T10:00:00Z', headSha: baseline } } : value
       ),
     // The generated summary (lib/since-review-summary.ts), as main answers once its checks pass. No model runs here.
-    sinceReviewSummary: (request: { sections: { id: string }[] }) =>
-      Promise.resolve(Object.fromEntries(request.sections.map((section) => [section.id, { kind: 'ready' as const, text: '`value3` goes from 300 to 30.' }]))),
+    // With ?hold-summary, the first request waits for `window.fixtureReleaseSummary()`, so a check can leave the tab
+    // while it runs.
+    sinceReviewSummary: (request: { sections: { id: string }[] }) => {
+      const answer = Object.fromEntries(request.sections.map((section) => [section.id, { kind: 'ready' as const, text: '`value3` goes from 300 to 30.' }]));
+      const fixture = window as unknown as { fixtureSummaryHeld?: boolean; fixtureReleaseSummary?: () => void };
+      if (fixture.fixtureSummaryHeld || !new URLSearchParams(location.search).has('hold-summary')) return Promise.resolve(answer);
+      fixture.fixtureSummaryHeld = true;
+      return new Promise((resolve) => {
+        fixture.fixtureReleaseSummary = () => resolve(answer);
+      });
+    },
     // The comparison from the baseline to the head (src/since-review-service.ts): one changed line in src/since.ts.
     sinceReviewInterdiff: (request: { url: string; from: string; to: string }) =>
       Promise.resolve(
         request.url === url && request.from === baseline
-          ? { kind: 'files' as const, ...request, files: [{ path, status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -3,3 +3,3 @@\n const value2 = 2;\n-const value3 = 300;\n+const value3 = 30;\n const value4 = 4;' }] }
+          ? { kind: 'files' as const, ...request, files: [{ path, status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -3,3 +3,3 @@\n const value2 = 2;\n-const value3 = 300;\n+const value3 = 30;\n const value4 = 4;' }, { path: 'src/big.ts', status: 'modified' as const, additions: 1, deletions: 1 }] }
           : { kind: 'files' as const, ...request, files: [] }
       ),
   });

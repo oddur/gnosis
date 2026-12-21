@@ -1,4 +1,4 @@
-import { createContext, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { inspectionData } from './inspection-cache';
 import { readReviewState, reviewStateVersion, subscribeReviewState, writeReviewState } from './renderer-review-state';
 import { readSinceReadRecord, sinceReadKey } from './since-read';
@@ -14,7 +14,7 @@ import {
   type SinceReviewBaseline,
   type SinceReviewRecord,
 } from './since-review';
-import { interdiffState, loadInterdiff, registerComparisons, useSinceReviewStore, type InterdiffState } from './since-review-store';
+import { INTERDIFF_RETRY_MS, interdiffState, loadInterdiff, registerComparisons, retryFailed, useSinceReviewStore, type InterdiffState } from './since-review-store';
 import { viewerReview, type QueueSignals } from './queue-signals';
 import type { ReviewSubject } from './workbench';
 
@@ -64,9 +64,9 @@ const signalsFor = (signals: readonly QueueSignals[], url: string) => signals.fi
  * their reviews only. Local work compares nothing here: its "Since you read" badges stay as they are.
  */
 export function useSinceReview(subject: ReviewSubject, login: string | null, signals: readonly QueueSignals[]): SinceReviewSubject | undefined {
-  useSinceReviewStore();
   const stateVersion = useSyncExternalStore(subscribeReviewState, reviewStateVersion);
-  useSyncExternalStore(inspectionData.subscribe, inspectionData.getVersion);
+  const inspectionVersion = useSyncExternalStore(inspectionData.subscribe, inspectionData.getVersion);
+  const storeVersion = useSinceReviewStore();
   const local = subject.kind === 'local';
   const stack = subject.kind === 'stack';
   const reviewOf = (url: string) => {
@@ -105,6 +105,25 @@ export function useSinceReview(subject: ReviewSubject, login: string | null, sig
     for (const pair of pairs) loadInterdiff(pair.url, pair.from, pair.to);
     return registerComparisons(Symbol(subject.id), pairs);
   }, [pairsKey]);
+  // A failed read is tried again: on a timer while one has failed, at once when the window gets focus or the PR's
+  // changes are read again (a refresh).
+  const failed = pairs.some((one) => interdiffState(one.url, one.from, one.to)?.kind === 'failed');
+  useEffect(() => {
+    if (!failed) return;
+    const timer = setInterval(() => retryFailed(pairs), INTERDIFF_RETRY_MS);
+    const focus = () => retryFailed(pairs, true);
+    window.addEventListener('focus', focus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', focus);
+    };
+  }, [failed, pairsKey]);
+  const refreshed = useRef(inspectionVersion);
+  useEffect(() => {
+    if (refreshed.current === inspectionVersion) return;
+    refreshed.current = inspectionVersion;
+    if (failed) retryFailed(pairs, true);
+  }, [inspectionVersion]);
   const pair = comparisonPair(pairs);
   const head = subject.members.map((member) => member.headSha).join(',');
   const [written, setWritten] = useState<{ pair: string; record: SinceReviewRecord }>();
@@ -118,8 +137,8 @@ export function useSinceReview(subject: ReviewSubject, login: string | null, sig
     },
     [pair, head, subject.id]
   );
-  if (!pairs.length) return undefined;
-  const members = subject.members.flatMap((member): SinceReviewMember[] => {
+  // Kept while nothing it reads changes, so the tabs' memos over it hold.
+  const members = useMemo(() => subject.members.flatMap((member): SinceReviewMember[] => {
     const baseline = baselines.get(member.url);
     if (!baseline) return [];
     const state = interdiffState(member.url, baseline.sha, member.headSha);
@@ -127,22 +146,25 @@ export function useSinceReview(subject: ReviewSubject, login: string | null, sig
     const own = snapshot?.metadata.headSha === member.headSha ? new Set(snapshot.files.flatMap((file) => [file.path, ...(file.previousPath ? [file.previousPath] : [])])) : undefined;
     const files = state?.kind === 'files' ? (own ? state.files.filter((file) => own.has(file.path) || (!!file.previousPath && own.has(file.previousPath))) : state.files) : undefined;
     return [{ url: member.url, number: member.number, title: member.title, headSha: member.headSha, baseline, ...(state ? { state } : {}), ...(files ? { files } : {}) }];
-  });
-  const changed = new Map(members.map((member) => [member.url, member.files ?? []]));
-  return {
-    subject: subject.id,
-    members,
-    loading: members.some((member) => !member.state || member.state.kind === 'loading'),
-    rewritten: members.some((member) => member.state?.kind === 'rewritten'),
-    changes: members.some((member) => (member.files?.length ?? 0) > 0),
-    pair,
-    head,
-    record,
-    firstVisit: !record.opened,
-    update,
-    fileChanged: (url, path, previousPath) =>
-      !!changed.get(url)?.some((file) => file.path === path || (!!previousPath && file.path === previousPath) || file.previousPath === path),
-  };
+  }), [subject.members, baselines, storeVersion, inspectionVersion]);
+  return useMemo((): SinceReviewSubject | undefined => {
+    if (!pairs.length) return undefined;
+    const changed = new Map(members.map((member) => [member.url, member.files ?? []]));
+    return {
+      subject: subject.id,
+      members,
+      loading: members.some((member) => !member.state || member.state.kind === 'loading'),
+      rewritten: members.some((member) => member.state?.kind === 'rewritten'),
+      changes: members.some((member) => (member.files?.length ?? 0) > 0),
+      pair,
+      head,
+      record,
+      firstVisit: !record.opened,
+      update,
+      fileChanged: (url, path, previousPath) =>
+        !!changed.get(url)?.some((file) => file.path === path || (!!previousPath && file.path === previousPath) || file.previousPath === path),
+    };
+  }, [pairs.length, members, pair, head, JSON.stringify(record), update, subject.id]);
 }
 
 /**

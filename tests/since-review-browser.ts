@@ -59,7 +59,7 @@ void app.whenReady().then(async () => {
   const sectionOne = "document.querySelector('[data-explanation-section=\"1\"]')";
   try {
     // ── Changes: the filter, the fold and Only what changed ──
-    await openPr('');
+    await openPr('&hold-summary');
     step('changes tab');
     await clickControl(win.webContents, 'changes');
     await wait("document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab==='changes'", 'the Changes tab');
@@ -68,7 +68,11 @@ void app.whenReady().then(async () => {
     const filter = "document.querySelector('[data-since-review-filter]')";
     await wait(`${filter}?.getAttribute('aria-pressed')==='true'`, 'the filter, on by default on return');
     step('filter on');
-    await wait("[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file).join()==='src/since.ts'", 'only the changed file');
+    await wait("[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file).sort().join()==='src/big.ts,src/since.ts'", 'only the changed files');
+    // A file whose comparison has no patch says so, and offers no Only what changed.
+    const big = "document.querySelector('.commit-stream-row[data-file=\"src/big.ts\"]')";
+    await wait(`!!${big}?.querySelector('[data-since-review-unknown]')`, 'the note on a file without a patch');
+    assert.equal(await js(`${big}.querySelectorAll('[data-since-review-only], [data-since-review-fold]').length`), 0, 'nothing to toggle or fold');
     step('one file');
     const changes = "document.querySelector('.commit-stream-row[data-file=\"src/since.ts\"]')";
     await wait(`${changes}?.querySelectorAll('[data-since-review-fold]').length===1 && ${changes}.querySelectorAll('[data-since-review-only]').length===1`, 'one folded hunk, one changed');
@@ -100,8 +104,13 @@ void app.whenReady().then(async () => {
     assert.equal(await js(collapsed), 'false,false,false', 'a first visit shows every section');
     assert.deepEqual(await js(`[...${card}.querySelectorAll('[data-since-review-section]')].map(b=>b.dataset.sinceReviewSection)`), ['1']);
     assert.ok(/since\.ts/.test(await js<string>(`${card}.querySelector('[data-since-review-facts]').textContent`)), 'the facts line names the file');
-    // The facts first, then the sentence once it arrives.
-    await wait(`!!${card}.querySelector('[data-since-review-section="1"] [data-since-review-summary=ready]')`, 'the summary sentence');
+    // The facts first, then the sentence once it arrives: here, after the reader left the tab while it was written.
+    await wait(`!!${card}.querySelector('[data-since-review-section="1"] [data-since-review-summary=loading]')`, 'the summary on its way');
+    await clickControl(win.webContents, 'changes');
+    await wait("document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab==='changes'", 'away from the explanation');
+    await js('window.fixtureReleaseSummary()');
+    await clickControl(win.webContents, 'explanation');
+    await wait(`!!${card}.querySelector('[data-since-review-section="1"] [data-since-review-summary=ready]')`, 'the summary sentence after coming back');
 
     step('return');
     // ── Explanation, on return: return mode ──

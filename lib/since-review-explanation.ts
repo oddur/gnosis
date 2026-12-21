@@ -1,7 +1,7 @@
 import { sectionStableId } from './section-ids';
 import { sourceForPath } from './workbench';
 import {
-  interdiffFileView,
+  interdiffViewOf,
   mapToSections,
   type InterdiffFile,
   type InterdiffHunk,
@@ -73,6 +73,11 @@ export interface ExplanationChanges {
   uncovered: { url: string; path: string; added: number; removed: number; hunks: InterdiffHunk[] }[];
   /** Some PR's explanation is behind its head: Update explanation offers to catch up. */
   behind: boolean;
+  /**
+   * Files and lines changed, each comparison hunk counted once: a hunk two sections show, or one a section shows and
+   * another file lists, is one change.
+   */
+  totals: { files: number; added: number; removed: number };
 }
 
 /** The explanation's sections the comparisons change, and the changes none of them shows. */
@@ -88,7 +93,7 @@ export function explanationChanges(
     return head === comparison.headSha ? 'head' : head === comparison.baseline.sha ? 'baseline' : 'other';
   };
   const codes = sectionCodes(review);
-  const mapping = mapToSections(codes, new Map(comparisons.map((one) => [one.url, one.files.map(interdiffFileView)])), coordinate);
+  const mapping = mapToSections(codes, new Map(comparisons.map((one) => [one.url, one.files.map(interdiffViewOf)])), coordinate);
   const sections = codes.flatMap((code, i): ChangedSection[] => {
     const changes = mapping.sections.get(code.id);
     return changes ? [{ index: i + 1, id: code.id, title: code.title, changes, notInExplanation: coordinate(changes.url) !== 'head' }] : [];
@@ -103,5 +108,17 @@ export function explanationChanges(
       else if (row.type === '-') file.removed++;
     }
   }
-  return { sections, uncovered, behind: comparisons.some((one) => coordinate(one.url) !== 'head') };
+  const hunks = new Set<InterdiffHunk>();
+  const files = new Set<string>();
+  for (const entry of [...mapping.uncovered, ...[...mapping.sections.values()].flatMap((changes) => changes.hunks)]) {
+    hunks.add(entry.hunk);
+    files.add(`${entry.url}\u0000${entry.path}`);
+  }
+  const totals = { files: files.size, added: 0, removed: 0 };
+  for (const hunk of hunks)
+    for (const row of hunk.rows) {
+      if (row.type === '+') totals.added++;
+      else if (row.type === '-') totals.removed++;
+    }
+  return { sections, uncovered, behind: comparisons.some((one) => coordinate(one.url) !== 'head'), totals };
 }
