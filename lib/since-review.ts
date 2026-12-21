@@ -190,7 +190,10 @@ export interface InterdiffFileView {
   lines: SinceViewedLines;
 }
 export function interdiffFileView(file: InterdiffFile): InterdiffFileView {
-  if (file.patch === undefined && file.additions + file.deletions > 0) return { file, hunks: [], lines: { kind: 'too-large' } };
+  // No patch: GitHub leaves it out for a binary file (0 lines either way) and one too large. Only a pure rename has
+  // nothing to show; anything else changed in ways the lines can't tell (fail closed).
+  const pureRename = file.status === 'renamed' && file.additions + file.deletions === 0;
+  if (file.patch === undefined && !pureRename) return { file, hunks: [], lines: { kind: 'too-large' } };
   const hunks = parseInterdiffPatch(file.patch);
   return { file, hunks, lines: interdiffLines(hunks) };
 }
@@ -239,11 +242,9 @@ export function unchangedRuns(changed: readonly boolean[]): FoldRun[] {
 
 /** The hunks of the comparison that touch a PR hunk's new lines `range`: what "Only what changed" shows for it. */
 export function interdiffWithin(hunks: readonly InterdiffHunk[], range: readonly [number, number]): InterdiffHunk[] {
-  const [first, last] = range;
-  return hunks.filter((hunk) => {
-    const end = hunk.newStart + Math.max(hunk.newLines, 1) - 1;
-    return hunk.newStart <= last + 1 && end >= first;
-  });
+  // By the lines each hunk changes or removes, not its context: a change just past a PR hunk is not in it, and so is
+  // outside unless another hunk holds it, the same rule as `hunkChangedSince` folds by.
+  return hunks.filter((hunk) => hunkChangedSince(range, interdiffLines([hunk])));
 }
 
 /** The hunks of the comparison that touch none of the PR's hunks: changes back to the base, which the PR diff no longer shows. */
@@ -296,6 +297,8 @@ export interface SectionChanges {
   symbols: string[];
   /** Each file's comparison hunks in this section. */
   hunks: { url: string; path: string; hunk: InterdiffHunk }[];
+  /** Files of the section that changed in ways that can't be shown (no patch): the card says so. */
+  unknown?: string[];
 }
 export interface SectionMapping {
   sections: Map<string, SectionChanges>;
@@ -358,18 +361,28 @@ export function mapToSections(
         }
         if (!matched) uncovered.push({ url, path: file.path, hunk });
       }
-      // A file whose patch is missing (binary, too large) has no hunks to place: it is uncovered as a whole.
-      if (!view.hunks.length && view.lines.kind === 'too-large')
-        uncovered.push({ url, path: file.path, hunk: { oldStart: 0, oldLines: 0, newStart: 0, newLines: 0, context: '', rows: [] } });
+      // A file whose patch is missing (binary, too large) has no lines to place: every section that shows the file
+      // changed, with a note; it is uncovered only when no section shows it.
+      if (!view.hunks.length && view.lines.kind === 'too-large') {
+        const showing = sections.filter((section) => section.hunks.some((code) => code.url === url && (code.path === file.path || code.path === file.previousPath)));
+        for (const section of showing) {
+          const entry = out.get(section.id) ?? { url, files: [], added: 0, removed: 0, symbols: [], hunks: [] };
+          if (!entry.files.includes(file.path)) entry.files.push(file.path);
+          entry.unknown = [...new Set([...(entry.unknown ?? []), file.path])];
+          out.set(section.id, entry);
+        }
+        if (!showing.length) uncovered.push({ url, path: file.path, hunk: { oldStart: 0, oldLines: 0, newStart: 0, newLines: 0, context: '', rows: [] } });
+      }
     }
   }
   return { sections: out, uncovered };
 }
 
 /** A section's code-facts line: "2 files · +12 −3 · flush, drain". */
-export function factsLine(changes: Pick<SectionChanges, 'files' | 'added' | 'removed' | 'symbols'>): string {
+export function factsLine(changes: Pick<SectionChanges, 'files' | 'added' | 'removed' | 'symbols' | 'unknown'>): string {
   const files = changes.files.length === 1 ? changes.files[0].slice(changes.files[0].lastIndexOf('/') + 1) : `${changes.files.length.toLocaleString()} files`;
   const parts = [files, `+${changes.added.toLocaleString()} −${changes.removed.toLocaleString()}`];
+  if (changes.unknown?.length) parts.push(`${changes.unknown.map((path) => path.slice(path.lastIndexOf('/') + 1)).join(', ')} changed, but can’t be shown here`);
   if (changes.symbols.length) parts.push(changes.symbols.slice(0, 3).join(', ') + (changes.symbols.length > 3 ? ` +${changes.symbols.length - 3}` : ''));
   return parts.join(' · ');
 }
@@ -463,8 +476,9 @@ export function sectionReadTracker() {
   let atOpen: string | undefined;
   let moved = false;
   return {
-    moved() {
-      moved = true;
+    /** The reader moved: a scroll, a key, a pointer, or a jump they chose. A jump the app makes (`program`) is not. */
+    moved(source: 'user' | 'program' = 'user') {
+      if (source === 'user') moved = true;
     },
     /** The reading section is now `id` under `openKey`: the section to mark read, if any. */
     reach(openKey: string, id: string | undefined): string | undefined {
@@ -494,4 +508,49 @@ export function patchRanges(patch: string | undefined): [number, number][] {
  */
 export function outsideOfFile(hunks: readonly InterdiffHunk[], fileRanges: readonly (readonly [number, number])[] | undefined): InterdiffHunk[] {
   return fileRanges ? interdiffOutside(hunks, fileRanges) : [];
+}
+
+/**
+ * A PR's comparison files split by the PR's own files now (`own`, paths and old paths; undefined until they load):
+ * those still in the PR diff, and those no longer in it, whose changes since the review undid the PR's (reverted).
+ */
+export function splitComparisonFiles(files: readonly InterdiffFile[], own: ReadonlySet<string> | undefined): { files: InterdiffFile[]; reverted: InterdiffFile[] } {
+  if (!own) return { files: [...files], reverted: [] };
+  const inPr = (file: InterdiffFile) => own.has(file.path) || (!!file.previousPath && own.has(file.previousPath));
+  return { files: files.filter(inPr), reverted: files.filter((file) => !inPr(file)) };
+}
+
+/**
+ * Changes' "Changed since your review" default, taken once the comparison has arrived (some member has files, or a
+ * change is known) and again when the comparison changes (`pair`: a push or a review). Before that, the previous
+ * value stands.
+ */
+export function filterDefaultFor(
+  previous: { pair: string; value: boolean } | undefined,
+  input: { pair: string; ready: boolean; record: SinceReviewRecord; changes: boolean }
+): { pair: string; value: boolean } | undefined {
+  if (previous?.pair === input.pair) return previous;
+  if (!input.ready) return undefined;
+  return { pair: input.pair, value: changesFilterDefault({ record: input.record, changes: input.changes, firstVisit: false }) };
+}
+
+/**
+ * The record writer for one subject: each change builds on the latest record written here (not on saved state, which
+ * may lag behind a save in flight), `opened` is never lost, and saves go out one at a time in order.
+ */
+export function createRecordWriter(read: () => SinceReviewRecord, write: (record: SinceReviewRecord) => Promise<unknown>) {
+  let latest: SinceReviewRecord | undefined;
+  let queue: Promise<unknown> = Promise.resolve();
+  return {
+    update(change: (record: SinceReviewRecord) => SinceReviewRecord): SinceReviewRecord {
+      const base = latest ?? read();
+      const next = change(base);
+      latest = base.opened || next.opened ? { ...next, opened: true } : next;
+      const value = latest;
+      queue = queue.then(() => write(value)).catch(() => undefined);
+      return value;
+    },
+    /** Saves in flight, for tests and quit. */
+    settled: () => queue,
+  };
 }

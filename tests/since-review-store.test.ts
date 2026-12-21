@@ -45,3 +45,34 @@ void test('a failed comparison is tried again after a while or at once when forc
   mock.timers.reset();
   delete globals.window;
 });
+
+void test('a 404 is cached as rewritten only when the baseline commit is gone and the head is there', async () => {
+  const { createSinceReviewService } = await import('../src/since-review-service');
+  const notFound = Object.assign(new Error('Not Found'), { status: 404 });
+  const client = (exists: Record<string, boolean>) => {
+    let compares = 0;
+    return {
+      compares: () => compares,
+      repos: {
+        compareCommits: () => {
+          compares++;
+          return Promise.reject(notFound);
+        },
+        getCommit: ({ ref }: { ref: string }) => (exists[ref] ? Promise.resolve({ data: {} }) : Promise.reject(notFound)),
+      },
+    };
+  };
+  const clones = { read: () => Promise.resolve(undefined) } as never;
+  const request = { url: URL, from: 'a'.repeat(40), to: C };
+  // The head is not there either (not pushed yet): the read fails and is tried again.
+  const missingHead = client({});
+  const service = createSinceReviewService(clones);
+  await assert.rejects(service.read(missingHead as never, request));
+  await assert.rejects(service.read(missingHead as never, request));
+  assert.equal(missingHead.compares(), 2, 'not cached');
+  // The baseline is gone and the head is there: a rewrite, cached.
+  const gone = client({ [C]: true });
+  assert.equal((await service.read(gone as never, request)).kind, 'rewritten');
+  assert.equal((await service.read(gone as never, request)).kind, 'rewritten');
+  assert.equal(gone.compares(), 1, 'cached');
+});

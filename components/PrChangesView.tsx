@@ -111,7 +111,7 @@ import { usePrDiscussions } from '../lib/use-pr-discussions';
 import { countRender } from '../lib/render-count';
 import { openDiffComments } from '../lib/response-needed';
 import { SinceReviewContext } from '../lib/use-since-review';
-import { changesFilterDefault } from '../lib/since-review';
+import { filterDefaultFor } from '../lib/since-review';
 import { SinceReviewDiffContext } from './SinceReviewDiff';
 // Changes' Dependencies view, with the diagram card it draws through: loaded when the view first opens.
 const DependencyGraphPanel = lazyComponent(() => import('./DependencyGraphCard').then((module) => module.DependencyGraphPanel));
@@ -540,11 +540,20 @@ export function PrChangesView({
   // review baseline changed. On return, it is on by default, as the reader found it when the comparison arrived.
   const sinceReview = useContext(SinceReviewContext);
   const sinceReviewOn = !commit && !supplied && !!sinceReview && sinceReview.changes && !sinceReview.record.read;
-  const sinceDefault = useRef<boolean>(undefined);
-  if (sinceReview && !sinceReview.loading && sinceDefault.current === undefined)
-    sinceDefault.current = changesFilterDefault({ record: sinceReview.record, changes: sinceReview.changes, firstVisit: false });
-  const [sinceChosen, setSinceChosen] = useState<boolean>();
-  const changedSince = sinceReviewOn && (sinceChosen ?? sinceDefault.current ?? false);
+  // Taken once a comparison has arrived, and again for a new one (a push or a review): lib/since-review.ts.
+  const sinceDefault = useRef<{ pair: string; value: boolean }>(undefined);
+  const sincePair = sinceReview?.pair ?? '';
+  sinceDefault.current = filterDefaultFor(sinceDefault.current, {
+    pair: sincePair,
+    ready: !!sinceReview && (sinceReview.changes || sinceReview.members.some((member) => member.state?.kind === 'files')),
+    record: sinceReview?.record ?? {},
+    changes: !!sinceReview?.changes,
+  });
+  // The reader's own choice is for the comparison it was made on.
+  const [sinceChoice, setSinceChoice] = useState<{ pair: string; on: boolean }>();
+  const sinceChosen = sinceChoice?.pair === sincePair ? sinceChoice.on : undefined;
+  const setSinceChosen = (on: boolean) => setSinceChoice({ pair: sincePair, on });
+  const changedSince = sinceReviewOn && (sinceChosen ?? sinceDefault.current?.value ?? false);
   const sinceDiff = useMemo(() => (sinceReviewOn ? { fold: changedSince } : undefined), [sinceReviewOn, changedSince]);
   const visible = allowed.filter(
     (e) =>

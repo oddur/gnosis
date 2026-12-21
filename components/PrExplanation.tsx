@@ -501,6 +501,7 @@ function ExplanationWorkspace({
     const update = sinceReview.update;
     return {
       ...reviewChanges,
+      reverted: sinceReview.members.flatMap((member) => (member.reverted ?? []).map((file) => ({ url: member.url, path: file.path }))),
       groups: sinceReview.members.map((member) => ({ url: member.url, label: baselineLabel(member.baseline), number: member.number, title: member.title })),
       stack: item.subject.kind === 'stack',
       returnMode: reviewReturn,

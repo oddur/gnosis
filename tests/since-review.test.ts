@@ -3,6 +3,9 @@ import { test } from 'node:test';
 import {
   baselineIsAncestor,
   changesFilterDefault,
+  createRecordWriter,
+  filterDefaultFor,
+  splitComparisonFiles,
   chooseBaseline,
   comparisonPair,
   contextSymbol,
@@ -29,6 +32,7 @@ import {
   unchangedRuns,
   withSeenSections,
   type InterdiffFileView,
+  type SinceReviewRecord,
 } from '../lib/since-review';
 
 const A = 'a'.repeat(40);
@@ -283,4 +287,87 @@ void test('changes outside the diff are judged against all of the PR file’s hu
   assert.deepEqual(outsideOfFile(hunks, all), []);
   assert.deepEqual(outsideOfFile(hunks, undefined), []);
   assert.deepEqual(outsideOfFile(hunks, [[100, 120]]).map((hunk) => hunk.newStart), [10, 41]);
+});
+
+void test('a change just past a PR hunk is outside it, judged by changed lines and not context', () => {
+  // The PR hunk ends at line 12; the comparison's hunk shares its context but reverts lines at 15.
+  const revert = parseInterdiffPatch('@@ -10,7 +10,5 @@\n a\n b\n c\n d\n e\n-gone1\n-gone2');
+  const range: [number, number] = [10, 12];
+  const lines = interdiffLines(revert);
+  assert.equal(hunkChangedSince(range, lines), false, 'the PR hunk itself did not change');
+  assert.deepEqual(interdiffWithin(revert, range), [], 'so its toggle does not claim it');
+  assert.equal(interdiffOutside(revert, [range]).length, 1, 'and it shows as outside, not lost');
+});
+
+void test('record writes build on the latest write, keep opened and go out in order', async () => {
+  const saved: SinceReviewRecord[] = [];
+  const writer = createRecordWriter(
+    () => ({ pair: 'p' }),
+    (record) => {
+      saved.push(record);
+      return Promise.resolve();
+    }
+  );
+  writer.update((record) => withSeenSections(record, ['one'], ['one', 'two']));
+  writer.update((record) => ({ ...record, opened: true }));
+  writer.update((record) => withSeenSections(record, ['two'], ['one', 'two']));
+  await writer.settled();
+  assert.equal(saved.length, 3, 'each update is saved');
+  assert.deepEqual(saved.at(-1), { pair: 'p', seen: ['one', 'two'], read: true, opened: true }, 'both reads and the open survive');
+  // A later change that forgets `opened` keeps it.
+  writer.update((record) => ({ pair: record.pair }));
+  await writer.settled();
+  assert.equal(saved.at(-1)?.opened, true);
+});
+
+void test('comparison files the PR diff no longer has are reverted, and still count', () => {
+  const files = [
+    { path: 'a.ts', status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a\n+b' },
+    { path: 'b.ts', status: 'modified' as const, additions: 0, deletions: 3, patch: '@@ -1,3 +0,0 @@\n-x\n-y\n-z' },
+    { path: 'new.ts', previousPath: 'old.ts', status: 'renamed' as const, additions: 0, deletions: 0 },
+  ];
+  const split = splitComparisonFiles(files, new Set(['a.ts', 'old.ts']));
+  assert.deepEqual(split.files.map((file) => file.path), ['a.ts', 'new.ts']);
+  assert.deepEqual(split.reverted.map((file) => file.path), ['b.ts']);
+  assert.equal(splitComparisonFiles(files, undefined).reverted.length, 0, 'unknown PR files: nothing is called reverted');
+});
+
+void test('only a move the reader makes counts toward reading; the app’s own jumps do not', () => {
+  const tracker = sectionReadTracker();
+  tracker.reach('one', 'a');
+  tracker.moved('program');
+  assert.equal(tracker.reach('one', 'b'), undefined, 'a deep link or restored section reads nothing');
+  tracker.moved('user');
+  assert.equal(tracker.reach('one', 'c'), 'c');
+});
+
+void test('the Changes filter default waits for the comparison and starts again for a new one', () => {
+  const input = { pair: 'p1', ready: false, record: {}, changes: false };
+  assert.equal(filterDefaultFor(undefined, input), undefined, 'not taken while loading');
+  const taken = filterDefaultFor(undefined, { ...input, ready: true, changes: true });
+  assert.deepEqual(taken, { pair: 'p1', value: true });
+  assert.equal(filterDefaultFor(taken, { ...input, ready: true, changes: false }), taken, 'kept for the same comparison');
+  assert.equal(filterDefaultFor(taken, { ...input, pair: 'p2' }), undefined, 'a new comparison resets it');
+  assert.deepEqual(filterDefaultFor(taken, { ...input, pair: 'p2', ready: true, record: { read: true }, changes: true }), { pair: 'p2', value: false });
+});
+
+void test('a file without a patch is unknown unless it is a pure rename', () => {
+  assert.equal(interdiffFileView({ path: 'logo.png', status: 'modified', additions: 0, deletions: 0 }).lines.kind, 'too-large', 'a binary file');
+  assert.equal(interdiffFileView({ path: 'gone.bin', status: 'deleted', additions: 0, deletions: 0 }).lines.kind, 'too-large');
+  assert.equal(interdiffFileView({ path: 'b.ts', previousPath: 'a.ts', status: 'renamed', additions: 0, deletions: 0 }).lines.kind, 'lines');
+  assert.equal(interdiffFileView({ path: 'b.ts', previousPath: 'a.ts', status: 'renamed', additions: 2, deletions: 0 }).lines.kind, 'too-large');
+});
+
+void test('a file without a patch marks the sections that show it, and is uncovered only when none does', () => {
+  const sections = [
+    { id: 'shows', title: 'Shows it', hunks: [{ url: URL, path: 'big.ts', range: [1, 5] as [number, number] }] },
+    { id: 'other', title: 'Other', hunks: [{ url: URL, path: 'small.ts', range: [1, 5] as [number, number] }] },
+  ];
+  const big = interdiffFileView({ path: 'big.ts', status: 'modified', additions: 900, deletions: 10 });
+  const lone = interdiffFileView({ path: 'lone.bin', status: 'modified', additions: 0, deletions: 0 });
+  const mapping = mapToSections(sections, new Map([[URL, [big, lone]]]), () => 'head');
+  assert.deepEqual([...mapping.sections.keys()], ['shows']);
+  assert.deepEqual(mapping.sections.get('shows')?.unknown, ['big.ts']);
+  assert.ok(factsLine(mapping.sections.get('shows')!).includes('can’t be shown'));
+  assert.deepEqual(mapping.uncovered.map((entry) => entry.path), ['lone.bin']);
 });

@@ -11,6 +11,8 @@ export type SectionSummary = { state: 'loading' } | { state: 'ready'; text: stri
  * after a push. Computed per reader, so exports leave it out.
  */
 export interface SinceReviewView extends ExplanationChanges {
+  /** Files the PR's diff no longer has, taken back out since the review: "Reverted since your review". */
+  reverted: { url: string; path: string }[];
   /** Each PR with changes and the baseline they count from ("Since your review on Dec 18 (abc1234)"). */
   groups: { url: string; label: string; number?: number; title?: string }[];
   stack: boolean;
@@ -32,10 +34,11 @@ export interface SinceReviewView extends ExplanationChanges {
 const plural = (count: number, one: string) => `${count.toLocaleString()} ${count === 1 ? one : `${one}s`}`;
 
 /** The card's one overall line: sections, files and lines, each comparison hunk counted once. */
-export function overallLine(view: Pick<SinceReviewView, 'sections' | 'uncovered' | 'totals'>): string {
+export function overallLine(view: Pick<SinceReviewView, 'sections' | 'uncovered' | 'totals'> & { reverted?: readonly unknown[] }): string {
   const { files, added, removed } = view.totals;
   const parts = [plural(view.sections.length, 'section') + ' changed', plural(files, 'file'), `+${added.toLocaleString()} −${removed.toLocaleString()}`];
   if (view.uncovered.length) parts.splice(1, 0, `${view.uncovered.length.toLocaleString()} not covered yet`);
+  if (view.reverted?.length) parts.splice(1, 0, `${plural(view.reverted.length, 'file')} reverted`);
   return parts.join(' · ');
 }
 
@@ -75,8 +78,13 @@ function SectionRow({ section, summary, onNavigate }: { section: ChangedSection;
 /** The card at the top of the explanation. */
 export function SinceReviewCard({ view, onNavigate }: { view: SinceReviewView; onNavigate: (index: number) => void }) {
   const grouped = view.stack
-    ? view.groups.map((group) => ({ group, sections: view.sections.filter((section) => section.changes.url === group.url), uncovered: view.uncovered.filter((file) => file.url === group.url) }))
-    : [{ group: view.groups[0], sections: view.sections, uncovered: view.uncovered }];
+    ? view.groups.map((group) => ({
+        group,
+        sections: view.sections.filter((section) => section.changes.url === group.url),
+        uncovered: view.uncovered.filter((file) => file.url === group.url),
+        reverted: view.reverted.filter((file) => file.url === group.url),
+      }))
+    : [{ group: view.groups[0], sections: view.sections, uncovered: view.uncovered, reverted: view.reverted }];
   return (
     <div role="region" className="since-review-card" data-since-review-card="" data-return-mode={view.returnMode || undefined} aria-labelledby="since-review-heading">
       <div className="since-review-card-heading">
@@ -92,7 +100,7 @@ export function SinceReviewCard({ view, onNavigate }: { view: SinceReviewView; o
           <p className="since-review-overall" data-since-review-overall="">
             {overallLine(view)}
           </p>
-          {grouped.map(({ group, sections, uncovered }) => (
+          {grouped.map(({ group, sections, uncovered, reverted }) => (
             <div key={group.url} className="since-review-group" data-since-review-group={group.url}>
               <p className="since-review-baseline">
                 {view.stack && group.number !== undefined ? <strong>#{group.number} {group.title} · </strong> : null}
@@ -104,6 +112,11 @@ export function SinceReviewCard({ view, onNavigate }: { view: SinceReviewView; o
                     <SectionRow key={section.id} section={section} summary={view.summaries?.get(section.id)} onNavigate={onNavigate} />
                   ))}
                 </ol>
+              )}
+              {reverted.length > 0 && (
+                <p className="since-review-reverted" data-since-review-reverted="">
+                  <strong>Reverted since your review:</strong> {reverted.map((file) => file.path).join(', ')}
+                </p>
               )}
               {uncovered.length > 0 && (
                 <div className="since-review-uncovered" data-since-review-uncovered="">

@@ -668,10 +668,11 @@ function ReviewPageContent({
     };
   }, [review.prUrl, review.headSha, isLocal]);
 
+  // `user`: the reader's key or button; a command destination is the app's own jump.
   const handleJumpTo = useCallback(
-    (n: number) => {
+    (n: number, user = true) => {
       const section = Math.max(0, Math.min(review.slides.length, n));
-      reader.current?.navigate(section);
+      reader.current?.navigate(section, { user });
     },
     [review.slides.length]
   );
@@ -726,7 +727,7 @@ function ReviewPageContent({
       if (next.block) {
         stopKeeping?.();
         setViewedEnd(undefined);
-        reader.current?.navigateToBlock(next.block.section, next.block);
+        reader.current?.navigateToBlock(next.block.section, next.block, { user: true });
         return;
       }
       setViewedEnd(from);
@@ -742,7 +743,7 @@ function ReviewPageContent({
   const goFirstUnread = useCallback(() => {
     setViewedEnd(undefined);
     const first = latestViewedParts.current.firstUnread(blocks);
-    if (first) reader.current?.navigateToBlock(first.section, first);
+    if (first) reader.current?.navigateToBlock(first.section, first, { user: true });
   }, [blocks]);
   useReviewBreadcrumbs('explanation', []);
   function inspectCode(section: number, filePath?: string, line?: number, side?: DiffSide) {
@@ -979,7 +980,7 @@ function ReviewPageContent({
         if (!change) return false;
         // Its files changed by hand since: taking it back would undo that too, so it is dropped instead.
         if (!latestViewedParts.current.revertSection(change)) return;
-        if (change.block) reader.current?.navigateToBlock(change.section, change.block);
+        if (change.block) reader.current?.navigateToBlock(change.section, change.block, { user: true });
         else handleJumpTo(change.section);
       },
     },
@@ -1179,7 +1180,7 @@ function ReviewPageContent({
     const index = target.slideId === 'overview' ? 0 : match >= 0 ? match + 1 : undefined;
     if (index !== undefined) {
       setCurrentSlide(Math.max(1, index));
-      handleJumpTo(index);
+      handleJumpTo(index, false);
     }
     if (target.slideId || target.filePath || target.explore !== undefined) {
       setExploreOpen(!!target.explore);

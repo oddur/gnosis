@@ -569,7 +569,6 @@ export function useDiffFileModel({
   }, [symbols, symbolLines, fileKey, carry, progressVersion()]);
   // The lines themselves (lib/since-viewed.ts): what changed between the commit the reader viewed and this one. A
   // deleted file has no lines to mark.
-  const sinceRead = useSinceViewed({ fileKey, request, enabled: sinceViewed && active && status !== 'deleted' && !lost });
   // "Changes since your review" (lib/since-review.ts): where the surface shows them, the file's comparison from the
   // review baseline to this head replaces the since-viewed lines, so both surfaces mark and fold the same changes.
   useSinceReviewStore();
@@ -578,6 +577,8 @@ export function useDiffFileModel({
     reviewMode && request && !request.comparison && !request.stackComparison && !isWorktreeUrl(request.url) && status !== 'deleted'
       ? interdiffFileAt(request.url, request.headSha, request.path, previousPath)
       : undefined;
+  // Since-viewed lines are read only where the comparison since the review does not replace them.
+  const sinceRead = useSinceViewed({ fileKey, request, enabled: sinceViewed && active && status !== 'deleted' && !lost && reviewFile === undefined });
   // What lies outside the diff is judged against all of the PR file's hunks: a topic shows some of them, from the PR's
   // patch when it is loaded; without it, nothing is called outside.
   const prPatch =

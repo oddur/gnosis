@@ -73,13 +73,14 @@ interface ReadingOrigin extends CodeLink {
 }
 
 export interface ExplanationReaderHandle {
-  navigate: (section: number) => void;
+  /** `user`: the reader asked for it (a key, a button), so reaching a changed section reads it; else the app did. */
+  navigate: (section: number, options?: { user?: boolean }) => void;
   preservePosition: () => void;
   /**
    * Goes to a file block in a section (Viewed & next): its top at the top of the view, as a section jump lands, and
    * held there the same way while the code around it renders. Focus moves to the block's Viewed & next button.
    */
-  navigateToBlock: (section: number, block: { filePath: string; run: number }) => void;
+  navigateToBlock: (section: number, block: { filePath: string; run: number }, options?: { user?: boolean }) => void;
   showCode: (section?: number, link?: CodeLink) => void;
 }
 interface Props {
@@ -567,10 +568,15 @@ export function ExplanationReader({
       {lookCloselyLine}
     </nav>
   );
-  function navigate(requestedIndex: number, block?: { filePath: string; run: number; at?: string }, { keepFocus = false }: { keepFocus?: boolean } = {}) {
+  function navigate(
+    requestedIndex: number,
+    block?: { filePath: string; run: number; at?: string },
+    { keepFocus = false, user = true }: { keepFocus?: boolean; user?: boolean } = {}
+  ) {
     const index = Math.max(first, Math.min(review.slides.length, Math.trunc(requestedIndex)));
     if (!Number.isFinite(index)) return;
-    seenTracker.moved();
+    // A jump the reader chose reads where it lands; one the app makes (a deep link, a restored section) does not.
+    seenTracker.moved(user ? 'user' : 'program');
     setOrigin(undefined);
     onCancelCodeJump();
     if (floating()) setTopicsOpen(false);
@@ -607,9 +613,9 @@ export function ExplanationReader({
   }
   navigateRef.current = navigate;
   useImperativeHandle(ref, () => ({
-    navigate: (index) => navigate(index),
+    navigate: (index, options) => navigate(index, undefined, { user: options?.user ?? false }),
     preservePosition: reading.preserve,
-    navigateToBlock: (index, block) => navigate(index, block),
+    navigateToBlock: (index, block, options) => navigate(index, block, { user: options?.user ?? false }),
     showCode: (index = inspected, link) => {
       const container = reading.node.current;
       const control = clicked.current ?? window.document.activeElement;

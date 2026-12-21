@@ -5,6 +5,8 @@ import { readSinceReadRecord, sinceReadKey } from './since-read';
 import {
   chooseBaseline,
   comparisonPair,
+  createRecordWriter,
+  splitComparisonFiles,
   forPair,
   lastReadHead,
   readSinceReviewRecord,
@@ -26,8 +28,10 @@ export interface SinceReviewMember {
   headSha: string;
   baseline: SinceReviewBaseline;
   state?: InterdiffState;
-  /** The comparison's files the PR's own diff has (a merge from the base brings others); all when the PR's files are not loaded. */
+  /** The comparison's files the PR's own diff has; all when the PR's files are not loaded. */
   files?: InterdiffFile[];
+  /** The comparison's files the PR's diff no longer has: changes since the review took them back out. */
+  reverted?: InterdiffFile[];
 }
 /** "Changes since your review" for the PR or stack the view shows (lib/since-review.ts). */
 export interface SinceReviewSubject {
@@ -130,10 +134,8 @@ export function useSinceReview(subject: ReviewSubject, login: string | null, sig
   const record = forPair(written?.pair === pair ? written.record : saved.own, pair, head);
   const update = useCallback(
     (change: (record: SinceReviewRecord) => SinceReviewRecord) => {
-      const latest = forPair(readRecord().own, pair, head);
-      const next = change(latest);
+      const next = recordWriter(subject.id).update((latest) => change(forPair(latest, pair, head)));
       setWritten({ pair, record: next });
-      void writeReviewState(sinceReviewKey(subject.id), next).catch(() => {});
     },
     [pair, head, subject.id]
   );
@@ -144,8 +146,9 @@ export function useSinceReview(subject: ReviewSubject, login: string | null, sig
     const state = interdiffState(member.url, baseline.sha, member.headSha);
     const snapshot = inspectionData.peekChanges(member);
     const own = snapshot?.metadata.headSha === member.headSha ? new Set(snapshot.files.flatMap((file) => [file.path, ...(file.previousPath ? [file.previousPath] : [])])) : undefined;
-    const files = state?.kind === 'files' ? (own ? state.files.filter((file) => own.has(file.path) || (!!file.previousPath && own.has(file.previousPath))) : state.files) : undefined;
-    return [{ url: member.url, number: member.number, title: member.title, headSha: member.headSha, baseline, ...(state ? { state } : {}), ...(files ? { files } : {}) }];
+    // Files the PR diff no longer has stay: the push since the review took them back out (reverted).
+    const split = state?.kind === 'files' ? splitComparisonFiles(state.files, own) : undefined;
+    return [{ url: member.url, number: member.number, title: member.title, headSha: member.headSha, baseline, ...(state ? { state } : {}), ...(split ? { files: split.files, reverted: split.reverted } : {}) }];
   }), [subject.members, baselines, storeVersion, inspectionVersion]);
   return useMemo((): SinceReviewSubject | undefined => {
     if (!pairs.length) return undefined;
@@ -155,7 +158,7 @@ export function useSinceReview(subject: ReviewSubject, login: string | null, sig
       members,
       loading: members.some((member) => !member.state || member.state.kind === 'loading'),
       rewritten: members.some((member) => member.state?.kind === 'rewritten'),
-      changes: members.some((member) => (member.files?.length ?? 0) > 0),
+      changes: members.some((member) => (member.files?.length ?? 0) + (member.reverted?.length ?? 0) > 0),
       pair,
       head,
       record,
@@ -179,11 +182,26 @@ export function explanationOpenedBefore(subject: string): boolean | undefined {
   }
 }
 export function recordExplanationOpened(subject: string) {
-  let record: SinceReviewRecord;
-  try {
-    record = readSinceReviewRecord(readReviewState(sinceReviewKey(subject)));
-  } catch {
-    return;
+  if (explanationOpenedBefore(subject) === false) recordWriter(subject).update((record) => ({ ...record, opened: true }));
+}
+
+/** One writer per subject (lib/since-review.ts `createRecordWriter`): the open and the tabs' updates share it. */
+const writers = new Map<string, ReturnType<typeof createRecordWriter>>();
+function recordWriter(subject: string) {
+  let writer = writers.get(subject);
+  if (!writer) {
+    const key = sinceReviewKey(subject);
+    writer = createRecordWriter(
+      () => {
+        try {
+          return readSinceReviewRecord(readReviewState(key));
+        } catch {
+          return {};
+        }
+      },
+      (record) => writeReviewState(key, record)
+    );
+    writers.set(subject, writer);
   }
-  if (!record.opened) void writeReviewState(sinceReviewKey(subject), { ...record, opened: true }).catch(() => {});
+  return writer;
 }

@@ -79,3 +79,8 @@ void test('the overall line counts a change two sections show once', () => {
   assert.deepEqual(changes.totals, { files: 1, added: 2, removed: 1 });
   assert.ok(overallLine(changes).includes('+2 −1'), overallLine(changes));
 });
+
+void test('reverted files count on the card', () => {
+  const line = overallLine({ sections: [], uncovered: [], totals: { files: 0, added: 0, removed: 0 }, reverted: [{ url: URL, path: 'b.ts' }] });
+  assert.ok(line.includes('1 file reverted'), line);
+});

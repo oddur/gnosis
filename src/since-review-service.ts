@@ -64,6 +64,19 @@ const missingCommit = (error: unknown) => {
   return status === 404 || status === 422;
 };
 
+/** Whether `from` no longer exists in the repository while `to` does. */
+async function baselineGone(client: Octokit, owner: string, repo: string, request: InterdiffRequest): Promise<boolean> {
+  const exists = (ref: string) =>
+    client.repos.getCommit({ owner, repo, ref, per_page: 1 }).then(
+      () => true,
+      (error: unknown) => {
+        if (missingCommit(error)) return false;
+        throw error;
+      }
+    );
+  return !(await exists(request.from)) && (await exists(request.to));
+}
+
 export function createSinceReviewService(clones = localClones) {
   const memory = new Map<string, Interdiff>();
   const pending = new Map<string, Promise<Interdiff>>();
@@ -98,7 +111,9 @@ export function createSinceReviewService(clones = localClones) {
             value = { kind: 'files', ...base, files: files.map(fileValue) };
           }
         } catch (error) {
-          if (!missingCommit(error)) throw error;
+          // A 404 or 422 is a rewrite only when the baseline commit itself is gone and the head is there: otherwise
+          // (a head not pushed yet, a repository out of reach) the read fails, is not cached, and is tried again.
+          if (!missingCommit(error) || !(await baselineGone(client, owner, repo, request))) throw error;
           value = { kind: 'rewritten', ...base };
         }
       }
