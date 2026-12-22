@@ -47,13 +47,15 @@ void app.whenReady().then(async () => {
     const titled = `[...document.querySelectorAll('h1')].some(h=>h.checkVisibility() && h.textContent.includes(${JSON.stringify(row)}))`;
     const shown = `${page} && ${titled}`;
     if (!(await js<boolean>(shown))) {
+      // The row the queue shows, else the one a collapsed queue keeps (it opens the same drawer). From another PR's
+      // page, only the queue's own row: the window goes to the queue first, and waits for the row to show there.
+      const rows = `[...document.querySelectorAll('.queue-row-main')].filter(b=>b.textContent.includes(${JSON.stringify(row)}))`;
+      let rowButton = `(${rows}.find(b=>b.checkVisibility()) ?? ${rows}[0])`;
       if (await js<boolean>(page)) {
         await clickControl(win.webContents, 'queue');
-        await wait(`!(${page})`, 'the queue');
+        rowButton = `${rows}.find(b=>b.checkVisibility())`;
+        await wait(`!(${page}) && !!${rowButton}`, 'the queue');
       }
-      // The row the queue shows, else the one a collapsed queue keeps (it opens the same drawer).
-      const rows = `[...document.querySelectorAll('.queue-row-main')].filter(b=>b.textContent.includes(${JSON.stringify(row)}))`;
-      const rowButton = `(${rows}.find(b=>b.checkVisibility()) ?? ${rows}[0])`;
       await wait(`!!${rowButton}`, 'the row');
       await js(`${rowButton}.click()`);
       // The row opens its drawer, or, once the PR was opened before in this window, the PR itself.
