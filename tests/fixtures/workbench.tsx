@@ -1817,7 +1817,7 @@ if (new URLSearchParams(location.search).has('since-review')) {
     { path: 'src/format.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'since-format', patch: '@@ -1,3 +1,3 @@\n const a = 1;\n-const  b = 2;\n+const b = 2;\n const c = 3;' },
   ];
   const text = (content: string) => ({ kind: 'text' as const, content });
-  const manyExtraContents: Record<string, { before: { kind: 'absent' } | ReturnType<typeof text>; after: ReturnType<typeof text> }> = {
+  const manyExtraContents: Partial<Record<string, { before: { kind: 'absent' } | ReturnType<typeof text>; after: ReturnType<typeof text> }>> = {
     'src/transport/retry-budget.ts': { before: { kind: 'absent' }, after: text('export const budget = 10;\nexport const refill = 2;\nexport const floor = 1;') },
     'src/format.ts': { before: text('const a = 1;\nconst  b = 2;\nconst c = 3;'), after: text('const a = 1;\nconst b = 2;\nconst c = 3;') },
   };
@@ -1866,13 +1866,13 @@ if (new URLSearchParams(location.search).has('since-review')) {
       request.path === path
         ? Promise.resolve({ before: { kind: 'text' as const, content: before }, after: { kind: 'text' as const, content: after } })
         : many && manyExtraContents[request.path]
-          ? Promise.resolve(manyExtraContents[request.path])
+          ? Promise.resolve(manyExtraContents[request.path]!)
           : getPrChangeFile(request),
     getPrChangeFileAfter: (request: import('../../lib/pr-changes').PrFileRequest) =>
       request.path === path
         ? Promise.resolve({ kind: 'text' as const, content: after })
         : many && manyExtraContents[request.path]
-          ? Promise.resolve(manyExtraContents[request.path].after)
+          ? Promise.resolve(manyExtraContents[request.path]!.after)
           : getPrChangeFile(request).then((value) => value.after),
     // The reader's own review, on the baseline commit (lib/queue-signals.ts `viewerReview`).
     getQueueSignals: async (requests: import('../../lib/queue-signals').QueueSignalRequest[]) =>

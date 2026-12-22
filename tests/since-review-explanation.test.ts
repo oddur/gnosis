@@ -94,6 +94,6 @@ void test('behind the head: one rule for the card and the page', () => {
   assert.equal(behindHead(stack, [{ url: URL, headSha: C }, { url: OTHER, headSha: C }]), true);
   assert.equal(behindHead(stack, [{ url: 'https://github.com/o/r/pull/3', headSha: C }]), true);
   // The card's own "behind" is the same rule over the comparisons.
-  const changes = explanationChanges({ ...single, slides: [] } as Pick<ReviewGuide, 'prUrl' | 'headSha' | 'slides' | 'snapshot'>, [comparison(URL, D)]);
+  const changes = explanationChanges({ ...single, slides: [] }, [comparison(URL, D)]);
   assert.equal(changes.behind, behindHead(single, [{ url: URL, headSha: D }]));
 });
