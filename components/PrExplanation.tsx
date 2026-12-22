@@ -459,8 +459,10 @@ function ExplanationWorkspace({
     setHeld({ key: holdKey, on: returnMode({ record: sinceReview.record, head: sinceReview.head, changes: sinceReview.changes, firstVisit }) });
   }, [reviewReady, visit, holdKey]);
   const reviewReturn = reviewReady && held?.key === holdKey && held.on && sinceReview.record.whole !== sinceReview.head;
+  // In return mode the diffs keep their folds and "Only what changed" while the reader reads, as the sections do:
+  // reading the last change never opens the code under them.
   const sinceReviewDiff = useMemo(
-    () => (reviewReady && !sinceReview.record.read ? { fold: reviewReturn } : undefined),
+    () => (reviewReady && (!sinceReview.record.read || reviewReturn) ? { fold: reviewReturn } : undefined),
     [reviewReady, sinceReview?.record.read, reviewReturn]
   );
   const comparisons = useMemo(

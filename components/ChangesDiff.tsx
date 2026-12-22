@@ -2838,7 +2838,8 @@ export function ChangesDiff<A>({
     // A hunk with no bar above it (the file's first lines, or hunks a patch leaves apart without a gap) still gets a
     // header that says where it is: once the file is parsed, its definitions or the file alone at the top level, and
     // until then, or in a language with no structure, its lines.
-    let current = section;
+    // A fold bar's section holds the bar alone: the hunk after it starts its own.
+    let current = previous === 'fold' ? undefined : section;
     if (previous !== 'gap' && block.changed && (structure || !whole || !!block.tag)) {
       const scope = structure ? scopes?.get(block.key) : undefined;
       current = open(

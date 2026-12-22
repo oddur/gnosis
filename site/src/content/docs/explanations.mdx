@@ -179,22 +179,23 @@ Gnosis compares the code at your review with the code now. Your review is the la
 
 The card is at the top of the explanation. It shows:
 
-- the commit that the changes start from, for example **Since your review on Dec 18 (abc1234)**;
-- one line with the number of sections, files and lines that changed;
-- each changed section, with its files, the lines added and removed, and the names of the changed functions and classes;
-- one or two sentences for each section about the change. Gnosis writes these after the card opens, with the model of the explanation. A sentence says only what the code change shows. If Gnosis cannot tell what a change is for, the sentence says **Can’t tell what this change is for**. If Gnosis cannot write the sentences, the card shows the other data only.
+- the heading with the start of the changes, for example **Changes since your review · Dec 18 · abc1234**. If you did not submit a review, the heading is **Changes since you last read**;
+- one line with the number of sections, files and lines that changed, when two or more sections changed;
+- each changed section: its title, one or two sentences about the change, and then its files, the lines added and removed, and the names of the changed functions and classes.
 
-Select a section on the card to go to it. In a stack, the card shows the changes of each PR separately.
+Gnosis writes the sentences after the card opens, with the model of the explanation. A sentence says only what the code change shows. If Gnosis cannot tell what a change is for, the sentence says **Can’t tell what this change is for**. If Gnosis cannot write the sentences, the section shows **No summary**. Select **Retry** to try again. The other data stays.
+
+Select a section on the card to go to it, or press <Kbd keys="n" /> to go to the next changed section. In a stack, the card shows the changes of each PR separately, each with the start of its changes.
 
 ### Read only the changes
 
 On your first visit, the explanation shows all sections. When you come back after a push, it opens with only the changes:
 
-- The sections with changes are open. In their code, the hunks that did not change are folded, for example **2 unchanged hunks since your review · Show**.
+- The sections with changes are open. In their code, the hunks that did not change are folded into one bar, for example **2 unchanged hunks · L37–92 · Show**.
 - The other sections and the Brief are folded. Select a heading to open it. **Brief updated** shows when the explanation changed after you read it.
 - To see all sections, select **Show the whole explanation**. Gnosis keeps this choice for the PR until the next push.
 
-Each changed hunk has **Only what changed**. Select it to see only the lines that changed since your review. Select it again to see the PR diff. Changes has the same controls.
+The header of each changed hunk has **Go to change** and **Only what changed**. **Go to change** goes to the first line that changed since your review. Select **Only what changed** to see only the lines that changed since your review, or press <Kbd keys="o" />. Select it again to see the PR diff. A hunk that is all new since your review has no **Only what changed**, because the PR diff shows the same lines. Changes has the same controls.
 
 ### Mark the changes as read
 
@@ -202,11 +203,11 @@ When you go to each changed section, or when you select **Mark changes as read**
 
 ### When the explanation is older than the PR
 
-If the explanation was written before the last push, the card shows **Not yet in the explanation** on the sections with changes. Changes that are in no section show under **Not covered yet**. Select **Update explanation** to write the changed sections again.
+If the explanation was written before the last push, the card shows **The explanation is older than these changes**. Changes that are in no section show under **Not in any section**. If Gnosis cannot tell which lines of a file changed, for example in a file that is too large, the file shows **no line details**. Select **Update explanation** on the card to write the changed sections again.
 
 ### When the branch was rewritten
 
-If the author force-pushed or rebased, the commit of your review can be gone from the branch. Then Gnosis cannot compare the lines. The explanation says so, and shows only which sections are new or rewritten since you read.
+If the author force-pushed or rebased, the commit of your review can be gone from the branch. Then Gnosis cannot compare the lines. The explanation says so, and shows only which sections are new or rewritten since you read. Select **Open Changes** to see the PR diff.
 
 Local work has no reviews. It shows only the sections that changed since you read.
 

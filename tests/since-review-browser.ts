@@ -168,16 +168,6 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('return-mode-dark');
     await js("document.documentElement.classList.remove('dark')");
-    // n goes to the changed section; o, in it, shows only what changed, as the button does, and again the whole hunk.
-    step('keys');
-    await js('document.activeElement?.blur()');
-    press('n');
-    await waitSettled(win.webContents, 'explanation-navigation');
-    await wait(reading(1), 'n to the changed section');
-    press('o');
-    await wait(`!!${sectionOne}.querySelector('[data-since-review-interdiff] diffs-container')`, 'o shows only what changed in the explanation');
-    press('o');
-    await wait(`!${sectionOne}.querySelector('[data-since-review-interdiff]')`, 'o shows the whole hunk again');
     // The explanation's diff shows only what changed, as Changes does.
     await js(`${sectionOne}.querySelector('[data-since-review-only]').click()`);
     await wait(`${sectionOne}.querySelector('[data-since-review-interdiff]')?.dataset.sinceReviewInterdiffRows==='context,removed,added,context'`, 'only what changed in the explanation');
@@ -213,6 +203,12 @@ void app.whenReady().then(async () => {
     await returnTo('&sr-many');
     await wait(`!!${card}.querySelector('[data-since-review-overall]') && !!${card}.querySelector('[data-since-review-uncovered]') && !!${card}.querySelector('[data-since-review-reverted]')`, 'the overall line and the lists');
     assert.ok(await js<boolean>(`!!${card}.querySelector('[data-since-review-uncovered-file="src/transport/reconnect-policy.ts"]')`), 'an added file in no section');
+    // Changes: an added file has nothing to show "only" of, so it has no switch; a changed one has.
+    await clickControl(win.webContents, 'changes');
+    const added = "document.querySelector('.commit-stream-row[data-file=\"src/transport/reconnect-policy.ts\"]')";
+    await wait(`${filter}?.getAttribute('aria-pressed')==='true' && !!${added}?.querySelector('diffs-container') && !!${changes}?.querySelector('[data-since-review-only]')`, 'the added file under the filter');
+    assert.equal(await js(`${added}.querySelectorAll('[data-since-review-only]').length`), 0, 'no Only what changed on an added file');
+    await openExplanation();
     // Tab goes from one changed section to the next; Enter on one jumps to it.
     await js(`${card}.querySelector('[data-since-review-section="1"]').focus()`);
     press('Tab');
@@ -220,11 +216,19 @@ void app.whenReady().then(async () => {
     press('Return');
     await waitSettled(win.webContents, 'explanation-navigation');
     await wait(reading(2), 'Enter jumps to it');
-    // Changes: an added file has nothing to show "only" of, so it has no switch.
-    await clickControl(win.webContents, 'changes');
-    const added = "document.querySelector('.commit-stream-row[data-file=\"src/transport/reconnect-policy.ts\"]')";
-    await wait(`!!${added}?.querySelector('diffs-container')`, 'the added file');
-    assert.equal(await js(`${added}.querySelectorAll('[data-since-review-only]').length`), 0, 'no Only what changed on an added file');
+    // Shift+N goes back to the changed section before; o, in it, shows only what changed, as the button does, and
+    // again the whole hunk. Reading the changes does not take the folds or the switch away while return mode holds.
+    await js('document.activeElement?.blur()');
+    press('N', ['shift']);
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await wait(reading(1), 'Shift+N to the changed section before');
+    press('o');
+    await wait(`!!${sectionOne}.querySelector('[data-since-review-interdiff] diffs-container')`, 'o shows only what changed in the explanation');
+    press('o');
+    await wait(`!${sectionOne}.querySelector('[data-since-review-interdiff]')`, 'o shows the whole hunk again');
+    press('n');
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await wait(reading(2), 'n to the next changed section');
 
     step('behind');
     // ── The explanation is older than the changes: one note, and Update explanation on the card alone ──

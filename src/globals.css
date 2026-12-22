@@ -9398,7 +9398,6 @@ button.schema-row-button:hover { background:var(--accent); }
 .since-review-section-index { min-width:2ch;color:var(--muted-foreground);font-variant-numeric:tabular-nums;font-weight:400; }
 .since-review-summary, .since-review-facts { margin:0;padding-left:calc(2ch + 8px); }
 .since-review-summary { line-height:1.5;color:var(--foreground); }
-.since-review-summary:empty { display:none; }
 .since-review-summary:is([data-since-review-summary=loading], [data-since-review-summary=failed]) { color:var(--muted-foreground);font-size:var(--type-caption); }
 .since-review-summary code { font-size:.92em; }
 .since-review-retry { position:relative;z-index:1;padding:0 2px;border:0;background:none;color:var(--foreground);font:inherit;text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px;cursor:pointer;border-radius:var(--radius-sm); }
