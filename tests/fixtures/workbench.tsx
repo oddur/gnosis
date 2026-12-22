@@ -1811,15 +1811,17 @@ if (new URLSearchParams(location.search).has('since-review')) {
   const many = crit.has('sr-many');
   // With &sr-many, two more files. src/transport/retry-budget.ts is new in the PR, and was edited after the review: its
   // comparison removes a line, so Only what changed has rows of its own. src/format.ts only re-indents a line, a
-  // quiet change Diff appearance can hide, and that line was re-indented again after the review.
+  // quiet change Diff appearance can hide, and changes one value; the re-indented line changed again after the review.
   const manyExtraFiles = [
     { path: 'src/transport/retry-budget.ts', status: 'added' as const, additions: 3, deletions: 0, changeId: 'since-budget', patch: '@@ -0,0 +1,3 @@\n+export const budget = 10;\n+export const refill = 2;\n+export const floor = 1;' },
-    { path: 'src/format.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'since-format', patch: '@@ -1,3 +1,3 @@\n const a = 1;\n-const  b = 2;\n+const b = 2;\n const c = 3;' },
+    { path: 'src/format.ts', status: 'modified' as const, additions: 2, deletions: 2, changeId: 'since-format', patch: `@@ -1,3 +1,3 @@\n const a = 1;\n-const  b = 2;\n+const b = 2;\n const c = 3;\n@@ -10,3 +10,3 @@\n const j = 10;\n-const k = 11;\n+const k = 110;\n const l = 12;` },
   ];
   const text = (content: string) => ({ kind: 'text' as const, content });
+  // src/format.ts: twelve lines; the PR re-indents line 2 (a quiet change) and changes line 11.
+  const formatLines = 'abcdefghijkl'.split('').map((name, i) => (name === 'b' ? 'const  b = 2;' : `const ${name} = ${i + 1};`));
   const manyExtraContents: Partial<Record<string, { before: { kind: 'absent' } | ReturnType<typeof text>; after: ReturnType<typeof text> }>> = {
     'src/transport/retry-budget.ts': { before: { kind: 'absent' }, after: text('export const budget = 10;\nexport const refill = 2;\nexport const floor = 1;') },
-    'src/format.ts': { before: text('const a = 1;\nconst  b = 2;\nconst c = 3;'), after: text('const a = 1;\nconst b = 2;\nconst c = 3;') },
+    'src/format.ts': { before: text(formatLines.join('\n')), after: text(formatLines.join('\n').replace('const  b = 2;', 'const b = 2;').replace('const k = 11;', 'const k = 110;')) },
   };
   const manyExtraComparison = [
     { path: 'src/transport/retry-budget.ts', status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -1,3 +1,3 @@\n export const budget = 10;\n-export const refill = 5;\n+export const refill = 2;\n export const floor = 1;' },

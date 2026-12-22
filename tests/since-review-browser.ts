@@ -241,9 +241,11 @@ void app.whenReady().then(async () => {
     // A hunk Diff appearance hides as a quiet change has no switch: o goes to a real one.
     const format = "document.querySelector('.commit-stream-row[data-file=\"src/format.ts\"]')";
     await openFile('format.ts');
-    // Hidden or shown, whichever Diff appearance starts with: hidden, it has no switch; shown, it has one. w turns it.
-    const hidden = `!!${format}?.querySelector('[data-noise-bar]') && !${format}.querySelector('[data-since-review-only]')`;
-    const shown = `!!${format}?.querySelector('[data-since-review-only]') && !${format}.querySelector('[data-noise-bar]')`;
+    // Its re-indented hunk, hidden or shown, whichever Diff appearance starts with: hidden as a quiet change, it has no
+    // switch; shown, it has one. w turns it.
+    const quiet = "[data-noise-bar]:not([data-since-review-fold]), [data-noise-file]";
+    const hidden = `!!${format}?.querySelector(${JSON.stringify(quiet)}) && !${format}.querySelector('[data-since-review-only]')`;
+    const shown = `!!${format}?.querySelector('[data-since-review-only]') && !${format}.querySelector(${JSON.stringify(quiet)})`;
     await wait(`(${hidden}) || (${shown})`, 'the re-indented file, hidden or with its switch');
     const startedHidden = await js<boolean>(hidden);
     await js('document.activeElement?.blur()');
