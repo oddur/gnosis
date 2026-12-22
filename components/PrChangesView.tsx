@@ -2260,24 +2260,23 @@ export function PrChangesView({
           />
         )}
         <div className="changes-diff-pane" ref={setSourcePane}>
+          {/* What "Changed since your review" hides, above the files and outside their scroll: it shows as the view opens. */}
+          {changedSince && !commit && (
+            <p className="since-review-filter-note" role="status" data-since-review-filter-note="">
+              {counted.length.toLocaleString()} of {entries.length.toLocaleString()} {entries.length === 1 ? 'file' : 'files'} changed {sincePhrase}
+              <span aria-hidden="true"> · </span>
+              <button type="button" data-since-review-show-all="" onClick={() => setSinceChosen(false)}>
+                Show all files
+              </button>
+            </p>
+          )}
           {snapshots.length > 0 || commit ? (
             <DiffWorkerPool theme={diffThemeName(prefs.codeTheme)} lineDiffType={appearance.inline}>
             <CommitDiffStream
               ref={stream}
               files={streamFiles}
               singleFile={desk?.single}
-              header={
-                commit?.header ??
-                (changedSince ? (
-                  <p className="since-review-filter-note" role="status" data-since-review-filter-note="">
-                    {counted.length.toLocaleString()} of {entries.length.toLocaleString()} {entries.length === 1 ? 'file' : 'files'} changed {sincePhrase}
-                    <span aria-hidden="true"> · </span>
-                    <button type="button" data-since-review-show-all="" onClick={() => setSinceChosen(false)}>
-                      Show all files
-                    </button>
-                  </p>
-                ) : undefined)
-              }
+              header={commit?.header}
               selected={entry?.key ?? ''}
               initialPosition={{ key: position.selected || (commit ? '' : entry?.key) || '', offset: position.scroll[activeKey] ?? 0 }}
               onPosition={(key, offset) => {

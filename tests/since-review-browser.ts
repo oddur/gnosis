@@ -51,7 +51,9 @@ void app.whenReady().then(async () => {
         await clickControl(win.webContents, 'queue');
         await wait(`!(${page})`, 'the queue');
       }
-      const rowButton = `[...document.querySelectorAll('.queue-row-main')].find(b=>b.checkVisibility() && b.textContent.includes(${JSON.stringify(row)}))`;
+      // The row the queue shows, else the one a collapsed queue keeps (it opens the same drawer).
+      const rows = `[...document.querySelectorAll('.queue-row-main')].filter(b=>b.textContent.includes(${JSON.stringify(row)}))`;
+      const rowButton = `(${rows}.find(b=>b.checkVisibility()) ?? ${rows}[0])`;
       await wait(`!!${rowButton}`, 'the row');
       await js(`${rowButton}.click()`);
       // The row opens its drawer, or, once the PR was opened before in this window, the PR itself.

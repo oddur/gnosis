@@ -9413,7 +9413,7 @@ button.schema-row-button:hover { background:var(--accent); }
    narrow, and on, it takes the accent, as a pressed filter does. The line above the files says what it hides. */
 .changes-toolbar [data-slot=button].since-review-filter[aria-pressed=true] { color:var(--accent-foreground);background:var(--accent); }
 .changes-toolbar [data-slot=button].since-review-filter[aria-pressed=true]:hover { color:var(--accent-foreground);background:color-mix(in oklab, var(--accent) 85%, var(--accent-foreground)); }
-.since-review-filter-note { margin:0;padding:8px 16px;font-size:var(--type-caption);color:var(--muted-foreground);font-variant-numeric:tabular-nums;border-bottom:1px solid var(--border);background:var(--background); }
+.since-review-filter-note { flex:none;margin:0;padding:6px 16px;font-size:var(--type-caption);color:var(--muted-foreground);font-variant-numeric:tabular-nums;border-bottom:1px solid var(--border);background:var(--background); }
 .since-review-filter-note button { padding:0 2px;border:0;background:none;color:var(--foreground);font:inherit;text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px;cursor:pointer;border-radius:var(--radius-sm); }
 .since-review-filter-note button:hover { text-decoration-color:currentColor; }
 .since-review-filter-note button:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
