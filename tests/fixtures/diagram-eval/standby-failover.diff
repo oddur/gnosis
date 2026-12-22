@@ -1,0 +1,177 @@
+diff --git a/src/registry/cluster-registry-client.ts b/src/registry/cluster-registry-client.ts
+--- a/src/registry/cluster-registry-client.ts
++++ b/src/registry/cluster-registry-client.ts
+@@ -4,6 +4,15 @@
+   nodeId: string;
+   address: string;
+   zone: string;
++}
++
++/** What the registry knows about the cluster's leader right now. */
++export interface ClusterStatus {
++  leaderId: string | null;
++  /** When the leader's lease runs out, in ms since the epoch. */
++  leaseExpiresAt: number;
++  /** Bumped by the registry every time the leader changes. */
++  term: number;
+ }
+ 
+ /** The cluster registry's HTTP API, as this node sees it. */
+@@ -18,4 +27,10 @@
+   async register(clusterId: string, node: NodeInfo): Promise<void> {
+     await this.http.put(`${this.baseUrl}/clusters/${clusterId}/nodes/${node.nodeId}`, node);
+   }
++
++  /** One read of the leader and its lease. The standby watcher calls it on every poll. */
++  async fetchStatus(clusterId: string): Promise<ClusterStatus> {
++    const response = await this.http.get(`${this.baseUrl}/clusters/${clusterId}/status`);
++    return response.json() as Promise<ClusterStatus>;
++  }
+ }
+diff --git a/src/failover/failover-queue.ts b/src/failover/failover-queue.ts
+new file mode 100644
+--- /dev/null
++++ b/src/failover/failover-queue.ts
+@@ -0,0 +1,27 @@
++export interface FailoverTicket {
++  ticket: string;
++  nodeId: string;
++  requestedAt: number;
++}
++
++/** Failover requests an operator made, waiting for the standby watcher to act on them. */
++export class FailoverQueue {
++  private readonly pending: FailoverTicket[] = [];
++  private nextId = 1;
++
++  enqueue(nodeId: string, now = Date.now()): FailoverTicket {
++    const entry = { ticket: `fo-${this.nextId++}`, nodeId, requestedAt: now };
++    this.pending.push(entry);
++    return entry;
++  }
++
++  /** The oldest request for this node, without taking it. */
++  peek(nodeId: string): FailoverTicket | undefined {
++    return this.pending.find((entry) => entry.nodeId === nodeId);
++  }
++
++  complete(ticket: string): void {
++    const at = this.pending.findIndex((entry) => entry.ticket === ticket);
++    if (at >= 0) this.pending.splice(at, 1);
++  }
++}
+diff --git a/src/failover/failover-controller.ts b/src/failover/failover-controller.ts
+new file mode 100644
+--- /dev/null
++++ b/src/failover/failover-controller.ts
+@@ -0,0 +1,19 @@
++import type { FailoverQueue } from './failover-queue';
++
++export interface FailoverResponse {
++  status: 'accepted';
++  ticket: string;
++}
++
++/**
++ * The operator's "fail over to this node" request. It only records the request and answers at once: the standby
++ * watcher on that node notices it on its next poll and does the promotion later.
++ */
++export function createFailoverController(queue: FailoverQueue) {
++  return {
++    requestFailover(nodeId: string): FailoverResponse {
++      const { ticket } = queue.enqueue(nodeId);
++      return { status: 'accepted', ticket };
++    },
++  };
++}
+diff --git a/src/failover/wake-reason.ts b/src/failover/wake-reason.ts
+new file mode 100644
+--- /dev/null
++++ b/src/failover/wake-reason.ts
+@@ -0,0 +1,20 @@
++import type { ClusterStatus } from '../registry/cluster-registry-client';
++import type { FailoverTicket } from './failover-queue';
++
++export type WakeReason = 'none' | 'leader-lost' | 'failover-requested' | 'shutdown';
++
++/**
++ * Why the standby watcher should stop polling and act, from one registry status. Shutdown wins, then an operator's
++ * request, then a leader whose lease ran out. Anything else means keep polling.
++ */
++export function wakeReason(
++  status: ClusterStatus,
++  request: FailoverTicket | undefined,
++  stopping: boolean,
++  now = Date.now()
++): WakeReason {
++  if (stopping) return 'shutdown';
++  if (request) return 'failover-requested';
++  if (status.leaderId === null || status.leaseExpiresAt <= now) return 'leader-lost';
++  return 'none';
++}
+diff --git a/src/failover/standby-watcher.ts b/src/failover/standby-watcher.ts
+new file mode 100644
+--- /dev/null
++++ b/src/failover/standby-watcher.ts
+@@ -0,0 +1,61 @@
++import type { ClusterRegistryClient } from '../registry/cluster-registry-client';
++import type { LeaderLock } from '../locks/leader-lock';
++import type { RoleStore } from '../storage/role-store';
++import type { FailoverQueue } from './failover-queue';
++import { wakeReason, type WakeReason } from './wake-reason';
++
++export interface StandbyWatcherOptions {
++  clusterId: string;
++  nodeId: string;
++  /** How long to sleep between registry polls. */
++  pollMs: number;
++}
++
++const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
++
++/**
++ * Runs on a standby node. It polls the cluster registry's status until it has a reason to wake: the leader's lease
++ * ran out, an operator asked for a failover to this node, or the node is shutting down.
++ */
++export class StandbyWatcher {
++  private stopping = false;
++
++  constructor(
++    private readonly registry: ClusterRegistryClient,
++    private readonly queue: FailoverQueue,
++    private readonly lock: LeaderLock,
++    private readonly roles: RoleStore,
++    private readonly options: StandbyWatcherOptions
++  ) {}
++
++  stop() {
++    this.stopping = true;
++  }
++
++  /** Polls until a wake reason, acts on it, and returns the reason. */
++  async run(): Promise<WakeReason> {
++    for (;;) {
++      const status = await this.registry.fetchStatus(this.options.clusterId);
++      const request = this.queue.peek(this.options.nodeId);
++      const reason = wakeReason(status, request, this.stopping);
++      if (reason === 'none') {
++        await sleep(this.options.pollMs);
++        continue;
++      }
++      if (reason === 'shutdown') return reason;
++      await this.promote(status.term);
++      if (request) this.queue.complete(request.ticket);
++      return reason;
++    }
++  }
++
++  /** Takes the leader lock, records this node as leader for the next term, then lets the lock go. */
++  private async promote(term: number) {
++    const handle = await this.lock.acquire(this.options.clusterId);
++    try {
++      await this.roles.saveRole(this.options.nodeId, { role: 'leader', term: term + 1 });
++    } finally {
++      await this.lock.release(handle);
++    }
++  }
++}

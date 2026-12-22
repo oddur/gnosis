@@ -1,0 +1,216 @@
+name: Suite
+
+# One browser suite, on demand, on any ref: to iterate on a failing suite without a full Checks run or the full-ci label.
+#
+#   gh workflow run suite.yml -f ref=<branch or SHA> -f suite=<suite> -f os=ubuntu
+#   gh workflow run suite.yml -f ref=my-branch -f suite=diff-gaps -f os=all -f repeat=3
+#
+# `suite` is a key from `node scripts/run-browser-suites.mjs --list` (a scripts/test-workbench.mjs flag with or without
+# its `--`, `explainer`, or `default` for the flagless workbench suite). The setup matches the browser jobs in
+# checks.yml. Each run of the suite is one try (--no-rerun), so `repeat` tells a flake (some runs fail) from a failure
+# (every run fails). See "Run one suite" in docs/continuous-integration.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit SHA to test
+        required: true
+        type: string
+      suite:
+        description: Suite key, as `node scripts/run-browser-suites.mjs --list` prints it (e.g. diff-gaps)
+        required: true
+        type: string
+      os:
+        description: Runner OS
+        required: true
+        type: choice
+        default: ubuntu
+        options: [ubuntu, windows, macos, all]
+      repeat:
+        description: How many times to run the suite, each run on its own (1 to 5)
+        required: false
+        type: choice
+        default: '1'
+        options: ['1', '2', '3', '4', '5']
+      screenshots:
+        description: Take screenshots (GNOSIS_SCREENSHOTS=1) and upload them, also when the suite passes
+        required: false
+        type: boolean
+        default: false
+
+run-name: Suite ${{ inputs.suite }} on ${{ inputs.os }} at ${{ inputs.ref }}${{ inputs.repeat != '1' && format(' x{0}', inputs.repeat) || '' }}
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    # A wrong suite name fails here, in seconds on Linux, before any macOS or Windows runner is taken.
+    name: Validate suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suite: ${{ steps.suite.outputs.suite }}
+      os: ${{ steps.suite.outputs.os }}
+      # The commit validated here is the one every suite job tests, even if the branch moves on meanwhile.
+      sha: ${{ steps.suite.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - id: suite
+        env:
+          SUITE: ${{ inputs.suite }}
+          OS: ${{ inputs.os }}
+          REF: ${{ inputs.ref }}
+          REPEAT: ${{ inputs.repeat }}
+        run: |
+          set +e
+          # A ref from before --suite existed would ignore the option and run every suite.
+          if ! grep -q "argument('--suite')" scripts/run-browser-suites.mjs; then
+            echo "::error title=Ref too old::scripts/run-browser-suites.mjs at this ref has no --suite option. Update the branch from main."
+            exit 1
+          fi
+          if ! listed=$(node scripts/run-browser-suites.mjs --suite "$SUITE" --list 2>&1); then
+            echo "::error title=Unknown suite::$(printf '%s' "$listed" | head -c 3000)"
+            exit 1
+          fi
+          key=$(printf '%s\n' "$listed" | awk 'NF { print $2; exit }')
+          echo "Suite: $key (measured on Linux: $(printf '%s\n' "$listed" | awk 'NF { print $1; exit }'))"
+          case "$OS" in
+            all) os='["ubuntu-latest","windows-latest","macos-latest"]' ;;
+            *) os="[\"$OS-latest\"]" ;;
+          esac
+          printf 'suite=%s\nos=%s\nsha=%s\n' "$key" "$os" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Testing \`$key\` on $OS at \`$REF\` ($(git rev-parse --short HEAD)), $REPEAT run(s)." >> "$GITHUB_STEP_SUMMARY"
+
+  suite:
+    name: ${{ needs.validate.outputs.suite }} (${{ matrix.os }})
+    needs: validate
+    runs-on: ${{ matrix.os }}
+    # One group per ref, suite (its normalized key) and OS: a new dispatch of the same suite on the same ref and OS
+    # replaces the one in progress. The `suite-` prefix keeps it apart from the Checks groups, so it never cancels a
+    # Checks run, and a Checks run never cancels it.
+    concurrency:
+      group: suite-${{ inputs.ref }}-${{ needs.validate.outputs.suite }}-${{ matrix.os }}
+      cancel-in-progress: true
+    # The browser jobs' 35 minutes, and 16 more (the longest suite's ceiling, 15.5 minutes) per extra run.
+    timeout-minutes: ${{ fromJSON('{"1":35,"2":51,"3":67,"4":83,"5":99}')[inputs.repeat] }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.validate.outputs.os) }}
+    steps:
+      # The same setup as the Browser jobs in checks.yml.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Cache Electron
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      # Mergiraf's host (codeberg.org) is not reliable enough to download from on every job.
+      # prepare:mergiraf skips the download when this folder already holds the manifest's version.
+      - name: Cache Mergiraf
+        uses: actions/cache@v4
+        with:
+          path: resources/mergiraf/runtime
+          key: mergiraf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/mergiraf/manifest.json') }}
+      - run: npm ci
+      - run: npm run prepare:mergiraf
+      - name: Configure Electron sandbox
+        if: runner.os == 'Linux'
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - name: Run ${{ needs.validate.outputs.suite }}
+        shell: bash
+        env:
+          SUITE: ${{ needs.validate.outputs.suite }}
+          REPEAT: ${{ inputs.repeat }}
+          # As in checks.yml: shared runners are about twice as slow as a quiet machine (tests/perf-budget.ts), and
+          # hosted macOS runners vary more.
+          GNOSIS_PERF_BUDGET_SCALE: ${{ runner.os == 'macOS' && '3' || '2' }}
+          GNOSIS_SCREENSHOTS: ${{ inputs.screenshots && '1' || '' }}
+          GNOSIS_SCREENSHOT_DIR: ${{ inputs.screenshots && format('{0}/suite-artifacts/screenshots', runner.temp) || '' }}
+          ARTIFACTS: ${{ runner.temp }}/suite-artifacts
+          # Suites that write to the system temp folder write here, so a failure can upload it.
+          SUITE_TMP: ${{ runner.temp }}/suite-tmp
+        run: |
+          set +e
+          mkdir -p "$ARTIFACTS" "$SUITE_TMP"
+          [ -n "$GNOSIS_SCREENSHOT_DIR" ] || unset GNOSIS_SCREENSHOT_DIR
+          [ -n "$GNOSIS_SCREENSHOTS" ] || unset GNOSIS_SCREENSHOTS
+          export TMPDIR="$SUITE_TMP" TEMP="$SUITE_TMP" TMP="$SUITE_TMP"
+          case "$RUNNER_OS" in
+            Linux) weights=scripts/browser-suite-durations.json; run=(xvfb-run -a node) ;;
+            macOS) weights=scripts/browser-suite-durations-macos.json; run=(node) ;;
+            *) weights=scripts/browser-suite-durations-windows.json; run=(node) ;;
+          esac
+          failed=0
+          {
+            echo "### \`$SUITE\` on $RUNNER_OS"
+            echo
+            echo '| Run | Result | Seconds |'
+            echo '| --- | --- | --- |'
+          } >> "$GITHUB_STEP_SUMMARY"
+          for i in $(seq 1 "$REPEAT"); do
+            echo "::group::Run $i of $REPEAT"
+            start=$SECONDS
+            # --no-rerun: each run is one try, so the runs count flakes.
+            "${run[@]}" scripts/run-browser-suites.mjs --suite "$SUITE" --no-rerun --weights "$weights" 2>&1 |
+              tee "$ARTIFACTS/run-$i.log"
+            code=${PIPESTATUS[0]}
+            seconds=$((SECONDS - start))
+            echo "::endgroup::"
+            if [ "$code" = 0 ]; then
+              echo "Run $i of $REPEAT: passed (${seconds}s)"
+              echo "| $i | passed | $seconds |" >> "$GITHUB_STEP_SUMMARY"
+            else
+              failed=$((failed + 1))
+              echo "::error title=$SUITE failed::Run $i of $REPEAT failed on $RUNNER_OS (${seconds}s). Log: run-$i.log in the artifact."
+              echo "| $i | **failed** | $seconds |" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          if [ "$failed" = 0 ]; then verdict="passed all $REPEAT run(s)"
+          elif [ "$failed" = "$REPEAT" ]; then verdict="failed all $REPEAT run(s)"
+          else verdict="failed $failed of $REPEAT runs: a flake"
+          fi
+          echo "$SUITE on $RUNNER_OS $verdict."
+          printf '\n%s on %s %s.\n' "$SUITE" "$RUNNER_OS" "$verdict" >> "$GITHUB_STEP_SUMMARY"
+          [ "$failed" = 0 ]
+      # On a failure or a cancel (a timeout too), and whenever screenshots were asked for.
+      - name: Collect screenshots and dumps
+        if: failure() || cancelled() || inputs.screenshots
+        shell: bash
+        env:
+          ARTIFACTS: ${{ runner.temp }}/suite-artifacts
+          SUITE_TMP: ${{ runner.temp }}/suite-tmp
+        run: |
+          mkdir -p "$ARTIFACTS"
+          # Suites that don't read GNOSIS_SCREENSHOT_DIR write to .impeccable/review/<suite>/ or the temp folder.
+          [ -d .impeccable/review ] && cp -R .impeccable/review "$ARTIFACTS/impeccable-review"
+          if [ -d "$SUITE_TMP" ]; then
+            (cd "$SUITE_TMP" && find . -type f \( -name '*.png' -o -name '*.json' -o -name '*.txt' -o -name '*.log' -o -name '*.html' -o -name '*.heapsnapshot' \) \
+              -not -path '*/profile/*' -size -50M -print0 |
+              while IFS= read -r -d '' file; do mkdir -p "$ARTIFACTS/tmp/$(dirname "$file")" && cp "$file" "$ARTIFACTS/tmp/$file"; done)
+          fi
+          # sed reads to the end, so find never gets SIGPIPE (head would stop early and fail the step under pipefail).
+          find "$ARTIFACTS" -type f | sed -n '1,200p'
+      - name: Upload screenshots and dumps
+        if: failure() || cancelled() || inputs.screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: suite-${{ needs.validate.outputs.suite }}-${{ runner.os }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/suite-artifacts
+          if-no-files-found: ignore
+          retention-days: 7

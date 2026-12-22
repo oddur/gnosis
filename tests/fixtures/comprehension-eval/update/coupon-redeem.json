@@ -1,0 +1,72 @@
+{
+  "id": "coupon-redeem",
+  "change": "api",
+  "push": "new-file",
+  "diffPath": "diffs/coupon-redeem.head2.diff",
+  "previousDiffPath": "diffs/coupon-redeem.head1.diff",
+  "title": "Coupon redemption: expiry, single use and code format",
+  "description": "POST /coupons/redeem now refuses expired coupons and coupons another order has used, and checks the code's format before looking it up. MarkRedeemed only updates a coupon that is not yet redeemed, so two orders racing for one coupon cannot both get it.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "Redeem now answers 410 Gone (\"coupon expired\") once a coupon's ExpiresAt has passed and 409 Conflict (\"coupon already used\") when MarkRedeemed returns ErrAlreadyRedeemed. parseRedeemRequest calls ValidateCode, so a code that is not 8 characters of A-Z or 0-9 gets 400 before any lookup. MarkRedeemed's UPDATE only matches while redeemed_at IS NULL.",
+      "keyFacts": [
+        ["ValidateCode", "format"],
+        ["409", "ErrAlreadyRedeemed"],
+        ["410", "expired"]
+      ]
+    },
+    {
+      "id": "short-code",
+      "kind": "edge",
+      "question": "What does POST /coupons/redeem answer for the code \" save10 \"?",
+      "expected": "400 \"bad request body\": parseRedeemRequest trims and upper-cases it to SAVE10, which has 6 characters, so ValidateCode returns ErrBadCodeFormat and the store is never asked.",
+      "keyFacts": [
+        ["400", "StatusBadRequest", "bad request body"],
+        ["ValidateCode", "ErrBadCodeFormat"]
+      ],
+      "wrongFacts": ["\\b404\\b", "\\bunknown coupon\\b"]
+    },
+    {
+      "id": "where-format",
+      "kind": "where",
+      "question": "Where is the allowed shape of a coupon code defined?",
+      "expected": "In internal/coupons/validate.go: the codeFormat regexp ^[A-Z0-9]{8}$, which ValidateCode checks.",
+      "keyFacts": [["validate.go", "codeFormat", "ValidateCode"]]
+    },
+    {
+      "id": "race",
+      "kind": "before-after",
+      "question": "Two orders redeem the same unused coupon at the same moment. What happens before and after this change?",
+      "expected": "Before: both UPDATEs succeed (WHERE id = $1 only), the second overwrites order_id, and both orders get the coupon. After: the UPDATE matches only while redeemed_at IS NULL, so the second call affects 0 rows, MarkRedeemed returns ErrAlreadyRedeemed and that order gets 409 \"coupon already used\".",
+      "keyFacts": [["redeemed_at IS NULL"], ["409", "ErrAlreadyRedeemed", "already used"]]
+    },
+    {
+      "id": "expiry-instant",
+      "kind": "edge",
+      "question": "A coupon's ExpiresAt equals the current time exactly. Can it be redeemed? And a coupon with no ExpiresAt?",
+      "expected": "At the exact instant it is already expired: the check is !h.Now().Before(*coupon.ExpiresAt), so the answer is 410 Gone \"coupon expired\". A coupon whose ExpiresAt is nil never expires.",
+      "keyFacts": [["410", "StatusGone", "expired"]]
+    },
+    {
+      "id": "risk",
+      "kind": "risk",
+      "question": "What should a reviewer watch out for in this change?",
+      "expected": "A badly formed code gets the same 400 \"bad request body\" as malformed JSON, so a client cannot tell them apart. Any existing coupon whose code is not exactly 8 characters of A-Z or 0-9 (such as one with a dash or longer than 8) can no longer be redeemed, because ValidateCode rejects it before the lookup.",
+      "acceptable": ["Existing codes that do not match ^[A-Z0-9]{8}$ become unredeemable."],
+      "keyFacts": [["bad request body", "400", "8"]]
+    },
+    {
+      "id": "old-redeem",
+      "kind": "old-behaviour",
+      "question": "What did Redeem do with an expired or already-used coupon before this change?",
+      "expected": "It redeemed it anyway: there was no expiry check, and MarkRedeemed's UPDATE matched on id alone (WHERE id = $1), so it overwrote redeemed_at and order_id of an already-used coupon and the call succeeded.",
+      "keyFacts": [
+        ["no expiry check", "expiry"],
+        ["WHERE id = $1", "overwrote", "redeemed_at", "order_id"]
+      ]
+    }
+  ]
+}

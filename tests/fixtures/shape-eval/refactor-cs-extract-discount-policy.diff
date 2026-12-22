@@ -1,0 +1,86 @@
+diff --git a/src/Shop.Orders/OrderService.cs b/src/Shop.Orders/OrderService.cs
+index 1f842ee..88ced5b 100644
+--- a/src/Shop.Orders/OrderService.cs
++++ b/src/Shop.Orders/OrderService.cs
+@@ -12,10 +12,12 @@ namespace Shop.Orders;
+ public sealed class OrderService
+ {
+     private readonly IOrderRepository _orders;
++    private readonly DiscountPolicy _discounts;
+     private readonly TimeProvider _clock;
+ 
+-    public OrderService(IOrderRepository orders, TimeProvider clock)
++    public OrderService(IOrderRepository orders, DiscountPolicy discounts, TimeProvider clock)
+     {
+         _orders = orders;
++        _discounts = discounts;
+         _clock = clock;
+     }
+@@ -41,19 +43,7 @@ public sealed class OrderService
+         var subtotal = order.Lines.Sum(line => line.UnitPrice * line.Quantity);
+-        var discount = ComputeDiscount(order, subtotal);
++        var discount = _discounts.For(order, subtotal, _clock.GetUtcNow());
+         order.Total = Math.Max(0m, subtotal - discount);
+         await _orders.SaveAsync(order, cancellationToken);
+         return order;
+     }
+-
+-    private decimal ComputeDiscount(Order order, decimal subtotal)
+-    {
+-        var discount = 0m;
+-        if (order.Customer.IsMember)
+-            discount += subtotal * 0.05m;
+-        if (order.Lines.Sum(line => line.Quantity) >= 10)
+-            discount += 15m;
+-        if (order.CouponCode is { } code && _clock.GetUtcNow().Month == 12 && code == "WINTER")
+-            discount += subtotal * 0.10m;
+-        return Math.Min(discount, subtotal);
+-    }
+ }
+diff --git a/src/Shop.Orders/DiscountPolicy.cs b/src/Shop.Orders/DiscountPolicy.cs
+new file mode 100644
+index 0000000..a85ba51
+--- /dev/null
++++ b/src/Shop.Orders/DiscountPolicy.cs
+@@ -0,0 +1,25 @@
++namespace Shop.Orders;
++
++/// <summary>
++/// The discounts an order gets. Moved out of <see cref="OrderService"/> unchanged, so the rules can be
++/// tested without a repository.
++/// </summary>
++public sealed class DiscountPolicy
++{
++    private const decimal MemberRate = 0.05m;
++    private const int BulkQuantity = 10;
++    private const decimal BulkAmount = 15m;
++    private const decimal WinterRate = 0.10m;
++
++    public decimal For(Order order, decimal subtotal, DateTimeOffset now)
++    {
++        var discount = 0m;
++        if (order.Customer.IsMember)
++            discount += subtotal * MemberRate;
++        if (order.Lines.Sum(line => line.Quantity) >= BulkQuantity)
++            discount += BulkAmount;
++        if (order.CouponCode is { } code && now.Month == 12 && code == "WINTER")
++            discount += subtotal * WinterRate;
++        return Math.Min(discount, subtotal);
++    }
++}
+diff --git a/src/Shop.Api/Program.cs b/src/Shop.Api/Program.cs
+index 387aa40..07bff1c 100644
+--- a/src/Shop.Api/Program.cs
++++ b/src/Shop.Api/Program.cs
+@@ -27,2 +27,3 @@ builder.Services.AddSingleton(TimeProvider.System);
+ builder.Services.AddScoped<IOrderRepository, SqlOrderRepository>();
++builder.Services.AddSingleton<DiscountPolicy>();
+ builder.Services.AddScoped<OrderService>();
+diff --git a/tests/Shop.Orders.Tests/OrderServiceTests.cs b/tests/Shop.Orders.Tests/OrderServiceTests.cs
+index 694c9e0..98f7d1c 100644
+--- a/tests/Shop.Orders.Tests/OrderServiceTests.cs
++++ b/tests/Shop.Orders.Tests/OrderServiceTests.cs
+@@ -18 +18,2 @@ public class OrderServiceTests
+-    private static OrderService CreateService(FakeOrderRepository repo, FakeTimeProvider clock) => new(repo, clock);
++    private static OrderService CreateService(FakeOrderRepository repo, FakeTimeProvider clock) =>
++        new(repo, new DiscountPolicy(), clock);

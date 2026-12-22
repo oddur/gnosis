@@ -1,0 +1,15 @@
+{
+  "prompt": "Origin: actual Gnosis application captured from commit 728c55d by scripts/capture-docs-screenshots.mjs, recipe \"pr-changes-split\" in the light theme, from tests/fixtures/workbench.html?pr-summary (as tests/pr-changes-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 1600px wide with sharp, WebP quality 86. No generated imagery.",
+  "createdAt": "2026-12-16T00:00:30.690Z",
+  "commit": "728c55dc9d26129d56f12b06ce8136daf14fa348",
+  "recipe": "pr-changes-split",
+  "theme": "light",
+  "fixture": "tests/fixtures/workbench.html?pr-summary",
+  "viewport": {
+    "width": 1600,
+    "height": 960
+  },
+  "deviceScaleFactor": 2,
+  "width": 1600,
+  "source": "synthetic fixture data, actual Gnosis UI"
+}

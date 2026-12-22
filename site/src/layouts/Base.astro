@@ -1,0 +1,94 @@
+---
+import '../styles/global.css';
+import Header from '../components/Header.astro';
+import Footer from '../components/Footer.astro';
+interface Props {
+  title: string;
+  description?: string;
+  /** An MP4 for og:video, with its size. Link previews that play video show it beside og:image. */
+  video?: { url: string; width: number; height: number };
+}
+const {
+  title,
+  video,
+  description = 'Gnosis is a free, open-source desktop app for GitHub code review on macOS, Windows and Linux. It shows the PRs that need you, explains each change with your own Claude Code or Codex, and shares explanations as encrypted links.',
+} = Astro.props;
+const canonical = new URL(Astro.url.pathname, 'https://gnosis.to');
+const ogImageAlt =
+  'Gnosis: open-source desktop app for GitHub code review. Beside the title, the Brief of a PR explanation in the app.';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content={description} />
+    <script is:inline>
+      // Apply an explicit choice before CSS paints. Missing or inaccessible storage follows the OS.
+      try {
+        const savedTheme = localStorage.getItem('gnosis-theme');
+        if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
+      } catch {}
+    </script>
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" data-scheme="dark" media="(prefers-color-scheme: dark)" content="#1a1a1c" />
+    <meta name="theme-color" data-scheme="light" media="(prefers-color-scheme: light)" content="#fdfdfd" />
+    <link rel="canonical" href={canonical} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:site_name" content="Gnosis" />
+    <meta property="og:image" content="https://gnosis.to/og-card.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={ogImageAlt} />
+    {video && (
+      <>
+        <meta property="og:video" content={video.url} />
+        <meta property="og:video:secure_url" content={video.url} />
+        <meta property="og:video:type" content="video/mp4" />
+        <meta property="og:video:width" content={String(video.width)} />
+        <meta property="og:video:height" content={String(video.height)} />
+      </>
+    )}
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://gnosis.to/og-card.png" />
+    <meta name="twitter:image:alt" content={ogImageAlt} />
+    <link rel="icon" href="/favicon.ico?v=brackets" sizes="16x16 32x32 48x48" />
+    <link rel="icon" href="/favicon.svg?v=brackets" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <link rel="preload" as="font" href="/fonts/onest-latin.woff2" type="font/woff2" crossorigin />
+    <title>{title}</title>
+    <script is:inline>
+      // The visitor's system, for the download buttons (components/DownloadChoice.astro): mac, windows, linux or other.
+      // Phones, tablets and Chrome OS are "other", which offers every system.
+      (function () {
+        var n = navigator;
+        var platform = ((n.userAgentData && n.userAgentData.platform) || n.platform || '') + ' ' + (n.userAgent || '');
+        var os = 'other';
+        if (/android|iphone|ipad|ipod|cros/i.test(platform)) os = 'other';
+        else if (/mac/i.test(platform)) os = n.maxTouchPoints > 1 ? 'other' : 'mac';
+        else if (/win/i.test(platform)) os = 'windows';
+        else if (/linux/i.test(platform)) os = 'linux';
+        document.documentElement.dataset.platform = os;
+      })();
+    </script>
+    <script>
+      import { init, trackEvent } from '@aptabase/web';
+      init('A-EU-1996018704');
+      trackEvent('pageview', { path: location.pathname });
+    </script>
+  </head>
+  <body>
+    <a href="#main" class="skip-link">
+      Skip to content
+    </a>
+    <Header />
+    <slot />
+    <Footer />
+  </body>
+</html>

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">
+<title>Gnosis</title>
+<style>@media (prefers-reduced-motion:no-preference){
+@keyframes gnosis-focus-light-gaze{
+0%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+14.0625%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+21.875%{transform:translate(-6px,-2px) rotate(0deg) scale(1,1);opacity:1}
+33.125%{transform:translate(-6px,-2px) rotate(0deg) scale(1,1);opacity:1}
+43.75%{transform:translate(6px,2px) rotate(0deg) scale(1,1);opacity:1}
+58.75%{transform:translate(6px,2px) rotate(0deg) scale(1,1);opacity:1}
+66.5625%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+}
+.gnosis-focus-light-gaze{transform-origin:0 0;animation:gnosis-focus-light-gaze 3.2s cubic-bezier(.333333,0,.666667,1) infinite both}
+@keyframes gnosis-focus-light-blink{
+0%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+72.1875%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+75.9375%{transform:translate(0px,0px) rotate(0deg) scale(1.02,0.08);opacity:1}
+81.5625%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+}
+.gnosis-focus-light-blink{transform-origin:0 0;animation:gnosis-focus-light-blink 3.2s cubic-bezier(.333333,0,.666667,1) infinite both}
+}</style>
+<g fill="#284eaf" transform="translate(100 100) scale(1)"><g class="gnosis-focus-light-blink"><path d="M-80 0L-39 -41Q-16 -64 29 -48L-7 -39Q-17 -36.5 -25 -28.5L-53.5 0L-25 28.5L-40 40Z"/>
+  <path transform="rotate(180)" d="M-80 0L-39 -41Q-16 -64 29 -48L-7 -39Q-17 -36.5 -25 -28.5L-53.5 0L-25 28.5L-40 40Z"/><g class="gnosis-focus-light-gaze"><circle r="26"/></g></g></g>
+</svg>

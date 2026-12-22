@@ -1,0 +1,33 @@
+diff --git a/services/inventory/src/sku.ts b/services/inventory/src/sku.ts
+index 4d5e6f7..8a9b0c1 100644
+--- a/services/inventory/src/sku.ts
++++ b/services/inventory/src/sku.ts
+@@ -5,6 +5,11 @@
+   warehouse: string;
+ }
+ 
++/** Makes a SKU comparable: trims it and upper-cases it. It accepts any string. */
++export function sanitizeSku(raw: string): string {
++  return normalizeWhitespace(raw).toUpperCase();
++}
++
+ export function buildStockQuery(sku: string, warehouse: string): StockQuery {
+-  return { sku, warehouse };
++  return { sku: sanitizeSku(sku), warehouse };
+ }
+diff --git a/services/inventory/test/sku.test.ts b/services/inventory/test/sku.test.ts
+index 4d5e6f7..8a9b0c1 100644
+--- a/services/inventory/test/sku.test.ts
++++ b/services/inventory/test/sku.test.ts
+@@ -1,5 +1,10 @@
+-import { buildStockQuery } from '../src/sku';
++import { buildStockQuery, sanitizeSku } from '../src/sku';
+ 
+ test('keeps the warehouse', () => {
+   expect(buildStockQuery('A-1', 'north').warehouse).toBe('north');
+ });
++
++test('sanitizeSku trims and upper-cases', () => {
++  expect(sanitizeSku('  ab-12 ')).toBe('AB-12');
++  expect(sanitizeSku('not a sku at all')).toBe('NOT A SKU AT ALL');
++});

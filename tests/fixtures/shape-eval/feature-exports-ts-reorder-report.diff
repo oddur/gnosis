@@ -1,0 +1,144 @@
+diff --git a/src/inventory/reorder.ts b/src/inventory/reorder.ts
+new file mode 100644
+index 00000000..e26cf0ca
+--- /dev/null
++++ b/src/inventory/reorder.ts
+@@ -0,0 +1,36 @@
++import type { StockLevel } from './stock';
++
++export interface ReorderLine {
++  sku: string;
++  onHand: number;
++  reorderPoint: number;
++  /** How many to order to get back to the target level, rounded up to whole cases. */
++  quantity: number;
++}
++
++/** Rounds a quantity up to a whole number of cases. A case size below 1 counts as 1. */
++export function roundToCase(quantity: number, caseSize: number): number {
++  const size = Math.max(1, Math.floor(caseSize));
++  return Math.ceil(quantity / size) * size;
++}
++
++/**
++ * The items at or below their reorder point, with the quantity that brings each back to its target level.
++ * Items without a reorder point are skipped. The busiest shortfall comes first.
++ */
++export function reorderSuggestions(levels: readonly StockLevel[]): ReorderLine[] {
++  const lines: ReorderLine[] = [];
++  for (const level of levels) {
++    if (level.reorderPoint === undefined) continue;
++    const onHand = level.onHand - level.reserved;
++    if (onHand > level.reorderPoint) continue;
++    const target = level.targetLevel ?? level.reorderPoint * 2;
++    lines.push({
++      sku: level.sku,
++      onHand,
++      reorderPoint: level.reorderPoint,
++      quantity: roundToCase(target - onHand, level.caseSize ?? 1),
++    });
++  }
++  return lines.sort((a, b) => b.quantity - a.quantity || a.sku.localeCompare(b.sku));
++}
+diff --git a/src/inventory/stock.ts b/src/inventory/stock.ts
+index 60666beb..e9b5dd1c 100644
+--- a/src/inventory/stock.ts
++++ b/src/inventory/stock.ts
+@@ -5,9 +5,16 @@ export interface StockLevel {
+   onHand: number;
+   /** Units held for open orders that have not shipped. */
+   reserved: number;
++  reorderPoint?: number;
++  targetLevel?: number;
++  caseSize?: number;
+ }
+ 
+ export async function loadStockLevels(): Promise<StockLevel[]> {
+-  const rows = await db.query<StockLevel>('SELECT sku, on_hand AS "onHand", reserved FROM stock_levels ORDER BY sku');
++  const rows = await db.query<StockLevel>(
++    `SELECT sku, on_hand AS "onHand", reserved, reorder_point AS "reorderPoint",
++            target_level AS "targetLevel", case_size AS "caseSize"
++       FROM stock_levels ORDER BY sku`
++  );
+   return rows;
+ }
+diff --git a/src/jobs/reorder-report.ts b/src/jobs/reorder-report.ts
+new file mode 100644
+index 00000000..c1718a10
+--- /dev/null
++++ b/src/jobs/reorder-report.ts
+@@ -0,0 +1,20 @@
++import { reorderSuggestions, type ReorderLine } from '../inventory/reorder';
++import { loadStockLevels } from '../inventory/stock';
++import { sendMail } from '../mail';
++
++const RECIPIENT = 'purchasing@example.com';
++
++function formatLines(lines: readonly ReorderLine[]): string {
++  return lines.map((line) => `${line.sku}: ${line.onHand} on hand (reorder at ${line.reorderPoint}), order ${line.quantity}`).join('\n');
++}
++
++/** Mails purchasing the items to reorder. Sends nothing when no item is at its reorder point. */
++export async function sendReorderReport(): Promise<void> {
++  const lines = reorderSuggestions(await loadStockLevels());
++  if (!lines.length) return;
++  await sendMail({
++    to: RECIPIENT,
++    subject: `Reorder suggestions: ${lines.length} ${lines.length === 1 ? 'item' : 'items'}`,
++    text: formatLines(lines),
++  });
++}
+diff --git a/src/jobs/schedule.ts b/src/jobs/schedule.ts
+index a5d56eee..4eb1011f 100644
+--- a/src/jobs/schedule.ts
++++ b/src/jobs/schedule.ts
+@@ -2,10 +2,12 @@ import type { Job } from './job';
+ import { expireReservations } from './expire-reservations';
+ import { syncSupplierCatalog } from './sync-supplier-catalog';
+ import { compactAuditLog } from './compact-audit-log';
++import { sendReorderReport } from './reorder-report';
+ 
+ /** Every scheduled job, with its cron expression in the warehouse's local time. */
+ export const scheduledJobs: Job[] = [
+   { name: 'expire-reservations', cron: '*/15 * * * *', run: expireReservations },
+   { name: 'sync-supplier-catalog', cron: '0 3 * * *', run: syncSupplierCatalog },
+   { name: 'compact-audit-log', cron: '30 4 * * 0', run: compactAuditLog },
++  { name: 'reorder-report', cron: '0 6 * * 1-5', run: sendReorderReport },
+ ];
+diff --git a/test/inventory/reorder.test.ts b/test/inventory/reorder.test.ts
+new file mode 100644
+index 00000000..ebb2d1df
+--- /dev/null
++++ b/test/inventory/reorder.test.ts
+@@ -0,0 +1,31 @@
++import { describe, expect, it } from 'vitest';
++import { reorderSuggestions, roundToCase } from '../../src/inventory/reorder';
++
++const level = (sku: string, onHand: number, extra: Partial<{ reserved: number; reorderPoint: number; targetLevel: number; caseSize: number }> = {}) => ({
++  sku,
++  onHand,
++  reserved: extra.reserved ?? 0,
++  reorderPoint: extra.reorderPoint,
++  targetLevel: extra.targetLevel,
++  caseSize: extra.caseSize,
++});
++
++describe('reorderSuggestions', () => {
++  it('suggests items at or below their reorder point, net of reservations', () => {
++    const lines = reorderSuggestions([
++      level('bolt-m6', 40, { reorderPoint: 50, targetLevel: 200, caseSize: 25 }),
++      level('nut-m6', 60, { reserved: 15, reorderPoint: 45 }),
++      level('washer', 500, { reorderPoint: 100 }),
++      level('spring', 3),
++    ]);
++    expect(lines).toEqual([
++      { sku: 'bolt-m6', onHand: 40, reorderPoint: 50, quantity: 175 },
++      { sku: 'nut-m6', onHand: 45, reorderPoint: 45, quantity: 45 },
++    ]);
++  });
++
++  it('rounds up to whole cases', () => {
++    expect(roundToCase(51, 25)).toBe(75);
++    expect(roundToCase(7, 0)).toBe(7);
++  });
++});

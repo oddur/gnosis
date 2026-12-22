@@ -1,0 +1,91 @@
+{
+  "id": "flag-fallback-chain",
+  "change": "Feature-flag fallback chain",
+  "title": "Roll out the new checkout behind a chain of fallbacks",
+  "description": "The new checkout used to depend on one flag. chooseCheckoutFlow now falls back to the legacy checkout for the kill switch, an unsupported region, subscriptions while their flag is off, and shoppers outside the percentage rollout, and the page logs the reason.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "The PR is one function and its caller; the fallback chain is drawn beside that function.",
+      "diagrams": "none",
+      "alsoAcceptable": [
+        "decision"
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "the checkout fallback chain",
+      "files": [
+        "web/checkout/choose-flow.ts",
+        "web/checkout/page.tsx"
+      ],
+      "why": "Which fallback wins for a shopper depends on the order of four checks.",
+      "diagrams": [
+        {
+          "kind": "decision",
+          "mustInclude": [
+            "chooseCheckoutFlow",
+            "checkout.killSwitch",
+            "SUPPORTED_REGIONS",
+            "checkout.v2Rollout"
+          ],
+          "mustShow": [
+            "the kill switch is checked first and falls back with kill_switch",
+            "an unsupported region falls back before any rollout check",
+            "a subscription cart falls back while checkout.subscriptions is off",
+            "only shoppers inside the rollout bucket get the v2 flow"
+          ],
+          "why": "A fixed chain of flag and eligibility checks with one fallback each is a decision chain, not a simulation.",
+          "decision": {
+            "checks": [
+              [
+                "killSwitch",
+                "kill switch"
+              ],
+              [
+                "SUPPORTED_REGIONS",
+                "region"
+              ],
+              [
+                "hasSubscription",
+                "subscriptions",
+                "subscription"
+              ],
+              [
+                "v2Rollout",
+                "rollout",
+                "bucket"
+              ]
+            ],
+            "outcomes": [
+              [
+                "kill_switch"
+              ],
+              [
+                "region_unsupported"
+              ],
+              [
+                "subscriptions_off"
+              ],
+              [
+                "not_in_rollout"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "rollout flags and buckets",
+      "files": [
+        "web/checkout/flags.ts"
+      ],
+      "why": "A percent reader and a hash read faster as code.",
+      "diagrams": "none",
+      "alsoAcceptable": [
+        "illustration"
+      ]
+    }
+  ]
+}

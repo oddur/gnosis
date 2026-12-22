@@ -1,0 +1,56 @@
+diff --git a/accounts/emails.py b/accounts/emails.py
+index 8646633..5d92daf 100644
+--- a/accounts/emails.py
++++ b/accounts/emails.py
+@@ -12,8 +12,10 @@
+ 
+ 
+ def normalize_email(raw: str) -> str:
+-    """Trims an address typed into a form."""
+-    return raw.strip()
++    """The form accounts store an address in: trimmed, lowercase, and without a +tag in the local part."""
++    local, _, domain = raw.strip().lower().rpartition("@")
++    local = local.split("+", 1)[0]
++    return f"{local}@{domain}"
+ 
+ 
+ def mask_email(email: str) -> str:
+diff --git a/accounts/login.py b/accounts/login.py
+index be046e4..a82248e 100644
+--- a/accounts/login.py
++++ b/accounts/login.py
+@@ -1,3 +1,4 @@
++from .emails import normalize_email
+ from .errors import LoginError
+ from .models import Account
+ from .passwords import check_password
+@@ -6,7 +7,7 @@
+ 
+ def log_in(email: str, password: str):
+     """Starts a session for the account with this email and password."""
+-    account = Account.objects.filter(email=email.strip()).first()
++    account = Account.objects.filter(email=normalize_email(email)).first()
+     if account is None or not check_password(account, password):
+         raise LoginError("Wrong email or password")
+     return start_session(account)
+diff --git a/accounts/signup.py b/accounts/signup.py
+index 4307b1d..6346904 100644
+--- a/accounts/signup.py
++++ b/accounts/signup.py
+@@ -1,4 +1,4 @@
+-from .emails import looks_like_email
++from .emails import looks_like_email, normalize_email
+ from .errors import SignupError
+ from .mail import send_welcome
+ from .models import Account
+@@ -8,7 +8,9 @@
+     """Creates an account from the signup form and sends the welcome email."""
+     if not looks_like_email(form["email"]):
+         raise SignupError("Enter a valid email address")
+-    email = form["email"].strip()
++    email = normalize_email(form["email"])
++    if Account.objects.filter(email=email).exists():
++        raise SignupError("An account with this email already exists")
+     account = Account.objects.create(email=email, name=form["name"].strip())
+     send_welcome(account)
+     return account

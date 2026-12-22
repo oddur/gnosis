@@ -1,0 +1,32 @@
+{
+  "id": "module-split",
+  "change": "A module split or refactor",
+  "title": "Split the notes module into store, search and format",
+  "description": "notes.ts held storage, search and display formatting together. They now live in notes-store, notes-search and notes-format, and notes.ts only re-exports them, so existing imports keep working. The note list imports the parts directly. No behaviour changes.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "The whole PR is a structure change; one before/after map explains it.",
+      "diagrams": [
+        {
+          "kind": "architecture",
+          "acceptableKinds": ["illustration"],
+          "mustInclude": ["notes.ts", "notes-store", "notes-search", "notes-format", "note-list"],
+          "mustShow": [
+            "notes-search and notes-format depend on notes-store, not the reverse",
+            "notes.ts only re-exports",
+            "note-list imports the parts directly"
+          ],
+          "why": "The new module boundaries and the dependency direction are the takeaway; a before/after illustration is also fair."
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "the moved functions",
+      "files": ["src/notes/notes-search.ts", "src/notes/notes-format.ts", "src/notes/notes-store.ts"],
+      "why": "The moved code is unchanged; a second diagram would repeat the overview.",
+      "diagrams": "none"
+    }
+  ]
+}

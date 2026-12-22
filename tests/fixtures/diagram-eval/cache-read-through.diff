@@ -1,0 +1,184 @@
+diff --git a/src/gateway/routes.ts b/src/gateway/routes.ts
+--- a/src/gateway/routes.ts
++++ b/src/gateway/routes.ts
+@@ -1,18 +1,19 @@
+ import type { Router } from './router';
+ import type { RecipeStore } from '../recipes/recipe-store';
++import type { RecipeService } from '../recipes/recipe-service';
+ 
+-export function registerRoutes(router: Router, store: RecipeStore): void {
++export function registerRoutes(router: Router, store: RecipeStore, recipes: RecipeService): void {
+   router.get('/health', async () => ({ status: 200, body: { ok: true } }));
+ 
+   router.get('/recipes/:id', async (request) => {
+-    const recipe = await store.findById(request.params.id);
+-    if (!recipe) return { status: 404, body: { error: 'not found' } };
+-    return { status: 200, body: recipe };
++    const result = await recipes.getRecipe(request.params.id);
++    if (!result) return { status: 404, body: { error: 'not found' } };
++    return { status: 200, headers: { 'x-cache': result.source }, body: result.recipe };
+   });
+ 
+   router.get('/recipes', async (request) => {
+     const tag = request.query.tag;
+-    const recipes = await store.list({ tag });
+-    return { status: 200, body: recipes };
++    const list = await store.list({ tag });
++    return { status: 200, body: list };
+   });
+ }
+diff --git a/src/recipes/recipe-cache.ts b/src/recipes/recipe-cache.ts
+new file mode 100644
+--- /dev/null
++++ b/src/recipes/recipe-cache.ts
+@@ -0,0 +1,47 @@
++import type { Recipe } from './recipe';
++
++export interface RecipeCacheOptions {
++  /** How long an entry stays fresh, in milliseconds. */
++  ttlMs: number;
++  /** The most entries kept; the oldest entry is evicted first. */
++  maxEntries: number;
++  now?: () => number;
++}
++
++interface Entry {
++  recipe: Recipe;
++  expiresAt: number;
++}
++
++/** An in-memory cache of recipes by id, with a fixed time to live. */
++export class RecipeCache {
++  private readonly entries = new Map<string, Entry>();
++  private readonly now: () => number;
++
++  constructor(private readonly options: RecipeCacheOptions) {
++    this.now = options.now ?? Date.now;
++  }
++
++  get(id: string): Recipe | undefined {
++    const entry = this.entries.get(id);
++    if (!entry) return undefined;
++    if (entry.expiresAt <= this.now()) {
++      this.entries.delete(id);
++      return undefined;
++    }
++    return entry.recipe;
++  }
++
++  set(id: string, recipe: Recipe): void {
++    this.entries.delete(id);
++    this.entries.set(id, { recipe, expiresAt: this.now() + this.options.ttlMs });
++    while (this.entries.size > this.options.maxEntries) {
++      const oldest = this.entries.keys().next().value as string;
++      this.entries.delete(oldest);
++    }
++  }
++
++  get size(): number {
++    return this.entries.size;
++  }
++}
+diff --git a/src/recipes/recipe-service.ts b/src/recipes/recipe-service.ts
+new file mode 100644
+--- /dev/null
++++ b/src/recipes/recipe-service.ts
+@@ -0,0 +1,27 @@
++import type { Recipe } from './recipe';
++import type { RecipeCache } from './recipe-cache';
++import type { RecipeStore } from './recipe-store';
++
++export interface RecipeLookup {
++  recipe: Recipe;
++  /** Where the recipe came from: the cache, or the store on a miss. */
++  source: 'hit' | 'miss';
++}
++
++/** Reads recipes through the cache: the store is asked only on a miss, and a found recipe is cached. */
++export class RecipeService {
++  constructor(
++    private readonly cache: RecipeCache,
++    private readonly store: RecipeStore
++  ) {}
++
++  async getRecipe(id: string): Promise<RecipeLookup | undefined> {
++    const cached = this.cache.get(id);
++    if (cached) return { recipe: cached, source: 'hit' };
++    const recipe = await this.store.findById(id);
++    // A missing recipe is not cached, so a recipe created a moment later is found on the next read.
++    if (!recipe) return undefined;
++    this.cache.set(id, recipe);
++    return { recipe, source: 'miss' };
++  }
++}
+diff --git a/src/server.ts b/src/server.ts
+--- a/src/server.ts
++++ b/src/server.ts
+@@ -1,12 +1,16 @@
+ import { createRouter } from './gateway/router';
+ import { registerRoutes } from './gateway/routes';
++import { RecipeCache } from './recipes/recipe-cache';
++import { RecipeService } from './recipes/recipe-service';
+ import { RecipeStore } from './recipes/recipe-store';
+ import { openDatabase } from './db';
+ 
+ export async function startServer(port: number) {
+   const db = await openDatabase(process.env.DATABASE_PATH ?? 'recipes.db');
+   const store = new RecipeStore(db);
++  const cache = new RecipeCache({ ttlMs: 60_000, maxEntries: 500 });
++  const recipes = new RecipeService(cache, store);
+   const router = createRouter();
+-  registerRoutes(router, store);
++  registerRoutes(router, store, recipes);
+   return router.listen(port);
+ }
+diff --git a/test/recipe-service.test.ts b/test/recipe-service.test.ts
+new file mode 100644
+--- /dev/null
++++ b/test/recipe-service.test.ts
+@@ -0,0 +1,45 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { RecipeCache } from '../src/recipes/recipe-cache';
++import { RecipeService } from '../src/recipes/recipe-service';
++import type { Recipe } from '../src/recipes/recipe';
++import type { RecipeStore } from '../src/recipes/recipe-store';
++
++const soup: Recipe = { id: 'r1', title: 'Tomato soup', tags: ['soup'] };
++
++function fakeStore(recipes: Recipe[]) {
++  let reads = 0;
++  const store = {
++    async findById(id: string) {
++      reads++;
++      return recipes.find((recipe) => recipe.id === id);
++    },
++  } as unknown as RecipeStore;
++  return { store, reads: () => reads };
++}
++
++test('a second read is served from the cache', async () => {
++  const { store, reads } = fakeStore([soup]);
++  const service = new RecipeService(new RecipeCache({ ttlMs: 1000, maxEntries: 10 }), store);
++  assert.equal((await service.getRecipe('r1'))?.source, 'miss');
++  assert.equal((await service.getRecipe('r1'))?.source, 'hit');
++  assert.equal(reads(), 1);
++});
++
++test('an expired entry is read from the store again', async () => {
++  let now = 0;
++  const { store, reads } = fakeStore([soup]);
++  const service = new RecipeService(new RecipeCache({ ttlMs: 1000, maxEntries: 10, now: () => now }), store);
++  await service.getRecipe('r1');
++  now = 1000;
++  assert.equal((await service.getRecipe('r1'))?.source, 'miss');
++  assert.equal(reads(), 2);
++});
++
++test('a missing recipe is not cached', async () => {
++  const { store, reads } = fakeStore([]);
++  const service = new RecipeService(new RecipeCache({ ttlMs: 1000, maxEntries: 10 }), store);
++  assert.equal(await service.getRecipe('r9'), undefined);
++  assert.equal(await service.getRecipe('r9'), undefined);
++  assert.equal(reads(), 2);
++});

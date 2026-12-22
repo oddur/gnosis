@@ -1,0 +1,71 @@
+diff --git a/src/settings/store.ts b/src/settings/store.ts
+index 2506867..036a02e 100644
+--- a/src/settings/store.ts
++++ b/src/settings/store.ts
+@@ -3,17 +3,35 @@ import path from 'node:path';
+ 
+-/** The settings file, version 1: one flat map of keyboard shortcuts. */
+-interface SettingsFile {
+-  version: 1;
+-  shortcuts: Record<string, string>;
+-  theme: 'light' | 'dark';
+-}
++/**
++ * The settings file. Version 2 keeps shortcuts per keymap profile, so a user can switch between
++ * profiles. Version 1 had one flat map; it is read as the "default" profile and written back as v2.
++ */
++interface SettingsFileV1 {
++  version: 1;
++  shortcuts: Record<string, string>;
++  theme: 'light' | 'dark';
++}
++
++export interface SettingsFile {
++  version: 2;
++  activeProfile: string;
++  profiles: Record<string, { shortcuts: Record<string, string> }>;
++  theme: 'light' | 'dark' | 'system';
++}
+ 
+-const DEFAULTS: SettingsFile = { version: 1, shortcuts: {}, theme: 'light' };
++const DEFAULTS: SettingsFile = { version: 2, activeProfile: 'default', profiles: { default: { shortcuts: {} } }, theme: 'system' };
+ 
+-export function parseSettings(text: string): SettingsFile {
+-  const value = JSON.parse(text) as Partial<SettingsFile>;
+-  if (value.version !== 1) return DEFAULTS;
+-  return { ...DEFAULTS, ...value };
++export function parseSettings(text: string): SettingsFile {
++  const value = JSON.parse(text) as Partial<SettingsFileV1> | Partial<SettingsFile>;
++  if (value.version === 1) return fromV1(value as Partial<SettingsFileV1>);
++  if (value.version !== 2) return structuredClone(DEFAULTS); // a newer or unknown version: start over, and keep the file
++  const v2 = value as Partial<SettingsFile>;
++  const profiles = v2.profiles && Object.keys(v2.profiles).length ? v2.profiles : DEFAULTS.profiles;
++  const activeProfile = v2.activeProfile && v2.activeProfile in profiles ? v2.activeProfile : Object.keys(profiles)[0];
++  return { version: 2, activeProfile, profiles, theme: v2.theme ?? 'system' };
++}
++
++function fromV1(value: Partial<SettingsFileV1>): SettingsFile {
++  return { version: 2, activeProfile: 'default', profiles: { default: { shortcuts: value.shortcuts ?? {} } }, theme: value.theme ?? 'light' };
+ }
+ 
+ export async function saveSettings(file: string, settings: SettingsFile): Promise<void> {
+diff --git a/src/settings/store.test.ts b/src/settings/store.test.ts
+index bc3e31f..44d22b7 100644
+--- a/src/settings/store.test.ts
++++ b/src/settings/store.test.ts
+@@ -10,3 +10,13 @@ describe('parseSettings', () => {
+-  it('reads a version 1 file', () => {
+-    expect(parseSettings('{"version":1,"shortcuts":{"save":"Mod+S"},"theme":"dark"}').shortcuts).toEqual({ save: 'Mod+S' });
++  it('reads a version 1 file as the default profile', () => {
++    const settings = parseSettings('{"version":1,"shortcuts":{"save":"Mod+S"},"theme":"dark"}');
++    expect(settings).toEqual({ version: 2, activeProfile: 'default', profiles: { default: { shortcuts: { save: 'Mod+S' } } }, theme: 'dark' });
++  });
++
++  it('falls back to the first profile when the active one is missing', () => {
++    const settings = parseSettings('{"version":2,"activeProfile":"gone","profiles":{"vim":{"shortcuts":{}}}}');
++    expect(settings.activeProfile).toBe('vim');
++  });
++
++  it('uses the defaults for an unknown version', () => {
++    expect(parseSettings('{"version":3}').version).toBe(2);
+   });

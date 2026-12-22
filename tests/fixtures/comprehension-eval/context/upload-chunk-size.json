@@ -1,0 +1,72 @@
+{
+  "id": "upload-chunk-size",
+  "change": "config",
+  "diffPath": "diffs/upload-chunk-size.diff",
+  "title": "Send uploads in 16 MiB chunks",
+  "description": "Large video uploads spend most of their time on per-request overhead. Raising the chunk size from 4 MiB to 16 MiB cuts the requests to a quarter.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do, and why?",
+      "expected": "It raises CHUNK_BYTES from 4 MiB to 16 MiB, so a large file takes a quarter of the requests.",
+      "keyFacts": [["16 MiB", "16 * 1024 * 1024"]]
+    },
+    {
+      "id": "where-size",
+      "kind": "where",
+      "question": "Which line sets the chunk size?",
+      "expected": "The CHUNK_BYTES constant in src/uploads/chunker.ts.",
+      "keyFacts": ["CHUNK_BYTES"]
+    },
+    {
+      "id": "chunks-before-after",
+      "kind": "before-after",
+      "question": "How many chunks does a 40 MiB file make before and after this change?",
+      "expected": "Before: 10 chunks of 4 MiB. After: 3 chunks, two of 16 MiB and a last one of 8 MiB.",
+      "keyFacts": ["10", "3"]
+    },
+    {
+      "id": "old-size",
+      "kind": "old-behaviour",
+      "question": "What was the chunk size before, and what was it chosen for?",
+      "expected": "4 MiB, so that a photo is one or two requests.",
+      "keyFacts": [["4 MiB", "4 * 1024 * 1024"]]
+    },
+    {
+      "id": "gateway-limit",
+      "kind": "risk",
+      "needsContext": true,
+      "question": "Will a full 16 MiB chunk reach the upload API?",
+      "expected": "No. deploy/gateway/uploads.conf sets client_max_body_size 8m for /api/uploads/, so the gateway answers every full chunk with 413 Request Entity Too Large. Only a last chunk of 8 MiB or less gets through.",
+      "keyFacts": ["client_max_body_size", "413"]
+    },
+    {
+      "id": "resume-offset",
+      "kind": "risk",
+      "needsContext": true,
+      "question": "What else in the uploader assumes the old chunk size?",
+      "expected": "resumeOffset in src/uploads/resume.ts multiplies the uploaded chunk count by 4 MiB written out by hand, so a resumed upload would restart at the wrong offset.",
+      "keyFacts": ["resumeOffset"]
+    },
+    {
+      "id": "memory",
+      "kind": "edge",
+      "needsContext": true,
+      "question": "How much file data can one upload hold in memory at once after this change?",
+      "expected": "maxParallelChunks (6, in config/uploads.json) chunks of 16 MiB: 96 MiB, up from 24 MiB.",
+      "keyFacts": ["maxParallelChunks"]
+    }
+  ],
+  "research": {
+    "files": {
+      "src/uploads/chunker.ts": "/** Splits a file into the chunks the uploader sends, one request each. */\n\n// 4 MiB: big enough that a photo is one or two requests.\nexport const CHUNK_BYTES = 4 * 1024 * 1024;\n\nexport interface Chunk {\n  index: number;\n  start: number;\n  end: number;\n}\n\n/** The chunks of a file of `size` bytes: each CHUNK_BYTES long, the last one shorter. */\nexport function chunksOf(size: number): Chunk[] {\n  const chunks: Chunk[] = [];\n  for (let start = 0, index = 0; start < size; start += CHUNK_BYTES, index++)\n    chunks.push({ index, start, end: Math.min(start + CHUNK_BYTES, size) });\n  return chunks;\n}\n"
+    },
+    "context": {
+      "src/uploads/uploader.ts": "import config from '../../config/uploads.json';\nimport { chunksOf } from './chunker';\n\n/**\n * Sends a file's chunks, maxParallelChunks at a time. Each chunk's bytes stay in memory until its request ends.\n */\nexport async function upload(file: Blob, send: (bytes: Blob, index: number) => Promise<void>): Promise<void> {\n  const queue = chunksOf(file.size);\n  const worker = async () => {\n    for (let chunk = queue.shift(); chunk; chunk = queue.shift())\n      await send(file.slice(chunk.start, chunk.end), chunk.index);\n  };\n  await Promise.all(Array.from({ length: config.maxParallelChunks }, worker));\n}\n",
+      "src/uploads/resume.ts": "import { uploadedChunkCount } from './api';\n\n/** Where a resumed upload starts: after the chunks the server already has. */\nexport async function resumeOffset(uploadId: string): Promise<number> {\n  const done = await uploadedChunkCount(uploadId);\n  return done * 4 * 1024 * 1024;\n}\n",
+      "config/uploads.json": "{\n  \"maxParallelChunks\": 6,\n  \"chunkTimeoutSeconds\": 30\n}\n",
+      "deploy/gateway/uploads.conf": "# The gateway in front of the upload API.\nlocation /api/uploads/ {\n    # One request carries one chunk. A larger body gets 413 Request Entity Too Large.\n    client_max_body_size 8m;\n    proxy_pass http://uploads-api;\n}\n"
+    }
+  }
+}

@@ -1,0 +1,73 @@
+diff --git a/server/pricing/rates.ts b/server/pricing/rates.ts
+index a77b64d..a0c2a5b 100644
+--- a/server/pricing/rates.ts
++++ b/server/pricing/rates.ts
+@@ -1,5 +1,32 @@
+ import { fetchRates, type RateTable } from './rates-client';
+ 
+-export async function getRates(currency: string): Promise<RateTable> {
+-  return fetchRates(currency);
++const TTL_MS = 60_000;
++
++interface Entry {
++  value: Promise<RateTable>;
++  expiresAt: number;
++}
++
++/**
++ * Exchange rates per base currency, cached for a minute. Concurrent callers for the same
++ * currency share one request: the first caller's promise is stored before it resolves, so a
++ * burst of N checkouts makes one upstream call instead of N. A failed request is dropped from
++ * the cache at once, so the next caller tries again.
++ */
++const cache = new Map<string, Entry>();
++
++export function getRates(currency: string, now = Date.now()): Promise<RateTable> {
++  const hit = cache.get(currency);
++  if (hit && hit.expiresAt > now) return hit.value;
++  const value = fetchRates(currency);
++  cache.set(currency, { value, expiresAt: now + TTL_MS });
++  value.catch(() => {
++    if (cache.get(currency)?.value === value) cache.delete(currency);
++  });
++  return value;
++}
++
++/** For tests. */
++export function clearRateCache(): void {
++  cache.clear();
+ }
+diff --git a/server/pricing/rates.test.ts b/server/pricing/rates.test.ts
+new file mode 100644
+index 0000000..0042cb7
+--- /dev/null
++++ b/server/pricing/rates.test.ts
+@@ -0,0 +1,28 @@
++import { beforeEach, expect, it, vi } from 'vitest';
++import { clearRateCache, getRates } from './rates';
++import * as client from './rates-client';
++
++beforeEach(() => {
++  clearRateCache();
++  vi.restoreAllMocks();
++});
++
++it('shares one request between concurrent callers', async () => {
++  const fetch = vi.spyOn(client, 'fetchRates').mockResolvedValue({ EUR: 0.92 });
++  await Promise.all([getRates('USD', 0), getRates('USD', 0), getRates('USD', 0)]);
++  expect(fetch).toHaveBeenCalledTimes(1);
++});
++
++it('fetches again after the minute', async () => {
++  const fetch = vi.spyOn(client, 'fetchRates').mockResolvedValue({ EUR: 0.92 });
++  await getRates('USD', 0);
++  await getRates('USD', 60_001);
++  expect(fetch).toHaveBeenCalledTimes(2);
++});
++
++it('does not keep a failed request', async () => {
++  const fetch = vi.spyOn(client, 'fetchRates').mockRejectedValueOnce(new Error('503')).mockResolvedValue({ EUR: 0.92 });
++  await expect(getRates('USD', 0)).rejects.toThrow('503');
++  await expect(getRates('USD', 1)).resolves.toEqual({ EUR: 0.92 });
++  expect(fetch).toHaveBeenCalledTimes(2);
++});

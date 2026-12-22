@@ -1,0 +1,153 @@
+diff --git a/crates/import/src/csv.rs b/crates/import/src/csv.rs
+index db18615d..b520cf67 100644
+--- a/crates/import/src/csv.rs
++++ b/crates/import/src/csv.rs
+@@ -12,7 +12,7 @@ pub fn read_rows(text: &str) -> Result<Vec<ImportRow>> {
+     for (index, line) in text.lines().enumerate().skip(1) {
+         let line_no = index + 1;
+         let (code, quantity) = line.split_once(',').ok_or_else(|| anyhow!("line {line_no}: expected two columns"))?;
+-        let sku = parse_sku(code).ok_or_else(|| anyhow!("line {line_no}: invalid SKU {code:?}"))?;
++        let sku = parse_sku(code).with_context(|| format!("line {line_no}: invalid SKU {code:?}"))?;
+         let quantity = quantity.trim().parse().with_context(|| format!("line {line_no}: invalid quantity"))?;
+         rows.push(ImportRow { sku, quantity });
+     }
+diff --git a/crates/picking/src/scan.rs b/crates/picking/src/scan.rs
+index 1fdd911f..0c5c578f 100644
+--- a/crates/picking/src/scan.rs
++++ b/crates/picking/src/scan.rs
+@@ -1,17 +1,18 @@
+-use sku::{parse_sku, Sku};
++use sku::{parse_sku, Sku, SkuError};
+ 
+ use crate::list::PickList;
+ 
+ pub enum ScanOutcome {
+     Picked(Sku),
+     NotOnList(Sku),
+-    Unreadable,
++    Unreadable(SkuError),
+ }
+ 
+ /// Handles one barcode scan at a picking station.
+ pub fn handle_scan(list: &mut PickList, raw: &str) -> ScanOutcome {
+-    let Some(sku) = parse_sku(raw) else {
+-        return ScanOutcome::Unreadable;
++    let sku = match parse_sku(raw) {
++        Ok(sku) => sku,
++        Err(error) => return ScanOutcome::Unreadable(error),
+     };
+     if list.mark_picked(&sku) {
+         ScanOutcome::Picked(sku)
+diff --git a/crates/picking/src/station.rs b/crates/picking/src/station.rs
+index 432d849d..447acd60 100644
+--- a/crates/picking/src/station.rs
++++ b/crates/picking/src/station.rs
+@@ -6,6 +6,6 @@ pub fn on_scan(display: &mut Display, list: &mut PickList, raw: &str) {
+     match handle_scan(list, raw) {
+         ScanOutcome::Picked(sku) => display.ok(&format!("Picked {sku}")),
+         ScanOutcome::NotOnList(sku) => display.warn(&format!("{sku} is not on this list")),
+-        ScanOutcome::Unreadable => display.warn("Could not read that code, scan again"),
++        ScanOutcome::Unreadable(error) => display.warn(&format!("Could not read that code ({error}), scan again")),
+     }
+ }
+diff --git a/crates/sku/CHANGELOG.md b/crates/sku/CHANGELOG.md
+index a7b51b5e..67dcf701 100644
+--- a/crates/sku/CHANGELOG.md
++++ b/crates/sku/CHANGELOG.md
+@@ -1,5 +1,10 @@
+ # Changelog
+ 
++## 0.4.0
++
++- Breaking: `parse_sku` returns `Result<Sku, SkuError>` instead of `Option<Sku>`, so callers can
++  say which part of a code is wrong.
++
+ ## 0.3.1
+ 
+ - `Sku` implements `Hash`.
+diff --git a/crates/sku/Cargo.toml b/crates/sku/Cargo.toml
+index 41ee10fa..a85ba421 100644
+--- a/crates/sku/Cargo.toml
++++ b/crates/sku/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "sku"
+-version = "0.3.1"
++version = "0.4.0"
+ edition = "2021"
+ publish = false
+ 
+diff --git a/crates/sku/src/lib.rs b/crates/sku/src/lib.rs
+index fd42f982..702cec37 100644
+--- a/crates/sku/src/lib.rs
++++ b/crates/sku/src/lib.rs
+@@ -20,23 +20,46 @@ impl fmt::Display for Sku {
+     }
+ }
+ 
+-/// Parses a SKU code. Returns `None` when the code is not valid.
+-pub fn parse_sku(s: &str) -> Option<Sku> {
++/// Why a SKU code did not parse.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum SkuError {
++    /// The family is not three uppercase letters.
++    Family,
++    /// The item number is missing or not five digits.
++    Item,
++    /// There is more after the size.
++    Trailing,
++}
++
++impl fmt::Display for SkuError {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str(match self {
++            SkuError::Family => "the family must be three uppercase letters",
++            SkuError::Item => "the item number must be five digits",
++            SkuError::Trailing => "unexpected text after the size",
++        })
++    }
++}
++
++impl std::error::Error for SkuError {}
++
++/// Parses a SKU code, or says which part is wrong.
++pub fn parse_sku(s: &str) -> Result<Sku, SkuError> {
+     let mut parts = s.trim().split('-');
+-    let family = parts.next()?;
++    let family = parts.next().unwrap_or_default();
+     if family.len() != 3 || !family.chars().all(|c| c.is_ascii_uppercase()) {
+-        return None;
++        return Err(SkuError::Family);
+     }
+-    let item = parts.next()?;
++    let item = parts.next().ok_or(SkuError::Item)?;
+     if item.len() != 5 {
+-        return None;
++        return Err(SkuError::Item);
+     }
+-    let item = item.parse().ok()?;
++    let item = item.parse().map_err(|_| SkuError::Item)?;
+     let size = parts.next().map(str::to_owned);
+     if parts.next().is_some() {
+-        return None;
++        return Err(SkuError::Trailing);
+     }
+-    Some(Sku { family: family.to_owned(), item, size })
++    Ok(Sku { family: family.to_owned(), item, size })
+ }
+ 
+ #[cfg(test)]
+@@ -52,6 +75,12 @@ mod tests {
+ 
+     #[test]
+     fn rejects_a_short_item_number() {
+-        assert_eq!(parse_sku("BLT-412"), None);
++        assert_eq!(parse_sku("BLT-412"), Err(SkuError::Item));
++    }
++
++    #[test]
++    fn names_the_wrong_part() {
++        assert_eq!(parse_sku("blt-00412"), Err(SkuError::Family));
++        assert_eq!(parse_sku("BLT-00412-M-X"), Err(SkuError::Trailing));
+     }
+ }

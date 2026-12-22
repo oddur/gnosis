@@ -1,0 +1,116 @@
+---
+/**
+ * A real capture of the app, with a caption and an Enlarge link to the full image.
+ *
+ * `name` is a docs capture (scripts/docs-screenshots.json): light and dark files such as
+ * public/docs/screenshots/<name>-light.webp (1600w) and <name>-light-small.webp (960w), made by the Docs screenshots
+ * workflow from the browser-test fixtures. The image size comes from the file.
+ *
+ * `crop` shows one part of the capture, as fractions of its width and height. The Enlarge link still opens the whole
+ * capture. `narrowCrop` is a tighter crop for screens up to 700px wide, where the whole crop would be too small to
+ * read. Only the `(max-width: 700px)` entry of `sizes` uses its width.
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import Icon from './Icon.astro';
+import { webpSize } from '../lib/webp-size';
+
+interface Crop {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+interface Props {
+  name: string;
+  alt: string;
+  caption: string;
+  crop?: Crop;
+  narrowCrop?: Crop;
+  loading?: 'eager' | 'lazy';
+  fetchpriority?: 'high' | 'low' | 'auto';
+  sizes?: string;
+  class?: string;
+}
+const {
+  name,
+  alt,
+  caption,
+  crop,
+  narrowCrop,
+  loading = 'lazy',
+  fetchpriority = 'auto',
+  sizes = '(max-width: 760px) calc(100vw - 40px), (max-width: 1440px) calc(100vw - 112px), 1328px',
+  class: className,
+} = Astro.props;
+const full = `/docs/screenshots/${name}-light.webp`;
+const small = `/docs/screenshots/${name}-light-small.webp`;
+const darkFull = `/docs/screenshots/${name}-dark.webp`;
+const darkSmall = `/docs/screenshots/${name}-dark-small.webp`;
+for (const path of [small, darkFull, darkSmall]) {
+  if (!existsSync(join(process.cwd(), 'public', path))) throw new Error(`Missing product screenshot: ${path}`);
+}
+const file = join(process.cwd(), 'public', full);
+if (!existsSync(file)) throw new Error(`ProductShot "${name}": public${full} does not exist.`);
+const size = webpSize(readFileSync(file));
+if (!size) throw new Error(`ProductShot "${name}": public${full} is not a WebP image.`);
+if (narrowCrop && !crop) throw new Error(`ProductShot "${name}": narrowCrop needs crop.`);
+/** The media condition where narrowCrop applies; global.css uses the same width. */
+const narrowMedia = '(max-width: 700px)';
+const cropVars = (area: Crop, suffix = '') => [
+  `--crop-ratio${suffix}:${((size.width * area.width) / (size.height * area.height)).toFixed(4)}`,
+  `--crop-width${suffix}:${(100 / area.width).toFixed(3)}%`,
+  `--crop-left${suffix}:${((-100 * area.x) / area.width).toFixed(3)}%`,
+  `--crop-top${suffix}:${((-100 * area.y) / area.height).toFixed(3)}%`,
+];
+// A crop shows only part of the image, so the whole image is shown larger than the frame: every size is the frame's
+// size divided by the crop's width. Then the browser picks a source that is sharp at the frame's size.
+const sourceSizes = crop
+  ? sizes
+      .split(',')
+      .map((entry) => {
+        const match = /^\s*(\([^)]*\)\s+)?(.+?)\s*$/.exec(entry)!;
+        const area = narrowCrop && match[1]?.trim() === narrowMedia ? narrowCrop : crop;
+        return `${match[1] ?? ''}calc(${match[2]} / ${area.width.toFixed(4)})`;
+      })
+      .join(', ')
+  : sizes;
+const style = crop ? [...cropVars(crop), ...(narrowCrop ? cropVars(narrowCrop, '-narrow') : [])].join(';') : undefined;
+---
+
+<figure class:list={['product-shot', className, { 'is-cropped': crop, 'has-narrow-crop': narrowCrop }]} style={style}>
+  <a
+    href={full}
+    data-light={full}
+    data-dark={darkFull}
+    target="_blank"
+    rel="noopener"
+    aria-label={`Enlarge screenshot: ${caption} (opens a new tab)`}
+  >
+    <picture>
+      <source
+        media="(prefers-color-scheme: dark)"
+        srcset={`${darkSmall} 960w, ${darkFull} ${size.width}w`}
+        sizes={sourceSizes}
+      />
+      <img
+        src={full}
+        srcset={`${small} 960w, ${full} ${size.width}w`}
+        sizes={sourceSizes}
+        alt={alt}
+        width={size.width}
+        height={size.height}
+        loading={loading}
+        fetchpriority={fetchpriority}
+        decoding="async"
+      />
+    </picture>
+    <span class="enlarge">
+      <Icon name="expand" size={17} /> Enlarge
+    </span>
+  </a>
+  <figcaption>
+    {caption}
+    <span>Actual app · sample repository</span>
+  </figcaption>
+</figure>

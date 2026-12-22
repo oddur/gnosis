@@ -1,0 +1,79 @@
+diff --git a/web/src/inventory/InventoryTable.tsx b/web/src/inventory/InventoryTable.tsx
+index c0efba4..0e6c0d7 100644
+--- a/web/src/inventory/InventoryTable.tsx
++++ b/web/src/inventory/InventoryTable.tsx
+@@ -1,9 +1,34 @@
++import { PackageOpen } from 'lucide-react';
+ import { useInventory } from './useInventory';
+ import { InventoryRow } from './InventoryRow';
++import { Button } from '../ui/Button';
+ import styles from './InventoryTable.module.css';
+ 
+-export function InventoryTable({ warehouseId }: { warehouseId: string }) {
+-  const { items, isLoading } = useInventory(warehouseId);
+-  if (isLoading) return <p>Loading…</p>;
++interface Props {
++  warehouseId: string;
++  onAddItem: () => void;
++}
++
++export function InventoryTable({ warehouseId, onAddItem }: Props) {
++  const { items, isLoading, error, retry } = useInventory(warehouseId);
++  if (isLoading) return <div className={styles.skeleton} aria-busy="true" aria-label="Loading inventory" />;
++  if (error)
++    return (
++      <div className={styles.message} role="alert">
++        <p>Inventory could not be loaded.</p>
++        <Button variant="secondary" onClick={retry}>
++          Try again
++        </Button>
++      </div>
++    );
++  if (items.length === 0)
++    return (
++      <div className={styles.empty}>
++        <PackageOpen aria-hidden size={32} />
++        <h3>No items in this warehouse yet</h3>
++        <p>Add an item, or move stock here from another warehouse.</p>
++        <Button onClick={onAddItem}>Add item</Button>
++      </div>
++    );
+   return (
+     <table className={styles.table}>
+diff --git a/web/src/inventory/InventoryTable.module.css b/web/src/inventory/InventoryTable.module.css
+index 9cd425e..00b3d8d 100644
+--- a/web/src/inventory/InventoryTable.module.css
++++ b/web/src/inventory/InventoryTable.module.css
+@@ -12,2 +12,24 @@
+   border-bottom: 1px solid var(--border-subtle);
+ }
++
++.empty,
++.message {
++  display: grid;
++  justify-items: center;
++  gap: var(--space-2);
++  padding: var(--space-8) var(--space-4);
++  color: var(--text-muted);
++  text-align: center;
++}
++
++.empty h3 {
++  margin: 0;
++  color: var(--text-default);
++  font-size: var(--font-size-md);
++}
++
++.skeleton {
++  height: 12rem;
++  border-radius: var(--radius-md);
++  background: var(--surface-raised);
++}
+diff --git a/web/src/inventory/WarehousePage.tsx b/web/src/inventory/WarehousePage.tsx
+index 5f376b7..b4e023f 100644
+--- a/web/src/inventory/WarehousePage.tsx
++++ b/web/src/inventory/WarehousePage.tsx
+@@ -31,2 +31,2 @@ export function WarehousePage() {
+       <h2>{warehouse.name}</h2>
+-      <InventoryTable warehouseId={warehouse.id} />
++      <InventoryTable warehouseId={warehouse.id} onAddItem={() => setAdding(true)} />

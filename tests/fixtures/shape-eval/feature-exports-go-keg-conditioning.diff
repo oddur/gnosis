@@ -1,0 +1,110 @@
+diff --git a/internal/brewery/keg.go b/internal/brewery/keg.go
+new file mode 100644
+index 00000000..0df21c57
+--- /dev/null
++++ b/internal/brewery/keg.go
+@@ -0,0 +1,30 @@
++package brewery
++
++import "math"
++
++// CarbonationLevel is the CO2 a keg holds, in volumes, when it is ready to serve.
++const CarbonationLevel = 2.4
++
++// Keg holds a finished batch while it carbonates in the cellar.
++type Keg struct {
++	Beer    string
++	Litres  float64
++	Volumes float64
++}
++
++// NewKeg fills a keg from a ready batch. A fresh keg holds the CO2 left from fermentation.
++func NewKeg(b *Batch) *Keg {
++	return &Keg{Beer: b.Name, Litres: b.Litres, Volumes: 0.8}
++}
++
++// Carbonate adds CO2 for the given hours. Cold beer takes up gas faster; the level never
++// passes CarbonationLevel.
++func (k *Keg) Carbonate(hours, temperatureC float64) {
++	rate := 0.02 * math.Max(0.25, (12-temperatureC)/8)
++	k.Volumes = math.Min(CarbonationLevel, k.Volumes+rate*hours)
++}
++
++// Ready reports whether the keg can be served.
++func (k *Keg) Ready() bool {
++	return k.Volumes >= CarbonationLevel
++}
+diff --git a/internal/brewery/keg_test.go b/internal/brewery/keg_test.go
+new file mode 100644
+index 00000000..bb65d08d
+--- /dev/null
++++ b/internal/brewery/keg_test.go
+@@ -0,0 +1,21 @@
++package brewery
++
++import "testing"
++
++func TestKegCarbonatesFasterWhenCold(t *testing.T) {
++	cold := NewKeg(&Batch{Name: "Pale", Litres: 50})
++	warm := NewKeg(&Batch{Name: "Pale", Litres: 50})
++	cold.Carbonate(24, 4)
++	warm.Carbonate(24, 12)
++	if cold.Volumes <= warm.Volumes {
++		t.Fatalf("cold keg %.2f should hold more CO2 than warm keg %.2f", cold.Volumes, warm.Volumes)
++	}
++}
++
++func TestKegStopsAtCarbonationLevel(t *testing.T) {
++	k := NewKeg(&Batch{Name: "Stout", Litres: 30})
++	k.Carbonate(1000, 2)
++	if k.Volumes != CarbonationLevel || !k.Ready() {
++		t.Fatalf("got %.2f volumes, ready=%v", k.Volumes, k.Ready())
++	}
++}
+diff --git a/internal/sim/tick.go b/internal/sim/tick.go
+index d348e12b..ad4c7176 100644
+--- a/internal/sim/tick.go
++++ b/internal/sim/tick.go
+@@ -1,6 +1,7 @@
+ package sim
+ 
+ import (
++	"fmt"
+ 	"time"
+ 
+ 	"example.com/brewsim/internal/brewery"
+@@ -10,6 +11,7 @@ import (
+ type World struct {
+ 	Clock   time.Time
+ 	Batches []*brewery.Batch
++	Kegs    []*brewery.Keg
+ 	Cellar  brewery.Cellar
+ 	Log     []string
+ }
+@@ -17,11 +19,26 @@ type World struct {
+ // Tick advances the world by one simulated hour.
+ func (w *World) Tick() {
+ 	w.Clock = w.Clock.Add(time.Hour)
++	remaining := w.Batches[:0]
+ 	for _, b := range w.Batches {
+ 		before := b.Stage
+ 		b.Advance(1, w.Cellar.TemperatureC)
+ 		if b.Stage != before {
+ 			w.Log = append(w.Log, b.Name+" is now "+b.Stage.String())
+ 		}
++		if b.Stage == brewery.Ready {
++			w.Kegs = append(w.Kegs, brewery.NewKeg(b))
++			w.Log = append(w.Log, b.Name+" was kegged")
++			continue
++		}
++		remaining = append(remaining, b)
++	}
++	w.Batches = remaining
++	for _, k := range w.Kegs {
++		wasReady := k.Ready()
++		k.Carbonate(1, w.Cellar.TemperatureC)
++		if !wasReady && k.Ready() {
++			w.Log = append(w.Log, fmt.Sprintf("%s keg is carbonated (%.1f volumes)", k.Beer, k.Volumes))
++		}
+ 	}
+ }

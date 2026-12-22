@@ -1,0 +1,21 @@
+{
+  "name": "gnosis-share-worker",
+  "private": true,
+  "version": "0.0.0",
+  "description": "The gnosis.to/e share-link Worker: encrypted explanation links. Not part of the Electron build.",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "typecheck": "npm run build && tsc --noEmit",
+    "test": "npm run build && tsx --test test/*.test.ts",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.171.1"
+  }
+}

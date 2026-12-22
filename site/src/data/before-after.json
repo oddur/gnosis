@@ -1,0 +1,13 @@
+{
+  "note": "The PR that the 'Don't merge what you don't understand' section shows twice: on GitHub, and as the Brief of its Gnosis explanation. `alt` describes each image, for the PR named here. The PR must be in showcase.json, which gives its GitHub link and share link. scripts/before-after-captures.mjs makes the images in public/before-after/ and writes the counts below from the GitHub API, so the label matches the images.",
+  "repo": "vercel/next.js",
+  "number": 102346,
+  "alt": {
+    "github": "The Files changed tab of vercel/next.js #102346 on GitHub. The diff starts with project.rs: red and green lines of Rust, with line numbers.",
+    "brief": "The Brief of vercel/next.js #102346: Turbopack Node.js pools now stop idle workers after a timeout. A short summary says what changed and why. What changed then names each part of the change in one paragraph."
+  },
+  "files": 15,
+  "additions": 771,
+  "deletions": 478,
+  "capturedAt": "2026-12-15"
+}

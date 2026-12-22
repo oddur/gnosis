@@ -1,0 +1,61 @@
+---
+title: Browser extension
+description: Open GitHub PRs in Gnosis from your browser.
+group: Set up
+order: 15
+---
+
+The **Open in Gnosis** extension adds a button to GitHub pages in your browser. The button opens the same PR in the Gnosis app, on the same tab. For example, a PR's Checks page on GitHub opens the Checks tab in Gnosis.
+
+The extension works in Chrome, Edge and Firefox. You need the Gnosis app on your computer. See [Getting started](/docs/getting-started/).
+
+## Install the extension
+
+The extension is not in the browser stores yet. Build it from the Gnosis source, then load it in your browser.
+
+1. In a clone of the Gnosis repository, run:
+
+   ```sh
+   npm ci
+   npm run build:extension
+   ```
+
+2. Load the build in your browser:
+   - **Chrome**: open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, and choose `dist-extension/chrome`.
+   - **Edge**: open `edge://extensions`, turn on **Developer mode**, select **Load unpacked**, and choose `dist-extension/chrome`.
+   - **Firefox**: open `about:debugging#/runtime/this-firefox`, select **Load Temporary Add-on…**, and choose `dist-extension/firefox/manifest.json`. Firefox removes the add-on when it restarts.
+3. Open a PR on GitHub and select **Open in Gnosis**.
+4. The first time, the browser asks if it can open Gnosis. Choose to always allow it for github.com.
+
+If the button does not show in Firefox, open `about:addons` and select the add-on. On its **Permissions** tab, allow access to github.com.
+
+## Open a PR in Gnosis
+
+<DocShot
+  name="browser-extension"
+  alt="A GitHub pull request page with an Open in Gnosis button in the page header, beside GitHub's own buttons."
+  caption="Open in Gnosis on a GitHub pull request."
+/>
+
+On a GitHub PR page, select **Open in Gnosis**, or select the extension's toolbar icon. Gnosis opens the PR on the matching tab.
+
+**Good to know**
+
+- The button shows on PR pages, commit pages and compare pages. On a compare page, the button is in the bottom-right corner. On other pages, the toolbar icon is gray.
+- In this version, Gnosis opens only PRs. For a commit or compare page, Gnosis tells you that the link is not supported yet. See [Open Gnosis from a link](/docs/tabs-and-navigation/#open-gnosis-from-a-link).
+- If the address points to a file, a line or a comment, Gnosis opens the tab and tells you that it cannot go further yet.
+- When you are signed out, Gnosis asks you to connect GitHub first. A link to a muted PR does not open.
+- If Gnosis does not open, the page shows "Gnosis didn't open", with a link to get Gnosis. Select × to hide this hint for good.
+- GitHub Enterprise is not supported.
+
+## Privacy and permissions
+
+The extension reads the address of each GitHub page to decide whether to show the button. It gives the address to Gnosis only when you select the button or the toolbar icon. It makes no network requests, uses no GitHub token, and keeps no page data. It keeps one value: whether you hid the "Gnosis didn't open" hint.
+
+| Permission | Why |
+| --- | --- |
+| Access to github.com | To show the button. GitHub changes pages without a full page load, so the extension must run on all of github.com. |
+| `storage` | To remember that you hid the hint. |
+| `activeTab` | To read the address of the tab when you select the toolbar icon. |
+
+A link from the extension can only open a place in Gnosis. It never writes to GitHub.

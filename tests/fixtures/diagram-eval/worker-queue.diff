@@ -1,0 +1,212 @@
+diff --git a/src/api/upload-handler.ts b/src/api/upload-handler.ts
+--- a/src/api/upload-handler.ts
++++ b/src/api/upload-handler.ts
+@@ -1,15 +1,15 @@
+ import type { ImageStore } from '../storage/image-store';
+-import { makeThumbnail } from '../images/thumbnail';
++import type { JobQueue } from '../jobs/job-queue';
++import type { ThumbnailJob } from '../jobs/thumbnail-worker';
+ import type { Request, Response } from './http';
+ 
+-export function createUploadHandler(images: ImageStore) {
++export function createUploadHandler(images: ImageStore, thumbnails: JobQueue<ThumbnailJob>) {
+   return async function upload(request: Request): Promise<Response> {
+     const albumId = request.params.albumId;
+     const photoKey = `${albumId}/${request.body.fileName}`;
+     await images.write(photoKey, request.body.bytes);
+-    // Rendering the thumbnail here keeps the uploader waiting for it.
+-    const thumbnail = await makeThumbnail(request.body.bytes, { width: 320 });
+-    await images.write(`${photoKey}.thumb.jpg`, thumbnail);
+-    return { status: 201, body: { photoKey } };
++    // The thumbnail is rendered later by ThumbnailWorker; the uploader gets 202 at once.
++    const jobId = await thumbnails.enqueue({ albumId, photoKey });
++    return { status: 202, body: { photoKey, thumbnailJob: jobId } };
+   };
+ }
+diff --git a/src/jobs/job-queue.ts b/src/jobs/job-queue.ts
+new file mode 100644
+--- /dev/null
++++ b/src/jobs/job-queue.ts
+@@ -0,0 +1,52 @@
++export interface Job<T> {
++  id: string;
++  payload: T;
++  /** Attempts started so far. */
++  attempts: number;
++  /** The earliest time the job may run, in epoch milliseconds. */
++  runAfter: number;
++}
++
++/** A queue of jobs that a worker claims one at a time. A claimed job is hidden until it is acked or failed. */
++export interface JobQueue<T> {
++  enqueue(payload: T): Promise<string>;
++  claim(now: number): Promise<Job<T> | undefined>;
++  ack(id: string): Promise<void>;
++  /** Puts the job back to run at `retryAt`, or drops it to the dead-letter list when `retryAt` is undefined. */
++  fail(id: string, retryAt: number | undefined, reason: string): Promise<void>;
++}
++
++/** The queue in memory, for tests and single-process deployments. */
++export class MemoryJobQueue<T> implements JobQueue<T> {
++  private readonly ready: Job<T>[] = [];
++  private readonly claimed = new Map<string, Job<T>>();
++  readonly deadLetters: Array<{ job: Job<T>; reason: string }> = [];
++  private nextId = 1;
++
++  async enqueue(payload: T): Promise<string> {
++    const id = `job-${this.nextId++}`;
++    this.ready.push({ id, payload, attempts: 0, runAfter: 0 });
++    return id;
++  }
++
++  async claim(now: number): Promise<Job<T> | undefined> {
++    const index = this.ready.findIndex((job) => job.runAfter <= now);
++    if (index < 0) return undefined;
++    const [job] = this.ready.splice(index, 1);
++    job.attempts++;
++    this.claimed.set(job.id, job);
++    return job;
++  }
++
++  async ack(id: string): Promise<void> {
++    this.claimed.delete(id);
++  }
++
++  async fail(id: string, retryAt: number | undefined, reason: string): Promise<void> {
++    const job = this.claimed.get(id);
++    if (!job) return;
++    this.claimed.delete(id);
++    if (retryAt === undefined) this.deadLetters.push({ job, reason });
++    else this.ready.push({ ...job, runAfter: retryAt });
++  }
++}
+diff --git a/src/jobs/thumbnail-worker.ts b/src/jobs/thumbnail-worker.ts
+new file mode 100644
+--- /dev/null
++++ b/src/jobs/thumbnail-worker.ts
+@@ -0,0 +1,43 @@
++import type { ImageStore } from '../storage/image-store';
++import { makeThumbnail } from '../images/thumbnail';
++import type { JobQueue } from './job-queue';
++
++export interface ThumbnailJob {
++  albumId: string;
++  photoKey: string;
++}
++
++export interface ThumbnailWorkerOptions {
++  maxAttempts: number;
++  retryDelayMs: number;
++  now?: () => number;
++}
++
++/** Claims thumbnail jobs, renders them, and stores the result next to the original photo. */
++export class ThumbnailWorker {
++  private readonly now: () => number;
++
++  constructor(
++    private readonly queue: JobQueue<ThumbnailJob>,
++    private readonly images: ImageStore,
++    private readonly options: ThumbnailWorkerOptions
++  ) {
++    this.now = options.now ?? Date.now;
++  }
++
++  /** Runs one job if one is ready. Returns whether it found one, so a loop can wait when the queue is empty. */
++  async runOnce(): Promise<boolean> {
++    const job = await this.queue.claim(this.now());
++    if (!job) return false;
++    try {
++      const original = await this.images.read(job.payload.photoKey);
++      const thumbnail = await makeThumbnail(original, { width: 320 });
++      await this.images.write(`${job.payload.photoKey}.thumb.jpg`, thumbnail);
++      await this.queue.ack(job.id);
++    } catch (error) {
++      const retryAt = job.attempts < this.options.maxAttempts ? this.now() + this.options.retryDelayMs : undefined;
++      await this.queue.fail(job.id, retryAt, String(error));
++    }
++    return true;
++  }
++}
+diff --git a/src/main.ts b/src/main.ts
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -1,8 +1,21 @@
+ import { createApp } from './api/app';
+ import { createUploadHandler } from './api/upload-handler';
++import { MemoryJobQueue } from './jobs/job-queue';
++import { ThumbnailWorker, type ThumbnailJob } from './jobs/thumbnail-worker';
+ import { DiskImageStore } from './storage/image-store';
+ 
+ const images = new DiskImageStore(process.env.IMAGE_DIR ?? './images');
++const thumbnails = new MemoryJobQueue<ThumbnailJob>();
++const worker = new ThumbnailWorker(thumbnails, images, { maxAttempts: 3, retryDelayMs: 5_000 });
++
+ const app = createApp();
+-app.post('/albums/:albumId/photos', createUploadHandler(images));
++app.post('/albums/:albumId/photos', createUploadHandler(images, thumbnails));
+ app.listen(Number(process.env.PORT ?? 8080));
++
++async function runWorker() {
++  for (;;) {
++    const worked = await worker.runOnce();
++    if (!worked) await new Promise((resolve) => setTimeout(resolve, 500));
++  }
++}
++void runWorker();
+diff --git a/test/thumbnail-worker.test.ts b/test/thumbnail-worker.test.ts
+new file mode 100644
+--- /dev/null
++++ b/test/thumbnail-worker.test.ts
+@@ -0,0 +1,51 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { MemoryJobQueue } from '../src/jobs/job-queue';
++import { ThumbnailWorker, type ThumbnailJob } from '../src/jobs/thumbnail-worker';
++import type { ImageStore } from '../src/storage/image-store';
++
++function memoryImages(files: Record<string, Uint8Array>, failReads = 0): ImageStore {
++  let failures = failReads;
++  return {
++    async read(key: string) {
++      if (failures-- > 0) throw new Error('disk busy');
++      const file = files[key];
++      if (!file) throw new Error(`missing ${key}`);
++      return file;
++    },
++    async write(key: string, bytes: Uint8Array) {
++      files[key] = bytes;
++    },
++  } as ImageStore;
++}
++
++test('a job is claimed, rendered and acked', async () => {
++  const files: Record<string, Uint8Array> = { 'a1/cat.jpg': new Uint8Array([1, 2, 3]) };
++  const queue = new MemoryJobQueue<ThumbnailJob>();
++  await queue.enqueue({ albumId: 'a1', photoKey: 'a1/cat.jpg' });
++  const worker = new ThumbnailWorker(queue, memoryImages(files), { maxAttempts: 3, retryDelayMs: 10, now: () => 0 });
++  assert.equal(await worker.runOnce(), true);
++  assert.ok(files['a1/cat.jpg.thumb.jpg']);
++  assert.equal(await worker.runOnce(), false);
++});
++
++test('a failed job waits for its retry time, then runs again', async () => {
++  let now = 0;
++  const files: Record<string, Uint8Array> = { 'a1/cat.jpg': new Uint8Array([1]) };
++  const queue = new MemoryJobQueue<ThumbnailJob>();
++  await queue.enqueue({ albumId: 'a1', photoKey: 'a1/cat.jpg' });
++  const worker = new ThumbnailWorker(queue, memoryImages(files, 1), { maxAttempts: 3, retryDelayMs: 10, now: () => now });
++  await worker.runOnce();
++  assert.equal(await worker.runOnce(), false, 'not before the retry time');
++  now = 10;
++  assert.equal(await worker.runOnce(), true);
++  assert.ok(files['a1/cat.jpg.thumb.jpg']);
++});
++
++test('a job that keeps failing goes to the dead letters', async () => {
++  const queue = new MemoryJobQueue<ThumbnailJob>();
++  await queue.enqueue({ albumId: 'a1', photoKey: 'a1/missing.jpg' });
++  const worker = new ThumbnailWorker(queue, memoryImages({}), { maxAttempts: 1, retryDelayMs: 10, now: () => 0 });
++  await worker.runOnce();
++  assert.equal(queue.deadLetters.length, 1);
++});

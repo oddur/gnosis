@@ -1,0 +1,15 @@
+{
+  "prompt": "Origin: actual Gnosis application captured from commit ffad7ba by scripts/capture-docs-screenshots.mjs, recipe \"workspace-tabs\" in the light theme, from tests/fixtures/workbench.html?pr-summary&workspace-tabs (as tests/workspace-tabs-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 960px wide with sharp, WebP quality 86. No generated imagery.",
+  "createdAt": "2026-12-15T23:10:59.008Z",
+  "commit": "ffad7ba833955bfd8cf6549e9056656592534880",
+  "recipe": "workspace-tabs",
+  "theme": "light",
+  "fixture": "tests/fixtures/workbench.html?pr-summary&workspace-tabs",
+  "viewport": {
+    "width": 1600,
+    "height": 960
+  },
+  "deviceScaleFactor": 2,
+  "width": 960,
+  "source": "synthetic fixture data, actual Gnosis UI"
+}

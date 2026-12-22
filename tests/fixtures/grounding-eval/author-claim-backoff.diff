@@ -1,0 +1,23 @@
+diff --git a/cmd/syncer/retry.go b/cmd/syncer/retry.go
+index 4d5e6f7..8a9b0c1 100644
+--- a/cmd/syncer/retry.go
++++ b/cmd/syncer/retry.go
+@@ -2,8 +2,16 @@
+ 
+ import "time"
+ 
+-const RetryDelay = 500 * time.Millisecond
++const RetryDelay = 2 * time.Second
++const MaxRetries = 4
+ 
+ func withRetry(op func() error) error {
+-	return op()
++	var err error
++	for attempt := 0; attempt < MaxRetries; attempt++ {
++		if err = op(); err == nil {
++			return nil
++		}
++		time.Sleep(RetryDelay)
++	}
++	return err
+ }

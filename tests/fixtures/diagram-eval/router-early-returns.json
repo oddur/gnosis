@@ -1,0 +1,98 @@
+{
+  "id": "router-early-returns",
+  "change": "Request router with early returns",
+  "title": "Require an API key on the gateway, except for health, preflight and static files",
+  "description": "The gateway matched every request to a route. route now answers the health check and CORS preflight first, serves static files without a key, and refuses a missing or invalid x-api-key with 401 before it matches a route.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "The point of the PR is the order of the gates in route; a component map adds nothing.",
+      "diagrams": "none",
+      "alsoAcceptable": [
+        "decision"
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "the gates in route",
+      "files": [
+        "gateway/router.ts"
+      ],
+      "why": "Which requests skip the key check depends on the order of the early returns.",
+      "diagrams": [
+        {
+          "kind": "decision",
+          "mustInclude": [
+            "/healthz",
+            "OPTIONS",
+            "/static/",
+            "keys.verify",
+            "routes.match"
+          ],
+          "mustShow": [
+            "/healthz answers 200 before anything else",
+            "OPTIONS goes to preflight without a key",
+            "paths under /static/ go to serveStatic without a key",
+            "a missing or invalid x-api-key is 401 before a route is matched",
+            "no matching route is 404"
+          ],
+          "why": "Early returns in a fixed order are a decision chain: the reader asks which gate answers first.",
+          "decision": {
+            "checks": [
+              [
+                "healthz"
+              ],
+              [
+                "OPTIONS"
+              ],
+              [
+                "static"
+              ],
+              [
+                "apiKey",
+                "keys.verify",
+                "x-api-key",
+                "key"
+              ],
+              [
+                "routes.match",
+                "handler",
+                "route"
+              ]
+            ],
+            "outcomes": [
+              [
+                "200",
+                "ok"
+              ],
+              [
+                "preflight"
+              ],
+              [
+                "serveStatic"
+              ],
+              [
+                "401",
+                "invalid_api_key"
+              ],
+              [
+                "404",
+                "no_route"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "key verification and static files",
+      "files": [
+        "gateway/keys.ts",
+        "gateway/static.ts"
+      ],
+      "why": "Two short helpers read faster as code.",
+      "diagrams": "none"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+---
+import ThemePicker from './ThemePicker.astro';
+import Icon from './Icon.astro';
+const onChangelog = Astro.url.pathname.startsWith('/changelog');
+const onDocs = Astro.url.pathname.startsWith('/docs');
+---
+
+<header class="site-header frame">
+  <a class="wordmark" href="/" aria-label="Gnosis home">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="/gnosis-dark.svg" />
+      <img src="/gnosis.svg" width="118" height="29" alt="Gnosis" />
+    </picture>
+  </a>
+  <nav aria-label="Main navigation">
+    <a href="/#features">Review</a>
+    <a href="/#explanations" class="nav-secondary">
+      Explanations
+    </a>
+    <a href="/#privacy" class="nav-secondary">
+      Privacy
+    </a>
+    <a href="/docs/" aria-current={onDocs ? 'page' : undefined}>
+      Docs
+    </a>
+    <a href="/changelog/" class="nav-secondary" aria-current={onChangelog ? 'page' : undefined}>
+      Changelog
+    </a>
+    <a class="nav-github" href="https://github.com/oddur/gnosis" aria-label="GitHub">
+      <Icon name="github" /> <span>GitHub</span>
+    </a>
+    <ThemePicker />
+    <a href="/#download" class="button button-primary nav-download">
+      <Icon name="download" />
+      <span>Download</span>
+    </a>
+  </nav>
+</header>

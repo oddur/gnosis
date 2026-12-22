@@ -1,0 +1,66 @@
+HIT    bugfix-ts-pagination-last-page: expected bugfix, detected bugfix (In `pageCount` in src/lib/paginate.ts, `Math.floor(total / pageSize) + 1` becomes `Math.ceil(total / pageSize)`, so a total of 30 with a page size of 10 now gives 3 pages, not 4.)
+HIT    bugfix-go-due-date-timezone: expected bugfix, detected bugfix (`DueDate` added days to `issuedAt` in UTC, which gave a due date one day early (the Athens test). `IsOverdue` also returned true when `now.Equal(due)`.)
+HIT    bugfix-cs-alert-routes-lost-on-save: expected bugfix + data, detected bugfix + data (`ToDictionary(r => r.Channel, ...)` in `ToDto` dropped routes that had the same channel, and `FromDto` set `ServiceId: null`. The list keeps every route and its service.)
+HIT    refactor-cs-extract-discount-policy: expected refactor, detected refactor (DiscountPolicy.For has the same three conditions, amounts and Math.Min cap as the removed ComputeDiscount. `now` comes from the same `_clock.GetUtcNow()`.)
+HIT    refactor-rust-split-tokenizer: expected refactor, detected refactor (The `tokenize` body and the `Token` enum deleted from parser.rs (hunk-1) appear the same in tokenizer.rs (hunk-2). The `pub use` lines in lib.rs do not change.)
+HIT    perf-python-n-plus-one-orders: expected performance, detected performance (`build_summaries` replaces `db.get` and an order select inside the per-customer loop with one `Customer.id.in_` query and one `group_by(Order.customer_id)` aggregate.)
+HIT    perf-rust-mesh-buffer-reuse: expected performance + api, detected performance + api (mesher.rs replaces per-call `Vec::new()` with cleared fields `self.vertices`/`self.indices`/`self.visible`, and streaming.rs reuses `meshes.entry(coord).or_default()`.)
+HIT    ui-react-empty-state: expected ui, detected ui (InventoryTable.tsx adds a skeleton, an error alert and an empty-state view, and InventoryTable.module.css adds the .empty, .message and .skeleton styles.)
+HIT    ui-css-dark-theme-focus: expected ui, detected ui + bugfix (tokens.css changes the dark colors, and controls.css adds `:focus-visible` outlines and changes the disabled and selected-tab styles.)
+HIT    api-go-widget-history-endpoint: expected api, detected api (routes.go registers the new public route `GET /v1/widgets/{id}/history`, which takes the `limit` and `before` query options.)
+HIT    api-ts-cli-dry-run: expected api, detected api (push.ts registers a new command-line option `-n, --dry-run` and adds an optional `log` parameter to the exported `push()`.)
+HIT    data-sql-archived-at: expected data + api, detected data + api (The up migration drops the boolean `projects.archived`, adds `archived_at timestamptz`, and changes `projects_active_idx`.)
+HIT    data-ts-settings-file-v2: expected data, detected data (`SettingsFile` in src/settings/store.ts changes from `version: 1` with flat `shortcuts` to `version: 2` with `profiles` and `activeProfile`.)
+HIT    dep-npm-vite-patch: expected dependency, detected dependency (web/package.json changes "vite": "^5.4.10" to "^5.4.11", and package-lock.json updates vite, postcss and picocolors.)
+HIT    dep-dotnet-sdk-and-packages: expected dependency, detected dependency (Directory.Packages.props changes five PackageVersion entries, and global.json and build.yml change the SDK from 8.0.403 to 8.0.404.)
+HIT    mech-ts-rename-fetch-to-load: expected mechanical, detected mechanical + refactor (The same rule (fetchX → loadX) is applied to the exports in src/api/accounts.ts and src/api/invoices.ts and to their call sites in three pages and one test.)
+HIT    mech-python-fstrings: expected mechanical, detected mechanical (Every code hunk applies the same `ruff --fix` rule: a `%` or `.format` string becomes an equivalent f-string, for example in `scheduler/jobs.py` `run_job`. `pyproject.toml` turns on UP031/UP032.)
+HIT    revert-ts-search-suggestions: expected revert + ui, detected revert (The description says "This reverts commit 3f9c2a1", and the diff removes the suggestion hook, its markup and its style.)
+HIT    revert-rust-simd-checksum: expected revert, detected revert + bugfix (The title and the diff undo #1184: `simd.rs` is deleted, and `crc32c` goes back to the body of `crc32c_portable`.)
+OK     conc-go-worker-pool-cancel: expected concurrency, detected bugfix + concurrency (Before, `RenderAll` in pool.go sent every index to `jobs` even after ctx was cancelled. Now the loop checks `gctx.Err()` and breaks.)
+HIT    conc-cs-outbox-background-dispatch: expected concurrency + performance, detected concurrency + performance (OutboxDispatcher.ExecuteAsync adds a background loop with a bounded wake Channel, Parallel.ForEachAsync over StreamId groups and stop-on-failure per stream.)
+HIT    sec-ts-upload-path-traversal: expected security, detected security + bugfix (`saveAttachment` used to pass `req.query.name` to `path.join` unchecked. Now `safeJoin` validates every segment and the result must stay under the root.)
+HIT    sec-python-export-ownership: expected security, detected security (`get_project_for` in app/api/access.py adds membership and role checks to `start_export` and `export_status`. Before this change, these endpoints had no access checks.)
+HIT    sec-yaml-ci-least-privilege: expected security, detected security (preview.yml removes PREVIEW_DEPLOY_TOKEN from the build step that runs PR code. It also gates the deploy job on `head.repo.full_name == github.repository`.)
+HIT    general-python-weekly-digest: expected general, detected general
+HIT    general-rust-brew-batch-stages: expected general, detected general
+HIT    general-go-slug-tests-and-docs: expected general, detected general
+HIT    general-ts-note-last-editor: expected ui + api, detected ui (NoteHeader.tsx adds a new `note-header__meta` line, "Edited by … <RelativeTime>", which users see.)
+HIT    amb-ts-price-cache-single-flight: expected performance + concurrency, detected performance + concurrency (server/pricing/rates.ts stores the `fetchRates` promise in `cache` with `expiresAt: now + TTL_MS`, so repeated calls in the TTL make no upstream request.)
+HIT    amb-sql-unique-email-soft-delete: expected bugfix + data, detected bugfix + data (InviteAsync failed with a unique violation for a soft-deleted address. The partial index in 0042 (`WHERE deleted_at IS NULL`) corrects this.)
+OK     amb-react-split-settings-panel: expected refactor + ui, detected ui (The four checkboxes become `<Toggle>` controls. `SettingsPanel.module.css` changes the gap and adds `max-width: 40rem`.)
+HIT    amb-rust-chrono-upgrade: expected dependency + api, detected dependency + api (Cargo.toml changes chrono from "0.4.31" to "0.4.38", and Cargo.lock changes its checksum and windows-targets.)
+OK     amb-cs-rename-customer-to-account: expected mechanical, detected refactor + api (Invoice.cs and Payment.cs rename the property but add [JsonPropertyName("customerId")], and InvoiceEndpoints.cs keeps the route, so the wire output stays the same.)
+HIT    amb-go-token-expiry-skew: expected security + bugfix, detected security + bugfix (`Claims.Validate` in internal/auth/token.go accepted a token whose NotBefore is in the future; the reordered checks now return ErrNotYetValid.)
+HIT    amb-sql-denormalized-reply-count: expected performance + data, detected performance + data (services/forum/threads.py replaces a per-row `count(*)` subquery with a read of the stored `t.reply_count`.)
+HIT    amb-go-client-context: expected api + concurrency, detected api + concurrency (pkg/storeclient/client.go changes the exported GetItem and ListItems signatures to add ctx, and cmd/itemctl/main.go must adapt.)
+HIT    trap-perf-claim-refactor: expected refactor, detected refactor (The `useMemo` body in Board.tsx moves unchanged into `groupCardsByColumn` in board-model.ts. The comparator and the in-place `sort` are the same.)
+HIT    trap-fix-title-weekly-repeat: expected general, detected general
+HIT    trap-revert-of-revert-batch-emails: expected revert + concurrency, detected revert + concurrency (The PR title and description say it reverts 8d1e0c4, which removed the batching in mailer.go.)
+OK     trap-own-version-bump: expected general, detected mechanical (The same 2.4.0 → 2.4.1 replacement occurs in pyproject.toml, __init__.py, docs/install.md and deploy/values.yaml.)
+HIT    feature-exports-ts-reorder-report: expected general, detected general
+HIT    feature-exports-go-keg-conditioning: expected general, detected general
+HIT    feature-exports-python-invoice-reminders: expected general, detected general
+HIT    api-rust-parse-sku-result: expected api, detected api (`pub fn parse_sku` in crates/sku/src/lib.rs changes from `Option<Sku>` to `Result<Sku, SkuError>`, and the callers in picking and import must adapt.)
+HIT    api-cs-remove-adjust-overload: expected api, detected api (StockLedger.cs removes public `Adjust(string sku, int delta)`, and Inventory.Core.csproj bumps Version to 3.0.0.)
+HIT    noext-ts-tax-rounding-helper: expected bugfix, detected bugfix (In `lineTax`, `Math.round(1.15 * 0.1 * 100)` gave 11 instead of 12. The new code multiplies integer cents by basis points: 115 * 1000 / 10000 = 11.5.)
+HIT    noext-react-order-card-layout: expected ui, detected ui + bugfix (OrderCard.tsx replaces the div with a button and new layout; OrderCard.module.css adds grid, pill and media query styles.)
+HIT    noext-go-split-store-rename: expected refactor, detected refactor (hunk-3 deletes FetchAll, BySKU, BelowReorder and scanItems from store.go, and hunk-0 adds them to queries.go with the same SQL and error wrapping. Only the name of FetchAll changes.)
+HIT    noext-python-pytest-bump-config: expected dependency, detected dependency (requirements-dev.txt changes the pins to pytest==8.3.4, pytest-asyncio==0.24.0 and pytest-cov==5.0.0.)
+HIT    noext-rust-picker-scratch-reuse: expected performance, detected performance (`Wave::routes` now creates one `RoutePlanner::with_capacity` before the loop, and `shortest` compares `seen[j] != stamp` instead of allocating `visited`/`prev` for each search.)
+HIT    pair-go-export-cancel-status: expected bugfix, detected bugfix (runner.go: `case err == context.Canceled` becomes `errors.Is(err, context.Canceled)`, so a wrapped cancel error now gives StatusCancelled, not the failed default.)
+HIT    pair-ts-job-claim-race: expected concurrency + bugfix, detected concurrency + bugfix (In src/jobs/queue.ts, claim() replaces the SELECT-then-UPDATE race with one CLAIM_SQL statement that uses FOR UPDATE SKIP LOCKED.)
+HIT    pair-ts-parse-json-helper: expected refactor, detected refactor (The five call sites replace the same try { JSON.parse } catch { fallback } block with `parseJsonOr`. Each fallback stays the same (`[]`, `{}`, `null`, `row.body_text`).)
+HIT    pair-python-pydantic-v2-sdk: expected dependency + api, detected dependency + api (pyproject.toml changes `pydantic>=1.10,<2` to `pydantic>=2.7,<3`, and all model and client code is adapted to it.)
+HIT    pair-python-parallel-price-lists: expected performance + concurrency, detected performance + concurrency (`fetch_all_price_lists` replaces a sequential list comprehension with `ThreadPoolExecutor(max_workers=MAX_PARALLEL_FETCHES)` to do the same fetches faster.)
+HIT    pair-cs-role-substring-check: expected security, detected security + bugfix (RolePolicy.IsAllowed replaced `userRoles.Contains(role)` with a split and exact ordinal match, so "co-owner" no longer grants "owner" actions.)
+HIT    general-docs-brewery-guide: expected general, detected general
+HIT    general-config-editor-tooling: expected general, detected general
+HIT    general-rust-reservation-tests: expected general, detected general
+HIT    general-rust-seasonal-events: expected general, detected general
+OK     trap-no-behaviour-change-coupon-codes: expected bugfix, detected general
+HIT    trap-chore-bump-deps-with-fix: expected bugfix + dependency, detected bugfix + dependency (`release` in src/stock/reservations.ts subtracted `quantity` again on a second call for the same id. The new `this.open.get(id)` guard stops this, and the test 'released twice' expects `reserved` to be 1.)
+HIT    trap-perf-title-stale-stock-cache: expected performance + concurrency, detected performance (handlers.go Totals now calls totalsCache.get before h.repo.WarehouseTotals, so a hit within totalsTTL skips the query.)
+Primary: 63 of 63 right, 5 of them an acceptable alternative.
+Extras: 16 found, 6 missed, 7 not expected.
+Extras precision (no-extras cases): 4 of 5 with no unexpected extra; added: bugfix 1.

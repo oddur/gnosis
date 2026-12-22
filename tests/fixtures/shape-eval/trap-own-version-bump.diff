@@ -1,0 +1,51 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index 1cfffb2..b4edf5d 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,5 +1,5 @@
+ [project]
+ name = "tidewatch"
+-version = "2.4.0"
++version = "2.4.1"
+ description = "Reads tide gauge feeds and raises alerts"
+ requires-python = ">=3.11"
+diff --git a/src/tidewatch/__init__.py b/src/tidewatch/__init__.py
+index 8be4c2a..05fb3eb 100644
+--- a/src/tidewatch/__init__.py
++++ b/src/tidewatch/__init__.py
+@@ -1 +1 @@
+-__version__ = "2.4.0"
++__version__ = "2.4.1"
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index cb8e32f..178dd2b 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,4 +2,10 @@
+ 
++## 2.4.1 (2025-07-08)
++
++- Gauges that report in feet are converted before the threshold check (#212).
++- The `--since` option accepts a date without a time (#215).
++- The alert email names the gauge's station, not only its id (#217).
++
+ ## 2.4.0 (2025-06-20)
+ 
+ - Alerts can be muted per gauge for a time window.
+diff --git a/docs/install.md b/docs/install.md
+index 3e095a5..3a0c312 100644
+--- a/docs/install.md
++++ b/docs/install.md
+@@ -9,3 +9,3 @@ Install from the internal package index:
+ ```sh
+-pip install tidewatch==2.4.0
++pip install tidewatch==2.4.1
+ ```
+diff --git a/deploy/values.yaml b/deploy/values.yaml
+index 4524849..dbb51a7 100644
+--- a/deploy/values.yaml
++++ b/deploy/values.yaml
+@@ -3,3 +3,3 @@ image:
+   repository: registry.example.com/tidewatch
+-  tag: "2.4.0"
++  tag: "2.4.1"
+   pullPolicy: IfNotPresent
