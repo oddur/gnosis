@@ -52,6 +52,7 @@ import { MoveNavigation } from '../lib/use-moved-symbols';
 import { READER_SCROLLS, jumpPhase, readerScrolls, waitsForReveal } from '../lib/jump-retry';
 import { moveEditsLabel, moveNoteLines, moveWords, movedLineKeys } from '../lib/moved-symbols-view';
 import { SINCE_CSS, markSince } from '../lib/since-viewed-marks';
+import { COMPARISON_HOLDER, diffHosts, lineElement } from '../lib/diff-line-lookup';
 import { registerSinceTarget } from '../lib/since-viewed-nav';
 import type { SinceRemoved, SinceViewedLines } from '../lib/since-viewed';
 import { hunkChangedSince, interdiffWithin, unchangedRuns } from '../lib/since-review';
@@ -822,7 +823,8 @@ function lineAtPoint(x: number, y: number, section: Element): LinePoint | undefi
   let hit = document.elementFromPoint(x, y);
   if (hit?.shadowRoot) hit = hit.shadowRoot.elementFromPoint(x, y) ?? hit;
   const host = hit && (hit.getRootNode() as ShadowRoot).host;
-  if (!hit || !host || !section.contains(host)) return undefined;
+  // The comparison's rows (Only what changed) are numbered by the baseline: they are no place in the PR diff.
+  if (!hit || !host || !section.contains(host) || host.closest(COMPARISON_HOLDER)) return undefined;
   const line = hit.closest<HTMLElement>('[data-line]');
   if (!line) return undefined;
   const before = line.dataset.lineType === 'change-deletion';
@@ -1296,31 +1298,7 @@ export interface DiffNavigator {
   goTo(destination: DiffDestination): void;
 }
 
-/**
- * The diffs under `scope`, without a diff or an editor inside one's annotations, such as a conflict's in-place editor
- * (#445 item 11): marks and line lookups are for the diff's own rows, never for code in a card under them.
- */
-export function diffHosts(scope: ParentNode): HTMLElement[] {
-  return [...scope.querySelectorAll<HTMLElement>('diffs-container')].filter(
-    (host) => !host.parentElement?.closest('diffs-container')
-  );
-}
-
-/**
- * The row of a line on one side, in the diffs under `scope`: deleted rows and the old column's rows carry old
- * numbers in `data-line`, the rest new ones, with the other side's number in `data-alt-line`.
- */
-function lineElement(scope: ParentNode, side: LinePoint['side'], line: number): HTMLElement | undefined {
-  const selector = `[data-line="${line}"], [data-alt-line="${line}"]`;
-  for (const host of diffHosts(scope))
-    for (const row of host.shadowRoot?.querySelectorAll<HTMLElement>(selector) ?? []) {
-      const type = row.dataset.lineType;
-      if (type === (side === 'before' ? 'change-addition' : 'change-deletion')) continue;
-      const own = type === 'change-addition' || type === 'change-deletion' || (side === 'before') === !!row.closest('[data-deletions]');
-      if (Number(own ? row.dataset.line : row.dataset.altLine) === line) return row;
-    }
-  return undefined;
-}
+export { diffHosts } from '../lib/diff-line-lookup';
 
 /**
  * Opens the levels a narrow pinned breadcrumb folded into "…" (#417): a list under the bar, outermost first, of the
@@ -2017,6 +1995,8 @@ export function ChangesDiff<A>({
     !!only && block.changed && !shownByTagFilter(block.tag?.tags, only) && !tagOpened.has(tagOpenKey(block.lines));
   const latestTagFolded = useRef(tagFolded);
   latestTagFolded.current = tagFolded;
+  // Changes since your review's fold bars (below): a jump into what one stands for opens it, and aims again.
+  const latestReviewFolds = useRef<{ folded: ReadonlyMap<string, { keys: string[] }>; absorbed: ReadonlyMap<number, string>; open: (first: string) => void }>(undefined);
   const latestOpenTagged = useRef(openTagged);
   latestOpenTagged.current = openTagged;
   const latestNoise = useRef(noise);
@@ -2362,6 +2342,17 @@ export function ChangesDiff<A>({
         const under = top + barHeight;
         landed = undefined;
         if (place.kind === 'top') return { y: element.getBoundingClientRect().top, to: top + 1, exact: true };
+        const folds = latestReviewFolds.current;
+        // The line is in a run of hunks folded since the review, or in lines its bar took in: it opens, and the jump
+        // aims again once it renders.
+        const foldOf = place.kind === 'gap' ? folds?.absorbed.get(place.gap) : place.kind === 'row' ? folds?.folded.get(place.key)?.keys[0] : undefined;
+        if (folds && foldOf) {
+          if (!openedQuiet.has(`fold:${foldOf}`)) {
+            openedQuiet.add(`fold:${foldOf}`);
+            folds.open(foldOf);
+          }
+          return undefined;
+        }
         if (place.kind === 'gap') {
           const gapBar = element.querySelector<HTMLElement>(`[data-gap="${place.gap}"]`);
           if (!gapBar) return undefined;
@@ -2647,7 +2638,16 @@ export function ChangesDiff<A>({
   const [shownFolds, setShownFolds] = useState<ReadonlySet<string>>(NO_KEYS_SHOWN);
   const [onlyChanged, setOnlyChanged] = useState<ReadonlySet<string>>(NO_KEYS_SHOWN);
   const reviewFolds = useMemo(() => {
-    type Fold = { first: boolean; count: number; after: [number, number]; before: [number, number]; keys: string[]; trailing?: { hidden?: number } };
+    type Fold = {
+      first: boolean;
+      count: number;
+      after: [number, number];
+      before: [number, number];
+      keys: string[];
+      trailing?: { hidden?: number };
+      /** Every line the bar stands for, with the gaps it absorbed: a jump to one of them opens the bar. */
+      cover: { after: [number, number]; before: [number, number] };
+    };
     const folded = new Map<string, Fold>();
     const changedSince = new Set<string>();
     // Changed hunks whose comparison differs from the PR diff's own change: only these offer "Only what changed". An
@@ -2655,7 +2655,9 @@ export function ChangesDiff<A>({
     const toggles = new Map<string, InterdiffHunk[]>();
     // The trailing gaps a fold bar stands for: one bar, not "1 unchanged hunk" over "358 more lines".
     const mergedTrailing = new Set<number>();
-    if (!sinceReview) return { folded, changedSince, toggles, mergedTrailing, outside: [] as InterdiffHunk[] };
+    // The gaps a bar stands for, by index, with the first hunk key of its run: a jump into one opens the run.
+    const absorbed = new Map<number, string>();
+    if (!sinceReview) return { folded, changedSince, toggles, mergedTrailing, absorbed, outside: [] as InterdiffHunk[] };
     const hunkBlocks = blocks.flatMap((block) => (block.kind === 'hunk' && block.changed ? [block] : []));
     const flags = hunkBlocks.map((block) => hunkChangedSince(block.lines.after, sinceReview.lines));
     // A hunk with a comment or the line to show never folds.
@@ -2675,18 +2677,34 @@ export function ChangesDiff<A>({
         const last = members[members.length - 1];
         const after: [number, number] = [members[0].lines.after[0], last.lines.after[1]];
         const before: [number, number] = [members[0].lines.before[0], last.lines.before[1]];
-        // The file's last lines right after the run fold into its bar, when they are plain unchanged lines.
-        const next = blocks[blocks.indexOf(last) + 1];
+        // The file's last lines right after the run fold into its bar, when they are plain unchanged lines; so do the
+        // plain lines above it, whose header the bar replaces, and the gaps between its hunks.
+        const from = blocks.indexOf(members[0]),
+          to = blocks.indexOf(last);
+        const above = blocks[from - 1];
+        const leading = above?.kind === 'gap' && above.below && plainGap(above) ? above : undefined;
+        const next = blocks[to + 1];
         const trailing = next?.kind === 'gap' && !next.below && plainGap(next) ? next : undefined;
         if (trailing) mergedTrailing.add(trailing.gap.index);
+        for (const gap of [leading, ...blocks.slice(from, to), trailing]) if (gap?.kind === 'gap') absorbed.set(gap.gap.index, keys[0]);
+        const lead = leading?.gap.newStart ?? after[0];
+        const tail = trailing ? (trailing.gap.newEnd ?? Infinity) : after[1];
+        const offset = (gap: typeof leading) => gap?.gap.oldOffset ?? 0;
+        const cover = {
+          after: [Math.min(lead, after[0]), Math.max(tail, after[1])] as [number, number],
+          before: [Math.min(lead + offset(leading), before[0]), Math.max(tail + offset(trailing), before[1])] as [number, number],
+        };
         members.forEach((block, i) =>
-          folded.set(block.key, { first: i === 0, count: run.count, after, before, keys, ...(trailing ? { trailing: { hidden: trailing.hidden } } : {}) })
+          folded.set(block.key, { first: i === 0, count: run.count, after, before, keys, cover, ...(trailing ? { trailing: { hidden: trailing.hidden } } : {}) })
         );
       }
-    return { folded, changedSince, toggles, mergedTrailing, outside: [...sinceReview.outside] };
+    return { folded, changedSince, toggles, mergedTrailing, absorbed, outside: [...sinceReview.outside] };
   }, [blocks, sinceReview, shownFolds, bySlice, targetKey]);
+  latestReviewFolds.current = { folded: reviewFolds.folded, absorbed: reviewFolds.absorbed, open: (first) => setShownFolds((shown) => new Set([...shown, first])) };
   // "Only what changed": the comparison's hunks as slices of the same diff, with the same renderer, gutter and colours
-  // as the PR diff's (the Shared Diff Rule). Their old numbers are the baseline's, so they take no comments.
+  // as the PR diff's (the Shared Diff Rule). Their numbers are the baseline's and the head's, not the PR diff's: they take
+  // no comments, none of the PR diff's line marks (rails, quiet, moved, written, since), and no part in its line
+  // lookups (lib/diff-line-lookup.ts skips their holder).
   const interdiffOptions = useMemo(
     () => ({
       ...stableOptions,
@@ -2695,27 +2713,40 @@ export function ChangesDiff<A>({
       onLineNumberClick: undefined,
       enableLineSelection: false,
       onLineSelected: undefined,
+      onPostRender: () => undefined,
     }),
     [stableOptions]
   );
+  // Parsed as a modified file whatever the PR's status: an added file's comparison can remove lines.
+  const comparisonFile = useMemo(() => ({ ...file, status: 'modified' as const }), [file]);
+  // The slices of the comparisons on show, reused by content; only the ones in use are kept.
   const interdiffCache = useRef(new Map<string, DiffSlice[]>());
+  const interdiffSlices = useMemo(() => {
+    const next = new Map<string, DiffSlice[]>();
+    const build = (key: string, hunks: readonly InterdiffHunk[]) =>
+      hunks.map((hunk, index) => {
+        const gapHunk = { oldStart: hunk.oldStart, newStart: hunk.newStart, rows: hunk.rows, noEofOld: false, noEofNew: false };
+        const id = sliceCacheId(`${key}:${index}`, gapHunk, comparisonFile);
+        const slices = interdiffCache.current.get(id) ?? hunkSlices(`${key}:${index}`, gapHunk, comparisonFile, parse);
+        next.set(id, slices);
+        return { id, range: hunkRange(gapHunk), slices };
+      });
+    const out = new Map<string, ReturnType<typeof build>>();
+    for (const [key, within] of reviewFolds.toggles) if (onlyChanged.has(key)) out.set(`since-review-interdiff-${key}`, build(`since-review-interdiff-${key}`, within));
+    if (reviewFolds.outside.length) out.set('since-review-outside', build('since-review-outside', reviewFolds.outside));
+    interdiffCache.current = next;
+    return out;
+  }, [reviewFolds, onlyChanged, comparisonFile]);
   const interdiffBlock = (key: string, hunks: readonly InterdiffHunk[], label: string) => (
     <div key={key} className="since-review-interdiff" role="group" aria-label={label} data-since-review-interdiff="" data-since-review-interdiff-rows={hunks.flatMap((hunk) => hunk.rows.map((row) => (row.type === '+' ? 'added' : row.type === '-' ? 'removed' : 'context'))).join(',')}>
-      {hunks.map((hunk, index) => {
-        const gapHunk = { oldStart: hunk.oldStart, newStart: hunk.newStart, rows: hunk.rows, noEofOld: false, noEofNew: false };
-        const id = sliceCacheId(`${key}:${index}`, gapHunk, file);
-        let slices = interdiffCache.current.get(id);
-        if (!slices) interdiffCache.current.set(id, (slices = hunkSlices(`${key}:${index}`, gapHunk, file, parse)));
-        const range = hunkRange(gapHunk);
-        return (
-          <Fragment key={id}>
-            <InterdiffLabel range={range.label} spoken={range.spoken} />
-            {slices.map((slice) => (
-              <SliceDiff key={slice.key} slice={slice} options={interdiffOptions} annotations={NO_ANNOTATIONS} renderAnnotation={stableRender} style={style} />
-            ))}
-          </Fragment>
-        );
-      })}
+      {(interdiffSlices.get(key) ?? []).map(({ id, range, slices }) => (
+        <Fragment key={id}>
+          <InterdiffLabel range={range.label} spoken={range.spoken} />
+          {slices.map((slice) => (
+            <SliceDiff key={slice.key} slice={slice} options={interdiffOptions} annotations={NO_ANNOTATIONS} renderAnnotation={stableRender} style={style} />
+          ))}
+        </Fragment>
+      ))}
     </div>
   );
   const toggleOnly = (key: string) =>
@@ -2727,11 +2758,17 @@ export function ChangesDiff<A>({
     });
   // A changed hunk's header in review mode: "Go to change" to its first changed line, then "Only what changed".
   const headed = new Set<string>();
-  const headerSince = (key: string): SinceLabel | undefined => {
+  // A hunk Show only or Diff appearance folds to a bar shows no rows to switch: it gets no switch, so `o` goes on to a
+  // real one.
+  const hiddenHunk = (block: Extract<(typeof blocks)[number], { kind: 'hunk' }>) =>
+    !block.slices.some((slice) => bySlice.has(slice.key) || slice.key === targetKey) && ((!!hunkTags?.only && tagFolded(block)) || !!block.quiet?.hidden);
+  const switchable = (block: Extract<(typeof blocks)[number], { kind: 'hunk' }>) => reviewFolds.toggles.has(block.key) && !hiddenHunk(block);
+  const headerSince = (block: Extract<(typeof blocks)[number], { kind: 'hunk' }>): SinceLabel | undefined => {
+    const key = block.key;
     const base = sinceLabel(key);
-    if (!sinceReview || (!base && !reviewFolds.toggles.has(key))) return base;
+    if (!sinceReview || (!base && !switchable(block))) return base;
     headed.add(key);
-    const toggle = reviewFolds.toggles.has(key) ? <OnlyChangedToggle pressed={onlyChanged.has(key)} onToggle={() => toggleOnly(key)} /> : undefined;
+    const toggle = switchable(block) ? <OnlyChangedToggle pressed={onlyChanged.has(key)} onToggle={() => toggleOnly(key)} /> : undefined;
     return {
       ...(base ?? {}),
       label: base ? 'Go to change' : null,
@@ -2768,6 +2805,7 @@ export function ChangesDiff<A>({
       after={fold.after}
       before={fold.before}
       trailing={fold.trailing}
+      cover={fold.cover}
       onShow={() => setShownFolds((shown) => new Set([...shown, fold.keys[0]]))}
     />
   );
@@ -2796,10 +2834,10 @@ export function ChangesDiff<A>({
           fileOnly={!!structure && changedHunks.has(key) && !scopes?.get(key)}
           fileName={name}
           note={scopeNote}
-          range={next?.kind === 'hunk' && next.changed ? next.range : undefined}
-          counts={next?.kind === 'hunk' && next.changed ? next.counts : undefined}
-          since={next?.kind === 'hunk' ? headerSince(next.key) : undefined}
-          tag={next?.kind === 'hunk' && next.changed ? next.tag : undefined}
+          range={next?.kind === 'hunk' && next.changed && !nextFold ? next.range : undefined}
+          counts={next?.kind === 'hunk' && next.changed && !nextFold ? next.counts : undefined}
+          since={next?.kind === 'hunk' && !nextFold ? headerSince(next) : undefined}
+          tag={next?.kind === 'hunk' && next.changed && !nextFold ? next.tag : undefined}
           onShowDefinition={onShowDefinition}
           plain={plainGaps}
           onCollapseScope={onCollapseScope}
@@ -2863,7 +2901,7 @@ export function ChangesDiff<A>({
             action={structure && <ShowDefinition scope={scope} onShow={onShowDefinition} onCollapse={onCollapseScope} />}
             range={block.range}
             counts={block.counts}
-            since={headerSince(block.key)}
+            since={headerSince(block)}
             tag={block.tag}
             live
           />
@@ -2950,7 +2988,7 @@ export function ChangesDiff<A>({
       );
     // A hunk changed since the review can show only what changed: the comparison's rows in place of the PR diff's.
     // Its switch is in the hunk's header; a hunk that has none (right after another, with no gap) gets it on a row.
-    const within = reviewFolds.toggles.get(block.key);
+    const within = switchable(block) ? reviewFolds.toggles.get(block.key) : undefined;
     if (within) {
       if (!headed.has(block.key))
         current.children.push(

@@ -27,7 +27,7 @@ import { landOnSection, MOVED_SECTION_NOTICE, sectionStableId } from '../lib/sec
 import { useSinceRead } from '../lib/use-since-read';
 import { SinceReviewContext, explanationOpenedBefore, recordExplanationOpened } from '../lib/use-since-review';
 import { CANT_TELL, baselineDetail, baselineLabel, markChangesRead, returnMode, showWhole, withSeenSections } from '../lib/since-review';
-import { explanationChanges, type MemberComparison } from '../lib/since-review-explanation';
+import { behindHead, explanationChanges, type MemberComparison } from '../lib/since-review-explanation';
 import type { SectionSummary, SinceReviewView } from './SinceReviewCard';
 import { SinceReviewDiffContext } from './SinceReviewDiff';
 import { briefChanged, briefFingerprint, commitsSince, sectionsRewritten } from '../lib/since-read';
@@ -361,6 +361,9 @@ function ExplanationWorkspace({
     ? // The count is for the newest explanation; an older one selected shows no count.
       !!review && review.reviewId === local.reviewId && local.changedFiles > 0
     : review && (!review.snapshot || review.snapshot.fingerprint !== fingerprint(item.subject));
+  // Behind the head (lib/since-review-explanation.ts `behindHead`): the one rule the card's Update explanation and
+  // the banner share. `changed` above is wider: a new title, description or base also dates the explanation.
+  const headBehind = !local && !!review && behindHead(review, item.subject.members);
   // Reduce noise: the repository's level changed since this explanation followed it, so it is out of date.
   const noiseRepository = review?.noiseReduction?.repository;
   const currentNoise = preferences && noiseRepository ? savedNoiseLevel(preferences, noiseRepository) : undefined;
@@ -536,9 +539,10 @@ function ExplanationWorkspace({
       onShowWhole: () => update((record) => showWhole(record, sinceReview.head)),
       onMarkRead: () => update(markChangesRead),
       onSeen: (ids) => update((record) => withSeenSections(record, ids, changedIds)),
-      ...(reviewChanges.behind && !limited.length ? { onUpdate: () => generate('update') } : {}),
+      behind: headBehind,
+      ...(headBehind && !limited.length ? { onUpdate: () => generate('update') } : {}),
     };
-  }, [sinceReview, reviewChanges, reviewReturn, sinceRead?.result, sinceRead?.baselineBrief, shownForReview, changedIds, limited.length, summaries, summaryKey, summaryFailed]);
+  }, [sinceReview, reviewChanges, reviewReturn, sinceRead?.result, sinceRead?.baselineBrief, shownForReview, changedIds, limited.length, summaries, summaryKey, summaryFailed, headBehind]);
   // The card offers Update explanation for these changes: the page's own "earlier version" banner would say it twice.
   const cardUpdates = !!sinceReviewView?.onUpdate && !local;
   const showEmpty = !shownReview && !wanted && !running && !failed && !error && !loadError;
@@ -734,7 +738,7 @@ function ExplanationWorkspace({
       )}
       {sinceReview?.rewritten && shownReview && !readingDraft && (
         <div className="explanation-status" role="status" data-since-review-rewritten="">
-          <span>{rewrittenText(sinceReview.members.every((member) => member.baseline.kind === 'read'))}</span>
+          <span>{rewrittenText(sinceReview.members.length > 0 && sinceReview.members.every((member) => member.baseline.kind === 'read'))}</span>
           <Button variant="outline" size="sm" data-since-review-open-changes="" onClick={onOpenChanges}>
             Open Changes
           </Button>

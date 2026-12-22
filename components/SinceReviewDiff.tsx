@@ -36,6 +36,7 @@ export function UnchangedHunksBar({
   after,
   before,
   trailing,
+  cover,
   onShow,
 }: {
   count: number;
@@ -43,6 +44,8 @@ export function UnchangedHunksBar({
   before: readonly [number, number];
   /** The run ends the file: the lines after its last hunk, when the patch says how many. */
   trailing?: { hidden?: number };
+  /** Every line the bar stands for, with the unchanged lines around its hunks that it took in. */
+  cover?: { after: readonly [number, number]; before: readonly [number, number] };
   onShow: () => void;
 }) {
   const end = trailing?.hidden !== undefined ? after[1] + trailing.hidden : after[1];
@@ -57,10 +60,11 @@ export function UnchangedHunksBar({
       data-trailing=""
       data-since-review-fold={count}
       data-since-review-fold-trailing={trailing ? '' : undefined}
-      // A jump into its lines opens it, as one into a quiet change's does (lib/diff-here.ts `openQuietLine`).
+      // A jump into its lines, or the lines around them it took in, opens it, as one into a quiet change's does
+      // (lib/diff-here.ts `openQuietLine`; `Infinity` for the file's end when the patch does not say where it is).
       data-noise-bar="unchanged since your review"
-      data-noise-after={after.join('-')}
-      data-noise-before={before.join('-')}
+      data-noise-after={(cover?.after ?? after).join('-')}
+      data-noise-before={(cover?.before ?? before).join('-')}
     >
       <span className="diff-gap-trailing">
         <span className="diff-noise-label">{hunks(count)}</span>

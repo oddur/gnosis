@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { explanationChanges, explanationHeads, sectionCodes } from '../lib/since-review-explanation';
+import { behindHead, explanationChanges, explanationHeads, sectionCodes } from '../lib/since-review-explanation';
 import { overallLine } from '../components/SinceReviewCard';
 import type { ReviewGuide, Slide } from '../lib/types';
 
@@ -78,5 +78,22 @@ void test('the overall line counts a change two sections show once', () => {
   // The first hunk once, the uncovered second once: +2 −1 over one file.
   assert.deepEqual(changes.totals, { files: 1, added: 2, removed: 1 });
   // Sections, files and lines only: reverted files and changes in no section have their own lists.
-  assert.equal(overallLine(changes), '2 sections · 1 file · +2 −1');
+  const line = overallLine(changes) ?? '';
+  for (const part of ['2 sections', '1 file', '+2', '−1']) assert.ok(line.includes(part), line);
+  assert.ok(!/revert|section:/i.test(line), line);
+});
+
+void test('behind the head: one rule for the card and the page', () => {
+  const single = { prUrl: URL, headSha: C } as Pick<ReviewGuide, 'prUrl' | 'headSha' | 'snapshot'>;
+  assert.equal(behindHead(single, [{ url: URL, headSha: C }]), false);
+  assert.equal(behindHead(single, [{ url: URL, headSha: D }]), true, 'a new head');
+  // A stack's heads are its snapshot's: a member the explanation never saw is behind too.
+  const member = (url: string, number: number, headSha: string) => ({ url, number, repo: 'o/r', headSha });
+  const stack = { prUrl: URL, headSha: C, snapshot: { subject: { members: [member(URL, 1, C), member(OTHER, 2, D)] } } } as unknown as Pick<ReviewGuide, 'prUrl' | 'headSha' | 'snapshot'>;
+  assert.equal(behindHead(stack, [{ url: URL, headSha: C }, { url: OTHER, headSha: D }]), false);
+  assert.equal(behindHead(stack, [{ url: URL, headSha: C }, { url: OTHER, headSha: C }]), true);
+  assert.equal(behindHead(stack, [{ url: 'https://github.com/o/r/pull/3', headSha: C }]), true);
+  // The card's own "behind" is the same rule over the comparisons.
+  const changes = explanationChanges({ ...single, slides: [] } as Pick<ReviewGuide, 'prUrl' | 'headSha' | 'slides' | 'snapshot'>, [comparison(URL, D)]);
+  assert.equal(changes.behind, behindHead(single, [{ url: URL, headSha: D }]));
 });

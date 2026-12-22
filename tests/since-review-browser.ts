@@ -76,6 +76,11 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'char', keyCode, modifiers });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
   };
+  /** Selects a file in Changes' tree (in a shadow root), so the stream goes to it and draws it. */
+  const openFile = (name: string) =>
+    js(
+      `(()=>{const deep=(s,r=document)=>[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].flatMap(e=>e.shadowRoot?deep(s,e.shadowRoot):[])];deep('[role=treeitem]').find(e=>e.getAttribute('aria-label')===${JSON.stringify(name)}).click()})()`
+    );
   const started = Date.now();
   /** Prints how far the suite got, for the job log. */
   const step = (name: string) => console.log(`[since-review] ${name} at ${((Date.now() - started) / 1000).toFixed(1)}s`);
@@ -129,6 +134,14 @@ void app.whenReady().then(async () => {
     // Drawn by the PR diff's own renderer, under a label with its lines; no raw @@ header.
     await wait(`!!${interdiff}.querySelector('diffs-container') && !!${interdiff}.querySelector('[data-since-review-interdiff-label] .diff-gap-range')`, 'the shared diff renderer');
     assert.equal(await js(`${interdiff}.textContent.includes('@@')`), false, 'no raw hunk header');
+    // Its rows are the comparison's, not the PR diff's: none of the PR diff's line marks land on them.
+    const comparisonRows = `[...${interdiff}.querySelectorAll('diffs-container')].flatMap(h=>[...(h.shadowRoot?.querySelectorAll('[data-line]')??[])])`;
+    await wait(`${comparisonRows}.length>=4`, 'the comparison’s rows drawn');
+    assert.equal(
+      await js(`[...${interdiff}.querySelectorAll('diffs-container')].flatMap(h=>[...(h.shadowRoot?.querySelectorAll('[data-since-line],[data-moved-line],[data-noise-line],[data-written-line],[data-scope-rail]')??[])]).length`),
+      0,
+      'no PR line marks on the comparison'
+    );
     await capture('changes-only-what-changed');
     await js(`${changes}.querySelector('[data-since-review-only]').click()`);
     await wait(`!${changes}.querySelector('[data-since-review-interdiff]')`, 'the PR diff again');
@@ -216,6 +229,24 @@ void app.whenReady().then(async () => {
     const added = "document.querySelector('.commit-stream-row[data-file=\"src/transport/reconnect-policy.ts\"]')";
     await wait(`${filter}?.getAttribute('aria-pressed')==='true' && !!${added}?.querySelector('diffs-container') && !!${changes}?.querySelector('[data-since-review-only]')`, 'the added file under the filter');
     assert.equal(await js(`${added}.querySelectorAll('[data-since-review-only]').length`), 0, 'no Only what changed on an added file');
+    // A file the PR adds that changed again after the review has rows of its own to show: they draw, removed line too.
+    const budget = "document.querySelector('.commit-stream-row[data-file=\"src/transport/retry-budget.ts\"]')";
+    await openFile('retry-budget.ts');
+    await wait(`!!${budget}?.querySelector('[data-since-review-only]')`, 'the added, edited file’s switch');
+    await js(`${budget}.querySelector('[data-since-review-only]').click()`);
+    await wait(
+      `${budget}.querySelector('[data-since-review-interdiff]')?.dataset.sinceReviewInterdiffRows==='context,removed,added,context' && [...${budget}.querySelectorAll('[data-since-review-interdiff] diffs-container')].flatMap(h=>[...(h.shadowRoot?.querySelectorAll('[data-line]')??[])]).length>=4`,
+      'the added file’s comparison rows'
+    );
+    // A hunk Diff appearance hides as a quiet change has no switch: o goes to a real one.
+    const format = "document.querySelector('.commit-stream-row[data-file=\"src/format.ts\"]')";
+    await openFile('format.ts');
+    await wait(`!!${format}?.querySelector('[data-since-review-only]')`, 'the re-indented file’s switch');
+    await js('document.activeElement?.blur()');
+    press('w');
+    await wait(`!!${format}.querySelector('[data-noise-bar]') && !${format}.querySelector('[data-since-review-only]')`, 'no switch on a hidden hunk');
+    press('w');
+    await wait(`!${format}.querySelector('[data-noise-bar]') && !!${format}.querySelector('[data-since-review-only]')`, 'the switch back with the hunk');
     await openExplanation();
     // Tab goes from one changed section to the next; Enter on one jumps to it.
     await js(`${card}.querySelector('[data-since-review-section="1"]').focus()`);
@@ -237,6 +268,17 @@ void app.whenReady().then(async () => {
     press('n');
     await waitSettled(win.webContents, 'explanation-navigation');
     await wait(reading(2), 'n to the next changed section');
+
+    step('big jump');
+    // ── A jump into lines a fold bar took in (the file's last lines) opens it and lands ──
+    await returnTo('&sr-big');
+    const check = `${sectionOne}.querySelector('.review-check-source')`;
+    await wait(`!!${check} && !!${sectionOne}.querySelector('[data-since-review-fold-trailing]')`, 'the check and the fold over the file’s end');
+    await js(`${check}.click()`);
+    await wait(
+      `!${sectionOne}.querySelector('[data-since-review-fold-trailing]') && [...${sectionOne}.querySelectorAll('diffs-container')].some(h=>[...(h.shadowRoot?.querySelectorAll('[data-line-number="400"]')??[])].some(r=>{const b=r.getBoundingClientRect();return b.height>0&&b.top>=0&&b.bottom<=innerHeight}))`,
+      'the jump to line 400 lands'
+    );
 
     step('behind');
     // ── The explanation is older than the changes: one note, and Update explanation on the card alone ──

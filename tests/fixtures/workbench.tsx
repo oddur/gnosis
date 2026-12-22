@@ -1809,6 +1809,22 @@ if (new URLSearchParams(location.search).has('since-review')) {
   const sinceHunks = bigScenario ? bigHunks.map((h) => hunk(h.header, h.body)) : [hunk(first, firstBody), hunk(second, secondBody)];
   const sincePatch = bigScenario ? bigHunks.map((h) => `${h.header}\n${h.body}`).join('\n') : `${first}\n${firstBody}\n${second}\n${secondBody}`;
   const many = crit.has('sr-many');
+  // With &sr-many, two more files. src/transport/retry-budget.ts is new in the PR, and was edited after the review: its
+  // comparison removes a line, so Only what changed has rows of its own. src/format.ts only re-indents a line, a
+  // quiet change Diff appearance can hide, and that line was re-indented again after the review.
+  const manyExtraFiles = [
+    { path: 'src/transport/retry-budget.ts', status: 'added' as const, additions: 3, deletions: 0, changeId: 'since-budget', patch: '@@ -0,0 +1,3 @@\n+export const budget = 10;\n+export const refill = 2;\n+export const floor = 1;' },
+    { path: 'src/format.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'since-format', patch: '@@ -1,3 +1,3 @@\n const a = 1;\n-const  b = 2;\n+const b = 2;\n const c = 3;' },
+  ];
+  const text = (content: string) => ({ kind: 'text' as const, content });
+  const manyExtraContents: Record<string, { before: { kind: 'absent' } | ReturnType<typeof text>; after: ReturnType<typeof text> }> = {
+    'src/transport/retry-budget.ts': { before: { kind: 'absent' }, after: text('export const budget = 10;\nexport const refill = 2;\nexport const floor = 1;') },
+    'src/format.ts': { before: text('const a = 1;\nconst  b = 2;\nconst c = 3;'), after: text('const a = 1;\nconst b = 2;\nconst c = 3;') },
+  };
+  const manyExtraComparison = [
+    { path: 'src/transport/retry-budget.ts', status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -1,3 +1,3 @@\n export const budget = 10;\n-export const refill = 5;\n+export const refill = 2;\n export const floor = 1;' },
+    { path: 'src/format.ts', status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -1,3 +1,3 @@\n const a = 1;\n-const   b = 2;\n+const b = 2;\n const c = 3;' },
+  ];
   // src/big.ts changed since the review too, but its comparison has no patch (too large): nothing can be marked.
   const bigPatch = '@@ -33,7 +33,7 @@\n const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = 36;\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;';
   const plain = { fileSummaries: [], inlineExplanations: [], reviewChecks: [], explainer: undefined, explainerIdea: undefined, mermaidDiagram: undefined, d2Diagram: undefined };
@@ -1828,7 +1844,9 @@ if (new URLSearchParams(location.search).has('since-review')) {
     ],
     totalFilesChanged: 2,
     slides: [
-      { ...base, ...plain, id: 'slide-1', slideNumber: 1, stableId: 'since-limits', title: 'Raise the queue values', narrative: 'Two values in the queue settings go up.', affectedFiles: [path], diffHunks: sinceHunks },
+      { ...base, ...plain, id: 'slide-1', slideNumber: 1, stableId: 'since-limits', title: 'Raise the queue values', narrative: 'Two values in the queue settings go up.', affectedFiles: [path], diffHunks: sinceHunks,
+        // With &sr-big, a check on line 400: in the file's last lines, which the fold bar takes in.
+        ...(bigScenario ? { reviewChecks: [{ text: 'Does the last value still hold?', filePath: path, startLine: 400 }] } : {}) },
       { ...base, ...plain, id: 'slide-2', slideNumber: 2, stableId: 'since-worker', title: 'Bump the worker value', narrative: 'The worker reads one new value.', affectedFiles: ['src/worker.ts'], diffHunks: [hunk('@@ -33,7 +33,7 @@', ' const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = 36;\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;', 'src/worker.ts')] },
       { ...base, ...plain, id: 'slide-3', slideNumber: 3, stableId: 'since-notes', title: 'Notes on the rollout', narrative: 'Nothing else changes.', affectedFiles: [], diffHunks: [] },
     ],
@@ -1842,12 +1860,20 @@ if (new URLSearchParams(location.search).has('since-review')) {
     loadReview: (id: string) => (id === entry.id ? Promise.resolve(explained) : loadReview(id)),
     getPrChanges: (prUrl: string) =>
       getPrChanges(prUrl).then((changes) =>
-        prUrl === url ? { ...changes, files: [{ path, status: 'modified' as const, additions: 2, deletions: 2, changeId: 'since-v1', patch: sincePatch }, ...(many ? [{ path: 'src/worker.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'since-worker', patch: '@@ -33,7 +33,7 @@\n const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = 36;\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;' }, { path: 'src/transport/reconnect-policy.ts', status: 'added' as const, additions: 3, deletions: 0, changeId: 'since-extra', patch: '@@ -0,0 +1,3 @@\n+export const maxAttempts = 5;\n+export const backoffMs = 250;\n+export const jitter = true;' }] : []), { path: 'src/big.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'since-big-v1', patch: bigPatch }, ...changes.files.filter((f) => !many || f.path !== 'src/worker.ts')] } : changes
+        prUrl === url ? { ...changes, files: [{ path, status: 'modified' as const, additions: 2, deletions: 2, changeId: 'since-v1', patch: sincePatch }, ...(many ? [{ path: 'src/worker.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'since-worker', patch: '@@ -33,7 +33,7 @@\n const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = 36;\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;' }, { path: 'src/transport/reconnect-policy.ts', status: 'added' as const, additions: 3, deletions: 0, changeId: 'since-extra', patch: '@@ -0,0 +1,3 @@\n+export const maxAttempts = 5;\n+export const backoffMs = 250;\n+export const jitter = true;' }, ...manyExtraFiles] : []), { path: 'src/big.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'since-big-v1', patch: bigPatch }, ...changes.files.filter((f) => !many || f.path !== 'src/worker.ts')] } : changes
       ),
     getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest) =>
-      request.path === path ? Promise.resolve({ before: { kind: 'text' as const, content: before }, after: { kind: 'text' as const, content: after } }) : getPrChangeFile(request),
+      request.path === path
+        ? Promise.resolve({ before: { kind: 'text' as const, content: before }, after: { kind: 'text' as const, content: after } })
+        : many && manyExtraContents[request.path]
+          ? Promise.resolve(manyExtraContents[request.path])
+          : getPrChangeFile(request),
     getPrChangeFileAfter: (request: import('../../lib/pr-changes').PrFileRequest) =>
-      request.path === path ? Promise.resolve({ kind: 'text' as const, content: after }) : getPrChangeFile(request).then((value) => value.after),
+      request.path === path
+        ? Promise.resolve({ kind: 'text' as const, content: after })
+        : many && manyExtraContents[request.path]
+          ? Promise.resolve(manyExtraContents[request.path].after)
+          : getPrChangeFile(request).then((value) => value.after),
     // The reader's own review, on the baseline commit (lib/queue-signals.ts `viewerReview`).
     getQueueSignals: async (requests: import('../../lib/queue-signals').QueueSignalRequest[]) =>
       (await getQueueSignals(requests)).map((value) =>
@@ -1875,7 +1901,7 @@ if (new URLSearchParams(location.search).has('since-review')) {
       Promise.resolve(
         crit.has('sr-rewritten') && request.url === url ? { kind: 'rewritten' as const, ...request } :
         request.url === url && request.from === baseline
-          ? { kind: 'files' as const, ...request, files: [{ path, status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -3,3 +3,3 @@\n const value2 = 2;\n-const value3 = 300;\n+const value3 = 30;\n const value4 = 4;' }, { path: 'src/big.ts', status: 'modified' as const, additions: 1, deletions: 1 }, ...(many ? [{ path: 'src/worker.ts', status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -34,3 +34,3 @@\n const value34 = 34;\n-const value35 = 34;\n+const value35 = 36;\n const value36 = 36;' }, { path: 'src/transport/reconnect-policy.ts', status: 'added' as const, additions: 3, deletions: 0, patch: '@@ -0,0 +1,3 @@\n+export const maxAttempts = 5;\n+export const backoffMs = 250;\n+export const jitter = true;' }, { path: 'src/legacy-retry.ts', status: 'removed' as const, additions: 0, deletions: 4, patch: '@@ -1,4 +0,0 @@\n-a\n-b\n-c\n-d' }] : [])] }
+          ? { kind: 'files' as const, ...request, files: [{ path, status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -3,3 +3,3 @@\n const value2 = 2;\n-const value3 = 300;\n+const value3 = 30;\n const value4 = 4;' }, { path: 'src/big.ts', status: 'modified' as const, additions: 1, deletions: 1 }, ...(many ? [{ path: 'src/worker.ts', status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -34,3 +34,3 @@\n const value34 = 34;\n-const value35 = 34;\n+const value35 = 36;\n const value36 = 36;' }, { path: 'src/transport/reconnect-policy.ts', status: 'added' as const, additions: 3, deletions: 0, patch: '@@ -0,0 +1,3 @@\n+export const maxAttempts = 5;\n+export const backoffMs = 250;\n+export const jitter = true;' }, ...manyExtraComparison, { path: 'src/legacy-retry.ts', status: 'removed' as const, additions: 0, deletions: 4, patch: '@@ -1,4 +0,0 @@\n-a\n-b\n-c\n-d' }] : [])] }
           : { kind: 'files' as const, ...request, files: [] }
       ),
   });

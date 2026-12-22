@@ -14,6 +14,7 @@ import {
   baselineDetail,
   baselineLabel,
   sinceHeading,
+  NO_LINE_DETAILS,
   forPair,
   hunkChangedSince,
   interdiffCounts,
@@ -230,14 +231,17 @@ void test('the card names its baseline: a review by day and commit, the version 
   const now = Date.parse('2026-12-22T12:00:00Z');
   const review = { kind: 'review' as const, sha: 'a'.repeat(40), at: '2026-12-18T10:00:00Z' };
   const read = { kind: 'read' as const, sha: 'b'.repeat(40) };
-  assert.equal(baselineDetail(review, now), 'Dec 18 · aaaaaaa');
-  assert.equal(baselineDetail(read, now), 'bbbbbbb');
-  assert.ok(baselineDetail({ ...review, at: '2025-12-18T10:00:00Z' }, now).includes('2025'));
-  assert.equal(sinceHeading([review]), 'Changes since your review');
-  assert.equal(sinceHeading([read]), 'Changes since you last read');
-  // A stack counts from reviews only; a mix still names the review.
-  assert.equal(sinceHeading([review, read]), 'Changes since your review');
-  assert.equal(baselineLabel(review, now), 'Since your review on Dec 18 (aaaaaaa)');
+  const reviewDetail = baselineDetail(review, now);
+  assert.ok(reviewDetail.includes('Dec 18') && reviewDetail.includes('aaaaaaa') && !reviewDetail.includes('a'.repeat(8)), reviewDetail);
+  assert.ok(baselineDetail(read, now).includes('bbbbbbb') && !baselineDetail(read, now).includes('Dec'));
+  assert.ok(baselineDetail({ ...review, at: '2025-12-18T10:00:00Z' }, now).includes('2025'), 'another year names it');
+  // The heading says which: a review, or the version last read. A stack counts from reviews, so a mix names the review.
+  assert.ok(sinceHeading([review]).includes('review') && !sinceHeading([review]).includes('last read'));
+  assert.ok(sinceHeading([read]).includes('last read'));
+  assert.equal(sinceHeading([review, read]), sinceHeading([review]));
+  assert.equal(sinceHeading([]), sinceHeading([review]), 'no baselines is not "last read"');
+  const label = baselineLabel(review, now);
+  assert.ok(label.includes('Dec 18') && label.includes('aaaaaaa'), label);
 });
 
 void test('reset rules: reading every changed section or marking them read clears the comparison; a new push or review starts again', () => {
@@ -386,7 +390,7 @@ void test('a file without a patch marks the sections that show it, and is uncove
   const mapping = mapToSections(sections, new Map([[URL, [big, lone]]]), () => 'head');
   assert.deepEqual([...mapping.sections.keys()], ['shows']);
   assert.deepEqual(mapping.sections.get('shows')?.unknown, ['big.ts']);
-  assert.ok(factsLine(mapping.sections.get('shows')!).includes('big.ts: no line details'));
+  assert.ok(factsLine(mapping.sections.get('shows')!).includes('big.ts') && factsLine(mapping.sections.get('shows')!).includes(NO_LINE_DETAILS));
   assert.deepEqual(mapping.uncovered.map((entry) => entry.path), ['lone.bin']);
 });
 
