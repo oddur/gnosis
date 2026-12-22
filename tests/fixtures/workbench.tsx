@@ -1847,8 +1847,8 @@ if (new URLSearchParams(location.search).has('since-review')) {
     totalFilesChanged: 2,
     slides: [
       { ...base, ...plain, id: 'slide-1', slideNumber: 1, stableId: 'since-limits', title: 'Raise the queue values', narrative: 'Two values in the queue settings go up.', affectedFiles: [path], diffHunks: sinceHunks,
-        // With &sr-big, a check on line 400: in the file's last lines, which the fold bar takes in.
-        ...(bigScenario ? { reviewChecks: [{ text: 'Does the last value still hold?', filePath: path, startLine: 400 }] } : {}) },
+        // With &sr-big, a check on line 353: in the last hunk, which the fold bar holds.
+        ...(bigScenario ? { reviewChecks: [{ text: 'Does the last value still hold?', filePath: path, startLine: 353 }] } : {}) },
       { ...base, ...plain, id: 'slide-2', slideNumber: 2, stableId: 'since-worker', title: 'Bump the worker value', narrative: 'The worker reads one new value.', affectedFiles: ['src/worker.ts'], diffHunks: [hunk('@@ -33,7 +33,7 @@', ' const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = 36;\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;', 'src/worker.ts')] },
       { ...base, ...plain, id: 'slide-3', slideNumber: 3, stableId: 'since-notes', title: 'Notes on the rollout', narrative: 'Nothing else changes.', affectedFiles: [], diffHunks: [] },
     ],

@@ -276,15 +276,20 @@ void app.whenReady().then(async () => {
     await wait(reading(2), 'n to the next changed section');
 
     step('big jump');
-    // ── A jump into lines a fold bar took in (the file's last lines) opens it and lands ──
+    // ── Jumps into what a fold bar stands for open it: a check's line in a folded hunk lands, and a line the bar took
+    // in from the file's end (line 400) opens it through the same hook as a quiet change's (lib/diff-here.ts) ──
     await returnTo('&sr-big');
     const check = `${sectionOne}.querySelector('.review-check-source')`;
-    await wait(`!!${check} && !!${sectionOne}.querySelector('[data-since-review-fold-trailing]')`, 'the check and the fold over the file’s end');
+    const trailingFold = `${sectionOne}.querySelector('[data-since-review-fold-trailing]')`;
+    await wait(`!!${check} && !!${trailingFold}`, 'the check and the fold over the file’s end');
+    const row = (line: number) =>
+      `[...${sectionOne}.querySelectorAll('diffs-container')].some(h=>[...(h.shadowRoot?.querySelectorAll('[data-line-number="${line}"]')??[])].some(r=>{const b=r.getBoundingClientRect();return b.height>0&&b.top>=0&&b.bottom<=innerHeight}))`;
     await js(`${check}.click()`);
-    await wait(
-      `!${sectionOne}.querySelector('[data-since-review-fold-trailing]') && [...${sectionOne}.querySelectorAll('diffs-container')].some(h=>[...(h.shadowRoot?.querySelectorAll('[data-line-number="400"]')??[])].some(r=>{const b=r.getBoundingClientRect();return b.height>0&&b.top>=0&&b.bottom<=innerHeight}))`,
-      'the jump to line 400 lands'
-    );
+    await wait(`!${trailingFold} && ${row(353)}`, 'the jump to line 353, in a folded hunk, lands');
+    await returnTo('&sr-big');
+    await wait(`!!${trailingFold}`, 'the fold again');
+    assert.equal(await js(`import('/lib/diff-here.ts').then(({ openQuietLine }) => openQuietLine(${sectionOne}, 400))`), true, 'line 400 is the fold bar’s');
+    await wait(`!${trailingFold} && [...${sectionOne}.querySelectorAll('[data-gap][data-trailing]')].length===1`, 'the fold opens on the file’s last lines');
 
     step('behind');
     // ── The explanation is older than the changes: one note, and Update explanation on the card alone ──
