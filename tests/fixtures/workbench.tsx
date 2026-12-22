@@ -1902,6 +1902,9 @@ if (new URLSearchParams(location.search).has('since-review') && new URLSearchPar
         return i >= 0 ? { ...value, mine: { url: `${value.url}#pullrequestreview-${i}`, author: 'oddur', state: 'COMMENTED', submittedAt: `2026-12-1${5 + i}T10:00:00Z`, headSha: stackBaseline(i) } } : value;
       }),
     sinceReviewInterdiff: (request: { url: string; from: string; to: string }) => {
+      // What the stack asked for, for a check's state dump.
+      const calls = ((window as unknown as { fixtureSinceReviewCalls?: string[] }).fixtureSinceReviewCalls ??= []);
+      calls.push(`${request.url.split('/').pop()}:${request.from.slice(0, 7)}..${request.to}`);
       const t = touched.get(request.url);
       if (!t) return Promise.resolve({ kind: 'files' as const, ...request, files: [] });
       return Promise.resolve({ kind: 'files' as const, ...request, files: [{ path: t.path, status: 'modified' as const, additions: 2, deletions: 1, patch: `@@ -${t.start},2 +${t.start},3 @@\n context line\n-  const old = limit;\n+  const next = limit * 2;\n+  assertCapacity(next);` }] });

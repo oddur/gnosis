@@ -28,7 +28,7 @@ void app.whenReady().then(async () => {
       throw new Error(`${code}: ${String(e)}`);
     }) as Promise<T>;
   const dump =
-    "({tab:document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab,filter:document.querySelector('[data-since-review-filter]')?.getAttribute('aria-pressed'),note:document.querySelector('[data-since-review-filter-note]')?.textContent,rows:[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file),folds:[...document.querySelectorAll('[data-since-review-fold]')].map(e=>e.dataset.sinceReviewFold+':'+e.textContent),only:document.querySelectorAll('[data-since-review-only]').length,card:document.querySelector('[data-since-review-card]')?.outerHTML.slice(0,1500),sections:[...document.querySelectorAll('.explanation-document > [data-explanation-section]')].map(s=>s.dataset.explanationSection+':'+s.hasAttribute('data-collapsed')),status:[...document.querySelectorAll('.explanation-status')].map(e=>e.textContent),reading:document.querySelector('[aria-label=\"Explanation section\"]')?.title,focus:document.activeElement?.outerHTML.slice(0,200)})";
+    "({tab:document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab,filter:document.querySelector('[data-since-review-filter]')?.getAttribute('aria-pressed'),note:document.querySelector('[data-since-review-filter-note]')?.textContent,rows:[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file),folds:[...document.querySelectorAll('[data-since-review-fold]')].map(e=>e.dataset.sinceReviewFold+':'+e.textContent),only:document.querySelectorAll('[data-since-review-only]').length,card:document.querySelector('[data-since-review-card]')?.outerHTML.slice(0,1500),sections:[...document.querySelectorAll('.explanation-document > [data-explanation-section]')].map(s=>s.dataset.explanationSection+':'+s.hasAttribute('data-collapsed')),status:[...document.querySelectorAll('.explanation-status')].map(e=>e.textContent),reading:document.querySelector('[aria-label=\"Explanation section\"]')?.title,title:document.querySelector('h1')?.textContent,stackCalls:window.fixtureSinceReviewCalls,focus:document.activeElement?.outerHTML.slice(0,200)})";
   const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
   const shots = process.env.GNOSIS_SCREENSHOT_DIR ?? path.resolve('.impeccable/since-review');
   const capture = async (name: string) => {
@@ -45,7 +45,7 @@ void app.whenReady().then(async () => {
     await js(`[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes(${JSON.stringify(row)})).click()`);
     // The row opens its drawer, or, once the PR was opened before in this window, the PR itself.
     await wait("!!document.querySelector('button[data-open-subject]') || !!document.querySelector('[role=tab][data-pr-tab=explanation]')", 'the drawer or the PR');
-    if (!(await js<boolean>("!!document.querySelector('[role=tab][data-pr-tab=explanation]')"))) await clickControl(win.webContents, 'openPr');
+    if (!(await js<boolean>("!!document.querySelector('[role=tab][data-pr-tab=explanation]')"))) await clickControl(win.webContents, row === 'Fix reconnect' ? 'openPr' : 'openStack');
     await wait("!!document.querySelector('[role=tab][data-pr-tab=explanation]')", 'the PR page');
   };
   const openExplanation = async (card = true) => {
