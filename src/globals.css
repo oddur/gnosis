@@ -9417,3 +9417,7 @@ button.schema-row-button:hover { background:var(--accent); }
 .since-review-filter-note button { padding:0 2px;border:0;background:none;color:var(--foreground);font:inherit;text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px;cursor:pointer;border-radius:var(--radius-sm); }
 .since-review-filter-note button:hover { text-decoration-color:currentColor; }
 .since-review-filter-note button:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
+/* With the filter, the toolbar's secondary words give way sooner, so it stays one row at a 1024px window. */
+@container changes-toolbar (max-width:1180px) {
+  .changes-toolbar:has(.since-review-filter) .toolbar-label.is-secondary { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap; }
+}

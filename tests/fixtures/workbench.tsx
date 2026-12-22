@@ -1804,7 +1804,8 @@ if (new URLSearchParams(location.search).has('since-review')) {
   const second = '@@ -60,3 +60,3 @@';
   const secondBody = ' const value59 = 59;\n-const value60 = 60;\n+const value60 = 600;\n const value61 = 61;';
   const hunk = (header: string, content: string, file = path) => ({ filePath: file, hunkHeader: header, content, language: 'typescript', renderedHtml: '' });
-  const bigHunks = bigLines.map((l) => ({ header: `@@ -${l - 1},3 +${l - 1},3 @@`, body: ` const value${l - 1} = ${l - 1};\n-const value${l} = ${l};\n+const value${l} = ${l * 10};\n const value${l + 1} = ${l + 1};` }));
+  // Line n holds `value${n - 1}`: a hunk around value l starts at line l.
+  const bigHunks = bigLines.map((l) => ({ header: `@@ -${l},3 +${l},3 @@`, body: ` const value${l - 1} = ${l - 1};\n-const value${l} = ${l};\n+const value${l} = ${l * 10};\n const value${l + 1} = ${l + 1};` }));
   const sinceHunks = bigScenario ? bigHunks.map((h) => hunk(h.header, h.body)) : [hunk(first, firstBody), hunk(second, secondBody)];
   const sincePatch = bigScenario ? bigHunks.map((h) => `${h.header}\n${h.body}`).join('\n') : `${first}\n${firstBody}\n${second}\n${secondBody}`;
   const many = crit.has('sr-many');
@@ -1886,6 +1887,20 @@ if (new URLSearchParams(location.search).has('since-review')) {
 // sections by PR. The changed file is in each PR's own diff, so it is not taken for a reverted one.
 if (new URLSearchParams(location.search).has('since-review') && new URLSearchParams(location.search).has('sr-stack')) {
   const stackBaseline = (i: number) => `${'b'.repeat(39)}${i}`;
+  // The second section shows #122's scheduler, so two PRs' sections change.
+  review.slides[1] = {
+    ...review.slides[1],
+    affectedFiles: [memberPrefix(members[2]) + 'src/batch-scheduler.ts'],
+    diffHunks: [
+      {
+        filePath: memberPrefix(members[2]) + 'src/batch-scheduler.ts',
+        language: 'typescript',
+        renderedHtml: '',
+        hunkHeader: '@@ -10,4 +10,5 @@',
+        content: ' export function nextBatch(latency: number) {\n-  return 32;\n+  const size = latency > 50 ? 16 : 64;\n+  return size;\n }\n ',
+      },
+    ],
+  };
   const touched = new Map<string, { path: string; start: number; patch: string }>();
   for (const slide of review.slides)
     for (const h of slide.diffHunks) {

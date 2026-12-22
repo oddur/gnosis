@@ -43,10 +43,12 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?since-review&keep-progress&theme=light${query}`);
     await waitForWorkbenchQueue(win.webContents);
     await js(`[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes(${JSON.stringify(row)})).click()`);
-    // The row opens its drawer, or, once the PR was opened before in this window, the PR itself.
-    await wait("!!document.querySelector('button[data-open-subject]') || !!document.querySelector('[role=tab][data-pr-tab=explanation]')", 'the drawer or the PR');
-    if (!(await js<boolean>("!!document.querySelector('[role=tab][data-pr-tab=explanation]')"))) await clickControl(win.webContents, row === 'Fix reconnect' ? 'openPr' : 'openStack');
-    await wait("!!document.querySelector('[role=tab][data-pr-tab=explanation]')", 'the PR page');
+    // The row opens its drawer, or, once the PR was opened before in this window, the PR itself. A page the window
+    // had open before (the last check's) is not this one: its title names it.
+    const shown = `!!document.querySelector('[role=tab][data-pr-tab=explanation]') && !!document.querySelector('h1')?.textContent.includes(${JSON.stringify(row)})`;
+    await wait(`!!document.querySelector('button[data-open-subject]') || (${shown})`, 'the drawer or the PR');
+    if (!(await js<boolean>(shown))) await clickControl(win.webContents, row === 'Fix reconnect' ? 'openPr' : 'openStack');
+    await wait(shown, 'the PR page');
   };
   const openExplanation = async (card = true) => {
     await clickControl(win.webContents, 'explanation');

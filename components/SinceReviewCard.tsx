@@ -117,7 +117,7 @@ export function SinceReviewCard({ view, onNavigate }: { view: SinceReviewView; o
         sections: view.sections.filter((section) => section.changes.url === group.url),
         uncovered: view.uncovered.filter((file) => file.url === group.url),
         reverted: view.reverted.filter((file) => file.url === group.url),
-      }))
+      })).filter((one) => one.sections.length + one.uncovered.length + one.reverted.length > 0)
     : [{ group: view.groups[0], sections: view.sections, uncovered: view.uncovered, reverted: view.reverted }];
   const heading = sinceHeading(view.groups);
   const since = sincePhrase(view.groups);
