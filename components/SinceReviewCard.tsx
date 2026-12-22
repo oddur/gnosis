@@ -1,10 +1,23 @@
+import { useId } from 'react';
 import { Check, ChevronRight, GitCompareArrows, RefreshCw } from 'lucide-react';
 import { Button } from './ui/button';
-import { factsLine } from '../lib/since-review';
+import { NO_LINE_DETAILS, factsLine, sinceHeading, type SinceReviewBaseline } from '../lib/since-review';
 import type { ChangedSection, ExplanationChanges } from '../lib/since-review-explanation';
 
-/** A changed section's generated sentence (phase 3): on its way, written, or not to be had. */
-export type SectionSummary = { state: 'loading' } | { state: 'ready'; text: string } | { state: 'unavailable' };
+/** A changed section's generated sentence (phase 3): on its way, written, or failed (the facts stay). */
+export type SectionSummary = { state: 'loading' } | { state: 'ready'; text: string } | { state: 'failed' };
+
+/** One PR the changes count in, and its baseline. A stack has one per member with changes. */
+export interface SinceReviewGroup {
+  url: string;
+  kind: SinceReviewBaseline['kind'];
+  /** "Dec 18 · abc1234", beside the heading or the PR's name (lib/since-review.ts `baselineDetail`). */
+  detail: string;
+  /** The same in words, for its tooltip: "Since your review on Dec 18 (abc1234)". */
+  label: string;
+  number?: number;
+  title?: string;
+}
 
 /**
  * "Changes since your review" in the Explanation (lib/since-review.ts): what the reader needs to come back to a PR
@@ -13,8 +26,8 @@ export type SectionSummary = { state: 'loading' } | { state: 'ready'; text: stri
 export interface SinceReviewView extends ExplanationChanges {
   /** Files the PR's diff no longer has, taken back out since the review: "Reverted since your review". */
   reverted: { url: string; path: string }[];
-  /** Each PR with changes and the baseline they count from ("Since your review on Dec 18 (abc1234)"). */
-  groups: { url: string; label: string; number?: number; title?: string }[];
+  /** Each PR with changes and the baseline they count from. */
+  groups: SinceReviewGroup[];
   stack: boolean;
   /** Changed sections open, unchanged ones and the Brief folded. */
   returnMode: boolean;
@@ -23,6 +36,8 @@ export interface SinceReviewView extends ExplanationChanges {
   /** The explanation was updated since the reader last read it, Brief and all. */
   briefUpdated: boolean;
   summaries?: ReadonlyMap<string, SectionSummary>;
+  /** Asks for the summaries again after they failed. */
+  onRetrySummary?: () => void;
   onShowWhole: () => void;
   onMarkRead: () => void;
   /** The reader read these changed sections (by stable id). */
@@ -33,44 +48,63 @@ export interface SinceReviewView extends ExplanationChanges {
 
 const plural = (count: number, one: string) => `${count.toLocaleString()} ${count === 1 ? one : `${one}s`}`;
 
-/** The card's one overall line: sections, files and lines, each comparison hunk counted once. */
-export function overallLine(view: Pick<SinceReviewView, 'sections' | 'uncovered' | 'totals'> & { reverted?: readonly unknown[] }): string {
+/**
+ * The card's overall line: sections, files and lines, each comparison hunk counted once. Reverted files and the
+ * changes in no section have lists of their own. Undefined with one section: its own facts say the same.
+ */
+export function overallLine(view: Pick<SinceReviewView, 'sections' | 'totals'>): string | undefined {
+  if (view.sections.length < 2) return undefined;
   const { files, added, removed } = view.totals;
-  const parts = [plural(view.sections.length, 'section') + ' changed', plural(files, 'file'), `+${added.toLocaleString()} −${removed.toLocaleString()}`];
-  if (view.uncovered.length) parts.splice(1, 0, `${view.uncovered.length.toLocaleString()} not covered yet`);
-  if (view.reverted?.length) parts.splice(1, 0, `${plural(view.reverted.length, 'file')} reverted`);
-  return parts.join(' · ');
+  return [plural(view.sections.length, 'section'), plural(files, 'file'), `+${added.toLocaleString()} −${removed.toLocaleString()}`].join(' · ');
 }
 
-function SectionRow({ section, summary, onNavigate }: { section: ChangedSection; summary?: SectionSummary; onNavigate: (index: number) => void }) {
+/** "since your review" or "since you last read": what the card's words count from. */
+const sincePhrase = (groups: readonly SinceReviewGroup[]) => (sinceHeading(groups) === 'Changes since you last read' ? 'since you last read' : 'since your review');
+
+/** Names in backticks show as code. */
+const withCode = (text: string) =>
+  text.split(/(`[^`]+`)/).map((part, i) => (part.length > 2 && part.startsWith('`') && part.endsWith('`') ? <code key={i}>{part.slice(1, -1)}</code> : part));
+
+/**
+ * One changed section: its title is the jump (the whole row is its target), then the sentence, then the facts. The
+ * sentence's slot is a live region from the start, so the sentence is read out when it arrives; a failed one offers
+ * Retry, outside the jump.
+ */
+function SectionRow({ section, summary, onNavigate, onRetry }: { section: ChangedSection; summary?: SectionSummary; onNavigate: (index: number) => void; onRetry?: () => void }) {
+  const id = useId();
   return (
-    <li>
-      <button type="button" className="since-review-section" data-since-review-section={section.index} onClick={() => onNavigate(section.index)}>
-        <span className="since-review-section-title">
-          <span className="since-review-section-index">{section.index}</span>
-          {section.title}
-          {section.notInExplanation && (
-            <span className="since-read-badge" data-since-review-behind="">
-              Not yet in the explanation
-            </span>
-          )}
-          <ChevronRight size={14} aria-hidden="true" />
-        </span>
-        <span className="since-review-facts" data-since-review-facts="">
-          {factsLine(section.changes)}
-        </span>
-        {summary?.state === 'ready' && (
-          <span className="since-review-summary" data-since-review-summary="ready">
-            {/* Names in backticks show as code. */}
-            {summary.text.split(/(`[^`]+`)/).map((part, i) => (part.length > 2 && part.startsWith('`') && part.endsWith('`') ? <code key={i}>{part.slice(1, -1)}</code> : part))}
-          </span>
-        )}
-        {summary?.state === 'loading' && (
-          <span className="since-review-summary" data-since-review-summary="loading" aria-hidden="true">
-            Summarizing…
-          </span>
-        )}
+    <li className="since-review-section" data-since-review-row={section.index}>
+      <button
+        type="button"
+        className="since-review-section-jump"
+        data-since-review-section={section.index}
+        aria-describedby={`${id}-summary ${id}-facts`}
+        onClick={() => onNavigate(section.index)}
+      >
+        <span className="since-review-section-index">{section.index}</span>
+        <span className="since-review-section-title">{section.title}</span>
+        <ChevronRight size={14} aria-hidden="true" />
       </button>
+      <p id={`${id}-summary`} className="since-review-summary" data-since-review-summary={summary?.state} aria-live="polite">
+        {summary?.state === 'ready' && withCode(summary.text)}
+        {summary?.state === 'loading' && 'Summarizing…'}
+        {summary?.state === 'failed' && (
+          <>
+            No summary
+            {onRetry && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <button type="button" className="since-review-retry" data-since-review-retry="" onClick={onRetry}>
+                  Retry
+                </button>
+              </>
+            )}
+          </>
+        )}
+      </p>
+      <p id={`${id}-facts`} className="since-review-facts" data-since-review-facts="">
+        {factsLine(section.changes)}
+      </p>
     </li>
   );
 }
@@ -85,51 +119,87 @@ export function SinceReviewCard({ view, onNavigate }: { view: SinceReviewView; o
         reverted: view.reverted.filter((file) => file.url === group.url),
       }))
     : [{ group: view.groups[0], sections: view.sections, uncovered: view.uncovered, reverted: view.reverted }];
+  const heading = sinceHeading(view.groups);
+  const since = sincePhrase(view.groups);
+  const single = !view.stack ? view.groups[0] : undefined;
+  const overall = overallLine(view);
+  // The explanation is older than the changes: one note for all of them, not one per section.
+  const behind = view.sections.some((section) => section.notInExplanation);
   return (
-    <div role="region" className="since-review-card" data-since-review-card="" data-return-mode={view.returnMode || undefined} aria-labelledby="since-review-heading">
+    <section
+      className="since-review-card"
+      data-since-review-card=""
+      data-return-mode={view.returnMode || undefined}
+      data-stack={view.stack || undefined}
+      aria-labelledby="since-review-heading"
+    >
       <div className="since-review-card-heading">
         <GitCompareArrows size={16} aria-hidden="true" />
-        <h2 id="since-review-heading">Changes since your review</h2>
+        <h2 id="since-review-heading">
+          {heading}
+          {single && (
+            <span className="since-review-baseline" data-since-review-baseline={single.kind} title={single.label}>
+              <span aria-hidden="true"> · </span>
+              <span className="sr-only">, </span>
+              {single.detail}
+            </span>
+          )}
+        </h2>
       </div>
       {view.allRead ? (
         <p className="since-review-overall" data-since-review-read="">
-          <Check size={14} aria-hidden="true" /> You’ve read all changes since your review
+          <Check size={14} aria-hidden="true" /> You’ve read all changes {since}
         </p>
       ) : (
         <>
-          <p className="since-review-overall" data-since-review-overall="">
-            {overallLine(view)}
-          </p>
+          {overall && (
+            <p className="since-review-overall" data-since-review-overall="">
+              {overall}
+            </p>
+          )}
+          {behind && (
+            <p className="since-review-behind" data-since-review-behind="">
+              The explanation is older than these changes.
+            </p>
+          )}
           {grouped.map(({ group, sections, uncovered, reverted }) => (
             <div key={group.url} className="since-review-group" data-since-review-group={group.url}>
-              <p className="since-review-baseline">
-                {view.stack && group.number !== undefined ? <strong>#{group.number} {group.title} · </strong> : null}
-                {group.label}
-              </p>
+              {view.stack && (
+                <h3 className="since-review-group-heading" title={group.label}>
+                  {group.number !== undefined && <span className="since-review-group-number">#{group.number}</span>}
+                  <span className="since-review-group-title">{group.title}</span>
+                  <span className="since-review-baseline">
+                    <span aria-hidden="true"> · </span>
+                    <span className="sr-only">, </span>
+                    {group.detail}
+                  </span>
+                </h3>
+              )}
               {sections.length > 0 && (
                 <ol className="since-review-sections">
                   {sections.map((section) => (
-                    <SectionRow key={section.id} section={section} summary={view.summaries?.get(section.id)} onNavigate={onNavigate} />
+                    <SectionRow key={section.id} section={section} summary={view.summaries?.get(section.id)} onNavigate={onNavigate} onRetry={view.onRetrySummary} />
                   ))}
                 </ol>
               )}
               {reverted.length > 0 && (
-                <p className="since-review-reverted" data-since-review-reverted="">
-                  <strong>Reverted since your review:</strong> {reverted.map((file) => file.path).join(', ')}
+                <p className="since-review-list" data-since-review-reverted="">
+                  <strong>Reverted {since}:</strong> {reverted.map((file) => file.path).join(', ')}
                 </p>
               )}
               {uncovered.length > 0 && (
-                <div className="since-review-uncovered" data-since-review-uncovered="">
-                  <strong>Not covered yet</strong>
-                  <ul>
-                    {uncovered.map((file) => (
-                      <li key={file.path}>
-                        <span>{file.path}</span>
-                        <span className="since-review-facts">{file.hunks.some((hunk) => hunk.rows.length) ? `+${file.added.toLocaleString()} −${file.removed.toLocaleString()}` : 'changed'}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                <p className="since-review-list" data-since-review-uncovered="">
+                  <strong>Not in any section:</strong>{' '}
+                  {uncovered.map((file, i) => (
+                    <span key={file.path} data-since-review-uncovered-file={file.path}>
+                      {i > 0 && ', '}
+                      {file.path}{' '}
+                      <span className="since-review-list-facts">
+                        ({file.hunks.some((hunk) => hunk.rows.length) ? `+${file.added.toLocaleString()} −${file.removed.toLocaleString()}` : NO_LINE_DETAILS})
+                      </span>
+                    </span>
+                  ))}
+                </p>
               )}
             </div>
           ))}
@@ -152,6 +222,6 @@ export function SinceReviewCard({ view, onNavigate }: { view: SinceReviewView; o
           </Button>
         )}
       </div>
-    </div>
+    </section>
   );
 }

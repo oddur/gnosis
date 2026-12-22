@@ -1,6 +1,7 @@
 import { QUIET_CHANGES_KEY } from '../lib/quiet-changes';
 import { useRef } from 'react';
 import { DIFF_LAYOUT_KEYS } from '../lib/diff-layout';
+import { ONLY_CHANGED_KEY } from '../lib/since-viewed-nav';
 import { conflictShortcuts, hasGlyph, spokenKeys } from '../lib/conflict-shortcuts';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
 import { isMac } from '../lib/platform';
@@ -30,6 +31,7 @@ const shortcutGroups = (): ShortcutGroup[] => [
       { keys: 'g g', label: 'Jump to change overview' },
       { keys: 'G', label: 'Jump to last section' },
       { keys: '1 – 9', label: 'Jump to section by number' },
+      { keys: 'n  ⇧ N', label: 'Next / previous section changed since your review' },
     ],
   },
   {
@@ -42,6 +44,7 @@ const shortcutGroups = (): ShortcutGroup[] => [
       { keys: DIFF_LAYOUT_KEYS.unified, label: 'Switch to unified diff' },
       { keys: DIFF_LAYOUT_KEYS.split, label: 'Switch to split diff' },
       { keys: QUIET_CHANGES_KEY, label: 'Show or hide quiet changes (whitespace, formatting, comments)' },
+      { keys: ONLY_CHANGED_KEY, label: 'Show only what changed since your review in the hunk you are reading, or the whole hunk again' },
       { keys: isMac() ? '⌘ ⇧ G' : 'Ctrl Shift G', label: 'Regenerate the explanation with different settings' },
     ],
   },

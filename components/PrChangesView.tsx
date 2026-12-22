@@ -628,7 +628,12 @@ export function PrChangesView({
     // The shared test signal, with the reader's own classification (lib/file-kinds.ts).
     test: (e: Entry) => !!kinds.get(e.key)?.test.value,
   };
-  const viewedCount = entries.filter((entry) => progress.isFileViewed(viewKey(entry))).length;
+  // The files the view counts: all of the PR's, or, under "Changed since your review", only those (the tree's count
+  // and the viewed count follow the filter).
+  // What the changes count from: the reader's review, or the version of the explanation they last read.
+  const sincePhrase = sinceReview?.members.length && sinceReview.members.every((member) => member.baseline.kind === 'read') ? 'since you last read' : 'since your review';
+  const counted = changedSince ? entries.filter((e) => sinceReview?.fileChanged(e.snapshot.url, e.file.path, e.file.previousPath)) : entries;
+  const viewedCount = counted.filter((entry) => progress.isFileViewed(viewKey(entry))).length;
   const collapseCounts = { viewed: collapseTargets(visible, 'viewed', collapseRead).length, tests: collapseTargets(visible, 'tests', collapseRead).length };
   const collapseFiles = (kind: CollapseKind) => {
     const keys = collapseTargets(visible, kind, collapseRead);
@@ -1784,8 +1789,8 @@ export function PrChangesView({
   }, [entries, graphSnapshot]);
   const fileProgress = (!commit || commit.snapshot) && (
     <span className="changes-progress">
-      <ViewedProgressBar viewed={viewedCount} total={entries.length} />
-      {viewedCount} / {entries.length} {entries.length === 1 ? 'file' : 'files'} viewed
+      <ViewedProgressBar viewed={viewedCount} total={counted.length} />
+      {viewedCount} / {counted.length} {counted.length === 1 ? 'file' : 'files'} viewed
       {treeSymbols && left > 0 && (
         <span className="changes-progress-left" title="Left to review: changed functions, classes, top-level changes and files without symbols that are not viewed yet">
           {' '}· {left} left to review
@@ -1839,7 +1844,7 @@ export function PrChangesView({
             <span className="toolbar-label is-secondary">Commits &amp; files</span>
           ) : (
             <>
-              <span className="toolbar-label is-secondary">File tree</span> <span>{entries.length}</span>
+              <span className="toolbar-label is-secondary">File tree</span> <span data-file-tree-count="">{counted.length}</span>
             </>
           )}
         </Button>
@@ -1853,6 +1858,21 @@ export function PrChangesView({
           </div>
         )}
         {(!desk || !treeOpen) && fileProgress}
+        {/* "Changed since your review": a filter on the file list, beside the counts it changes. */}
+        {sinceReviewOn && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="since-review-filter"
+            aria-pressed={changedSince}
+            data-since-review-filter=""
+            title={changedSince ? 'Show every changed file' : `Show only the files changed ${sincePhrase}`}
+            onClick={() => setSinceChosen(!changedSince)}
+          >
+            <GitCompareArrows size={15} aria-hidden="true" />
+            <span className="toolbar-label-extra-narrow">Changed {sincePhrase}</span>
+          </Button>
+        )}
         <span className="changes-toolbar-spacer" />
         {desk && totals && (
           <>
@@ -1897,19 +1917,7 @@ export function PrChangesView({
             />
           </Button>
         )}
-        {sinceReviewOn && (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-pressed={changedSince}
-            data-since-review-filter=""
-            title={changedSince ? 'Show every changed file' : 'Show only the files changed since your review'}
-            onClick={() => setSinceChosen(!changedSince)}
-          >
-            <GitCompareArrows size={15} aria-hidden="true" />
-            <span className="toolbar-label">Changed since your review</span>
-          </Button>
-        )}
+
         <RawFileFilters
           filters={filters}
           paths={entries.map((e) => e.file.path)}
@@ -2168,7 +2176,7 @@ export function PrChangesView({
                     {hidden
                       ? `${hidden} ${hidden === 1 ? 'file' : 'files'} hidden by your filters.`
                       : changedSince
-                        ? 'No file changed since your review.'
+                        ? `No file changed ${sincePhrase}.`
                         : unviewed
                         ? 'All files viewed. Turn off Unviewed only to browse again.'
                         : loadErrors.length ? 'Changed files are unavailable.' : 'No changed files.'}
@@ -2258,7 +2266,18 @@ export function PrChangesView({
               ref={stream}
               files={streamFiles}
               singleFile={desk?.single}
-              header={commit?.header}
+              header={
+                commit?.header ??
+                (changedSince ? (
+                  <p className="since-review-filter-note" role="status" data-since-review-filter-note="">
+                    {counted.length.toLocaleString()} of {entries.length.toLocaleString()} {entries.length === 1 ? 'file' : 'files'} changed {sincePhrase}
+                    <span aria-hidden="true"> · </span>
+                    <button type="button" data-since-review-show-all="" onClick={() => setSinceChosen(false)}>
+                      Show all files
+                    </button>
+                  </p>
+                ) : undefined)
+              }
               selected={entry?.key ?? ''}
               initialPosition={{ key: position.selected || (commit ? '' : entry?.key) || '', offset: position.scroll[activeKey] ?? 0 }}
               onPosition={(key, offset) => {

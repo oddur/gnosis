@@ -11,6 +11,9 @@ import {
   comparisonPair,
   contextSymbol,
   factsLine,
+  baselineDetail,
+  baselineLabel,
+  sinceHeading,
   forPair,
   hunkChangedSince,
   interdiffCounts,
@@ -223,6 +226,20 @@ void test('the facts line names files, counts and symbols', () => {
   assert.ok(many.includes('2 files') && many.includes('+1'), many);
 });
 
+void test('the card names its baseline: a review by day and commit, the version last read by commit', () => {
+  const now = Date.parse('2026-12-22T12:00:00Z');
+  const review = { kind: 'review' as const, sha: 'a'.repeat(40), at: '2026-12-18T10:00:00Z' };
+  const read = { kind: 'read' as const, sha: 'b'.repeat(40) };
+  assert.equal(baselineDetail(review, now), 'Dec 18 · aaaaaaa');
+  assert.equal(baselineDetail(read, now), 'bbbbbbb');
+  assert.ok(baselineDetail({ ...review, at: '2025-12-18T10:00:00Z' }, now).includes('2025'));
+  assert.equal(sinceHeading([review]), 'Changes since your review');
+  assert.equal(sinceHeading([read]), 'Changes since you last read');
+  // A stack counts from reviews only; a mix still names the review.
+  assert.equal(sinceHeading([review, read]), 'Changes since your review');
+  assert.equal(baselineLabel(review, now), 'Since your review on Dec 18 (aaaaaaa)');
+});
+
 void test('reset rules: reading every changed section or marking them read clears the comparison; a new push or review starts again', () => {
   const pair = comparisonPair([{ from: A, to: C }]);
   let record = forPair(readSinceReviewRecord({ opened: true }), pair, C);
@@ -369,7 +386,7 @@ void test('a file without a patch marks the sections that show it, and is uncove
   const mapping = mapToSections(sections, new Map([[URL, [big, lone]]]), () => 'head');
   assert.deepEqual([...mapping.sections.keys()], ['shows']);
   assert.deepEqual(mapping.sections.get('shows')?.unknown, ['big.ts']);
-  assert.ok(factsLine(mapping.sections.get('shows')!).includes('can’t be shown'));
+  assert.ok(factsLine(mapping.sections.get('shows')!).includes('big.ts: no line details'));
   assert.deepEqual(mapping.uncovered.map((entry) => entry.path), ['lone.bin']);
 });
 

@@ -209,8 +209,14 @@ function placeMeaning(chip: HTMLElement) {
 /** A hunk header's "Changed since you viewed", with the way to its first such line when the diff can go there. */
 export interface SinceLabel {
   onGo?: () => void;
-  /** Whose change it is: "Changed since you viewed" by default, "Changed since your review" (lib/since-review.ts). */
-  label?: string;
+  /**
+   * The link's words and tooltip: "Changed since you viewed" by default. Changes since the review say "Go to change"
+   * (lib/since-review.ts), with the tooltip naming the review. `null`: no label, only `toggle`.
+   */
+  label?: string | null;
+  title?: string;
+  /** Right after the label: "Only what changed" (components/SinceReviewDiff.tsx). */
+  toggle?: ReactNode;
 }
 
 /**
@@ -279,12 +285,13 @@ export function HeaderRow({
       {(range || counts) && (
         <span className="diff-gap-end">
           {since &&
+            since.label !== null &&
             (since.onGo ? (
               <button
                 type="button"
                 className="diff-gap-since"
                 data-since-jump=""
-                title={`Go to the first line ${(since.label ?? 'Changed since you viewed').toLowerCase().replace('changed', 'that changed')}`}
+                title={since.title ?? 'Go to the first line that changed since you viewed'}
                 onClick={since.onGo}
               >
                 {since.label ?? 'Changed since you viewed'}
@@ -292,6 +299,7 @@ export function HeaderRow({
             ) : (
               <span className="diff-gap-since">{since.label ?? 'Changed since you viewed'}</span>
             ))}
+          {since?.toggle}
           {counts && <CountsLabel counts={counts} />}
           <span className="diff-gap-lines">
             {range && <RangeLabel range={range} />}

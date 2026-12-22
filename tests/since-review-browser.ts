@@ -8,10 +8,13 @@ import { captureStill, loadWorkbenchPage, screenshotsEnabled, settleStill, waitF
 /**
  * "Changes since your review" (lib/since-review.ts), on the workbench fixture's `?since-review` scenario: the reader
  * reviewed "Fix reconnect" on an earlier commit, and one line of src/since.ts changed since. Changes opens on the
- * "Changed since your review" filter, folds the hunk that did not change, and a changed hunk shows only what changed.
- * The first visit to the Explanation shows all of it under the card; on return, it opens in return mode: the unchanged
- * sections and the overview folded, the changed section's diff folded as in Changes. Show the whole explanation is
- * remembered; Mark changes as read clears the changes.
+ * "Changed since your review" filter, says what it hides, and counts what it shows; it folds the hunk that did not
+ * change into one bar with its lines, and a changed hunk's header switches it to only what changed, drawn as the PR
+ * diff is. The first visit to the Explanation shows all of it under the card; on return, it opens in return mode: the
+ * unchanged sections and the overview folded, the changed section's diff folded as in Changes. Show the whole
+ * explanation is remembered; Mark changes as read clears the changes. Then the card's other states (tests/fixtures/
+ * workbench.tsx): many changes, an explanation older than them, a failed summary and its Retry, a rewritten branch,
+ * and a stack, grouped by PR; and its keys.
  */
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -25,7 +28,7 @@ void app.whenReady().then(async () => {
       throw new Error(`${code}: ${String(e)}`);
     }) as Promise<T>;
   const dump =
-    "({tab:document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab,filter:document.querySelector('[data-since-review-filter]')?.getAttribute('aria-pressed'),rows:[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file),folds:[...document.querySelectorAll('[data-since-review-fold]')].map(e=>e.dataset.sinceReviewFold),only:document.querySelectorAll('[data-since-review-only]').length,card:document.querySelector('[data-since-review-card]')?.outerHTML.slice(0,600),sections:[...document.querySelectorAll('.explanation-document > [data-explanation-section]')].map(s=>s.dataset.explanationSection+':'+s.hasAttribute('data-collapsed')),status:[...document.querySelectorAll('.explanation-status')].map(e=>e.textContent)})";
+    "({tab:document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab,filter:document.querySelector('[data-since-review-filter]')?.getAttribute('aria-pressed'),note:document.querySelector('[data-since-review-filter-note]')?.textContent,rows:[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file),folds:[...document.querySelectorAll('[data-since-review-fold]')].map(e=>e.dataset.sinceReviewFold+':'+e.textContent),only:document.querySelectorAll('[data-since-review-only]').length,card:document.querySelector('[data-since-review-card]')?.outerHTML.slice(0,1500),sections:[...document.querySelectorAll('.explanation-document > [data-explanation-section]')].map(s=>s.dataset.explanationSection+':'+s.hasAttribute('data-collapsed')),status:[...document.querySelectorAll('.explanation-status')].map(e=>e.textContent),reading:document.querySelector('[aria-label=\"Explanation section\"]')?.title,focus:document.activeElement?.outerHTML.slice(0,200)})";
   const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
   const shots = process.env.GNOSIS_SCREENSHOT_DIR ?? path.resolve('.impeccable/since-review');
   const capture = async (name: string) => {
@@ -33,23 +36,37 @@ void app.whenReady().then(async () => {
     fs.mkdirSync(shots, { recursive: true });
     fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
   };
-  const openPr = async (query: string) => {
+  const openPr = async (query: string, row = 'Fix reconnect') => {
     // What the reader read and chose stays across reloads (since-review and since-read records), but nothing else:
     // each visit starts from the queue, not the PR it was on.
     await js("for (const key of Object.keys(localStorage)) if (!/^gnosis-(since-review|explanation-read):/.test(key)) localStorage.removeItem(key); sessionStorage.clear()").catch(() => undefined);
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?since-review&keep-progress&theme=light${query}`);
     await waitForWorkbenchQueue(win.webContents);
-    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
+    await js(`[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes(${JSON.stringify(row)})).click()`);
     // The row opens its drawer, or, once the PR was opened before in this window, the PR itself.
-    await wait("!!document.querySelector('button[data-open-subject=pr]') || !!document.querySelector('[role=tab][data-pr-tab=explanation]')", 'the drawer or the PR');
+    await wait("!!document.querySelector('button[data-open-subject]') || !!document.querySelector('[role=tab][data-pr-tab=explanation]')", 'the drawer or the PR');
     if (!(await js<boolean>("!!document.querySelector('[role=tab][data-pr-tab=explanation]')"))) await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('[role=tab][data-pr-tab=explanation]')", 'the PR page');
   };
-  const openExplanation = async () => {
+  const openExplanation = async (card = true) => {
     await clickControl(win.webContents, 'explanation');
     await wait("!!document.querySelector('.explanation-reader')", 'the explanation');
     await waitSettled(win.webContents, 'since-review');
-    await wait("!!document.querySelector('[data-since-review-card] [data-since-review-overall]')", 'the card');
+    if (card) await wait("!!document.querySelector('[data-since-review-card] #since-review-heading')", 'the card');
+  };
+  /** A fresh reader of `query`: the first visit, then the return, which opens in return mode. */
+  const returnTo = async (query: string, row?: string, card = true) => {
+    await js("for (const key of Object.keys(localStorage)) if (/^gnosis-(since-review|explanation-read):/.test(key)) localStorage.removeItem(key)").catch(() => undefined);
+    await openPr(query, row);
+    await openExplanation(card);
+    await openPr(query, row);
+    await openExplanation(card);
+  };
+  /** A key, as the reader types it; the caller waits for what it does. */
+  const press = (keyCode: string, modifiers: 'shift'[] = []) => {
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+    win.webContents.sendInputEvent({ type: 'char', keyCode, modifiers });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
   };
   const started = Date.now();
   /** Prints how far the suite got, for the job log. */
@@ -57,6 +74,8 @@ void app.whenReady().then(async () => {
   const collapsed = "[...document.querySelectorAll('.explanation-document > .explanation-section')].map(s=>s.hasAttribute('data-collapsed')).join()";
   const card = "document.querySelector('[data-since-review-card]')";
   const sectionOne = "document.querySelector('[data-explanation-section=\"1\"]')";
+  const reading = (index: number) =>
+    `document.querySelector('[aria-label="Explanation section"]')?.title===document.querySelector('[data-explanation-section="${index}"] h2')?.textContent`;
   try {
     // ── Changes: the filter, the fold and Only what changed ──
     await openPr('&hold-summary');
@@ -69,33 +88,49 @@ void app.whenReady().then(async () => {
     await wait(`${filter}?.getAttribute('aria-pressed')==='true'`, 'the filter, on by default on return');
     step('filter on');
     await wait("[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file).sort().join()==='src/big.ts,src/since.ts'", 'only the changed files');
-    // A file whose comparison has no patch says so, and offers no Only what changed.
+    // The filter names itself, a line says what it hides, and the counts are of the files it shows.
+    assert.ok((await js<string>(`${filter}.textContent`)).includes('since your review'), 'the filter shows its label');
+    assert.ok(await js<boolean>(`!!document.querySelector('[data-since-review-filter-note] [data-since-review-show-all]')`), 'the line above the files offers them all');
+    assert.ok((await js<string>("document.querySelector('[data-since-review-filter-note]').textContent")).startsWith('2 of '), 'the line counts the files shown');
+    assert.equal(await js("document.querySelector('[data-file-tree-count]')?.textContent"), '2', 'the tree counts the files shown');
+    assert.ok((await js<string>("document.querySelector('.changes-toolbar .changes-progress').textContent")).includes('/ 2 files'), 'the viewed count is of the files shown');
+    // A file whose comparison has no patch says so on its code, and offers no Only what changed.
     const big = "document.querySelector('.commit-stream-row[data-file=\"src/big.ts\"]')";
-    await wait(`!!${big}?.querySelector('[data-since-review-unknown]')`, 'the note on a file without a patch');
+    await wait(`!!${big}?.querySelector('.diff-gap[data-since-review-unknown]')`, 'the note on a file without a patch, on the code');
     assert.equal(await js(`${big}.querySelectorAll('[data-since-review-only], [data-since-review-fold]').length`), 0, 'nothing to toggle or fold');
     step('one file');
     const changes = "document.querySelector('.commit-stream-row[data-file=\"src/since.ts\"]')";
     await wait(`${changes}?.querySelectorAll('[data-since-review-fold]').length===1 && ${changes}.querySelectorAll('[data-since-review-only]').length===1`, 'one folded hunk, one changed');
-    assert.equal(await js(`${changes}.querySelector('[data-since-review-fold]').dataset.sinceReviewFold`), '1');
+    const fold = `${changes}.querySelector('[data-since-review-fold]')`;
+    assert.equal(await js(`${fold}.dataset.sinceReviewFold`), '1');
+    // One bar: it names its lines, holds the file's last lines too, and heads no hunk of its own.
+    assert.ok(await js<boolean>(`!!${fold}.querySelector('.diff-gap-range')`), 'the fold names its lines');
+    assert.ok(await js<boolean>(`${fold}.hasAttribute('data-since-review-fold-trailing') && !${changes}.querySelector('[data-gap][data-trailing]')`), 'the file’s last lines are in the fold');
+    assert.equal(await js(`!!${fold}.closest('.diff-hunk')?.querySelector('[data-hunk-header]')`), false, 'the fold is not under a hunk header');
+    // The switch is in the changed hunk's header, beside its link to the change; "Changed since your review" names the filter only.
+    assert.ok(await js<boolean>(`!!${changes}.querySelector('[data-since-review-only]').closest('[data-hunk-header]')`), 'Only what changed is in the hunk header');
+    assert.ok(await js<boolean>(`!!${changes}.querySelector('[data-hunk-header] [data-since-jump]')`), 'the header links to the change');
+    assert.equal(await js(`[...${changes}.querySelectorAll('button, [role=group]')].filter(e=>(e.textContent+(e.getAttribute('aria-label')??'')).includes('Changed since your review')).length`), 0, 'the diff does not reuse the filter’s name');
     await capture('changes-folded');
     step('folds');
     await js(`${changes}.querySelector('[data-since-review-only]').click()`);
     await wait(`!!${changes}.querySelector('[data-since-review-interdiff]')`, 'only what changed');
     assert.equal(await js(`${changes}.querySelector('[data-since-review-only]').getAttribute('aria-pressed')`), 'true');
-    assert.deepEqual(
-      await js(`[...${changes}.querySelectorAll('[data-since-review-interdiff] tr[data-row]')].map(r=>r.dataset.row)`),
-      ['context', 'removed', 'added', 'context'],
-      'the comparison since the review, not the PR diff'
-    );
+    const interdiff = `${changes}.querySelector('[data-since-review-interdiff]')`;
+    assert.equal(await js(`${interdiff}.dataset.sinceReviewInterdiffRows`), 'context,removed,added,context', 'the comparison since the review, not the PR diff');
+    // Drawn by the PR diff's own renderer, under a label with its lines; no raw @@ header.
+    await wait(`!!${interdiff}.querySelector('diffs-container') && !!${interdiff}.querySelector('[data-since-review-interdiff-label] .diff-gap-range')`, 'the shared diff renderer');
+    assert.equal(await js(`${interdiff}.textContent.includes('@@')`), false, 'no raw hunk header');
     await capture('changes-only-what-changed');
     await js(`${changes}.querySelector('[data-since-review-only]').click()`);
     await wait(`!${changes}.querySelector('[data-since-review-interdiff]')`, 'the PR diff again');
     await js(`${changes}.querySelector('[data-since-review-show]').click()`);
     await wait(`!${changes}.querySelector('[data-since-review-fold]')`, 'the folded hunk shown');
     step('fold shown');
-    // Off, every file of the PR lists again.
-    await js(`${filter}.click()`);
-    await wait(`${filter}.getAttribute('aria-pressed')==='false' && document.querySelectorAll('.commit-stream-row').length>1`, 'every file again');
+    // Show all files, from the line above them: every file of the PR lists again, and the counts follow.
+    await js("document.querySelector('[data-since-review-show-all]').click()");
+    await wait(`${filter}.getAttribute('aria-pressed')==='false' && document.querySelectorAll('.commit-stream-row').length>2 && !document.querySelector('[data-since-review-filter-note]')`, 'every file again');
+    assert.notEqual(await js("document.querySelector('[data-file-tree-count]')?.textContent"), '2', 'the tree counts every file again');
 
     step('first visit');
     // ── Explanation, first visit: everything shows, under the card ──
@@ -103,14 +138,22 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${card}.hasAttribute('data-return-mode')`), false, 'a first visit is not return mode');
     assert.equal(await js(collapsed), 'false,false,false', 'a first visit shows every section');
     assert.deepEqual(await js(`[...${card}.querySelectorAll('[data-since-review-section]')].map(b=>b.dataset.sinceReviewSection)`), ['1']);
+    // The heading names the baseline on its line; with one section, no overall line repeats its facts.
+    assert.equal(await js(`${card}.querySelector('#since-review-heading [data-since-review-baseline]')?.dataset.sinceReviewBaseline`), 'review');
+    assert.equal(await js(`!!${card}.querySelector('[data-since-review-overall]')`), false, 'no overall line for one section');
     assert.ok(/since\.ts/.test(await js<string>(`${card}.querySelector('[data-since-review-facts]').textContent`)), 'the facts line names the file');
-    // The facts first, then the sentence once it arrives: here, after the reader left the tab while it was written.
-    await wait(`!!${card}.querySelector('[data-since-review-section="1"] [data-since-review-summary=loading]')`, 'the summary on its way');
+    // The facts first, then the sentence once it arrives: here, after the reader left the tab while it was written. Its
+    // slot is a live region that screen readers hear, before and after.
+    const summary = `${card}.querySelector('[data-since-review-row="1"] .since-review-summary')`;
+    await wait(`${summary}?.dataset.sinceReviewSummary==='loading'`, 'the summary on its way');
+    assert.equal(await js(`${summary}.getAttribute('aria-live')`), 'polite');
+    assert.equal(await js(`${summary}.closest('[aria-hidden=true]')`), null, 'Summarizing… is not hidden from screen readers');
+    assert.ok(await js<boolean>(`!!(${summary}.compareDocumentPosition(${card}.querySelector('[data-since-review-row="1"] [data-since-review-facts]')) & Node.DOCUMENT_POSITION_FOLLOWING)`), 'the sentence comes before the facts');
     await clickControl(win.webContents, 'changes');
     await wait("document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab==='changes'", 'away from the explanation');
     await js('window.fixtureReleaseSummary()');
     await clickControl(win.webContents, 'explanation');
-    await wait(`!!${card}.querySelector('[data-since-review-section="1"] [data-since-review-summary=ready]')`, 'the summary sentence after coming back');
+    await wait(`${summary}?.dataset.sinceReviewSummary==='ready'`, 'the summary sentence after coming back');
 
     step('return');
     // ── Explanation, on return: return mode ──
@@ -120,13 +163,24 @@ void app.whenReady().then(async () => {
     await wait(`${collapsed}==='false,true,true'`, 'unchanged sections folded');
     assert.equal(await js("!!document.querySelector('[data-explanation-section=\"0\"][data-brief-folded]')"), true, 'the overview folded');
     await wait(`${sectionOne}.querySelectorAll('[data-since-review-fold]').length===1 && ${sectionOne}.querySelectorAll('[data-since-review-only]').length===1`, 'the section’s diff folds as Changes does');
+    assert.ok(await js<boolean>(`!!${sectionOne}.querySelector('[data-since-review-only]').closest('[data-hunk-header]')`), 'the switch is in the hunk header here too');
     await capture('return-mode');
     await js("document.documentElement.classList.add('dark')");
     await capture('return-mode-dark');
     await js("document.documentElement.classList.remove('dark')");
+    // n goes to the changed section; o, in it, shows only what changed, as the button does, and again the whole hunk.
+    step('keys');
+    await js('document.activeElement?.blur()');
+    press('n');
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await wait(reading(1), 'n to the changed section');
+    press('o');
+    await wait(`!!${sectionOne}.querySelector('[data-since-review-interdiff] diffs-container')`, 'o shows only what changed in the explanation');
+    press('o');
+    await wait(`!${sectionOne}.querySelector('[data-since-review-interdiff]')`, 'o shows the whole hunk again');
     // The explanation's diff shows only what changed, as Changes does.
     await js(`${sectionOne}.querySelector('[data-since-review-only]').click()`);
-    await wait(`!!${sectionOne}.querySelector('[data-since-review-interdiff]')`, 'only what changed in the explanation');
+    await wait(`${sectionOne}.querySelector('[data-since-review-interdiff]')?.dataset.sinceReviewInterdiffRows==='context,removed,added,context'`, 'only what changed in the explanation');
     step('whole');
     // Show the whole explanation: every section opens, and it is remembered until the next push.
     await js(`${card}.querySelector('[data-since-review-whole]').click()`);
@@ -140,7 +194,7 @@ void app.whenReady().then(async () => {
     // A changed section on the card jumps to it, and reading every changed section reads the changes.
     await js(`${card}.querySelector('[data-since-review-section="1"]').click()`);
     await waitSettled(win.webContents, 'explanation-navigation');
-    await wait("document.querySelector('[aria-label=\"Explanation section\"]')?.title===document.querySelector('[data-explanation-section=\"1\"] h2')?.textContent", 'the jump');
+    await wait(reading(1), 'the jump');
     await wait(`!!${card}.querySelector('[data-since-review-read]') && !${card}.querySelector('[data-since-review-mark-read]')`, 'all read by reading');
     await capture('all-read');
     // Changes no longer filters: every change is read.
@@ -153,6 +207,57 @@ void app.whenReady().then(async () => {
     await openExplanation();
     await js(`${card}.querySelector('[data-since-review-mark-read]').click()`);
     await wait(`!!${card}.querySelector('[data-since-review-read]') && !${card}.querySelector('[data-since-review-mark-read]')`, 'all read by Mark changes as read');
+
+    step('many');
+    // ── Many changes: the overall line, the lists, the keyboard through the card ──
+    await returnTo('&sr-many');
+    await wait(`!!${card}.querySelector('[data-since-review-overall]') && !!${card}.querySelector('[data-since-review-uncovered]') && !!${card}.querySelector('[data-since-review-reverted]')`, 'the overall line and the lists');
+    assert.ok(await js<boolean>(`!!${card}.querySelector('[data-since-review-uncovered-file="src/transport/reconnect-policy.ts"]')`), 'an added file in no section');
+    // Tab goes from one changed section to the next; Enter on one jumps to it.
+    await js(`${card}.querySelector('[data-since-review-section="1"]').focus()`);
+    press('Tab');
+    await wait(`document.activeElement===${card}.querySelector('[data-since-review-section="2"]')`, 'Tab to the next changed section');
+    press('Return');
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await wait(reading(2), 'Enter jumps to it');
+    // Changes: an added file has nothing to show "only" of, so it has no switch.
+    await clickControl(win.webContents, 'changes');
+    const added = "document.querySelector('.commit-stream-row[data-file=\"src/transport/reconnect-policy.ts\"]')";
+    await wait(`!!${added}?.querySelector('diffs-container')`, 'the added file');
+    assert.equal(await js(`${added}.querySelectorAll('[data-since-review-only]').length`), 0, 'no Only what changed on an added file');
+
+    step('behind');
+    // ── The explanation is older than the changes: one note, and Update explanation on the card alone ──
+    await returnTo('&sr-behind&sr-many');
+    await wait(`!!${card}.querySelector('[data-since-review-behind]') && !!${card}.querySelector('[data-since-review-update]')`, 'the note and the card’s Update explanation');
+    assert.equal(await js("document.querySelectorAll('.explanation-status').length"), 0, 'no second Update explanation on the page');
+    assert.equal(await js(`${card}.querySelectorAll('.since-read-badge').length`), 0, 'no note on each section');
+
+    step('failed summary');
+    // ── A failed summary says so, and Retry asks again ──
+    await returnTo('&sr-fail');
+    await wait(`${summary}?.dataset.sinceReviewSummary==='failed' && !!${summary}.querySelector('[data-since-review-retry]')`, 'No summary, with Retry');
+    await js(`${summary}.querySelector('[data-since-review-retry]').click()`);
+    await wait(`${summary}?.dataset.sinceReviewSummary==='ready'`, 'the summary after Retry');
+
+    step('rewritten');
+    // ── A rewritten branch: no card, a note that says what it means, and Changes one click away ──
+    await returnTo('&sr-rewritten', undefined, false);
+    await wait("!!document.querySelector('[data-since-review-rewritten] [data-since-review-open-changes]')", 'the rewritten note');
+    await js("document.querySelector('[data-since-review-open-changes]').click()");
+    await wait("document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab==='changes'", 'Open Changes');
+
+    step('stack');
+    // ── A stack: the changed sections grouped by PR, each with its own baseline ──
+    await returnTo('&sr-stack', 'bounded command queue');
+    await wait(`${card}?.hasAttribute('data-stack') && ${card}.querySelectorAll('[data-since-review-group]').length===2`, 'two PRs with changes');
+    assert.equal(
+      await js(`[...${card}.querySelectorAll('[data-since-review-group]')].every(g=>!!g.querySelector('.since-review-group-heading .since-review-baseline') && !!g.querySelector('[data-since-review-section]'))`),
+      true,
+      'each PR names its baseline and lists its changed sections'
+    );
+    assert.equal(await js(`!!${card}.querySelector('#since-review-heading [data-since-review-baseline]')`), false, 'the heading leaves the baselines to each PR');
+    await capture('stack');
     console.log('Since your review browser checks passed');
   } catch (e) {
     console.error(e);

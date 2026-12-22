@@ -36,8 +36,8 @@ void test('changed sections, facts and changes no section covers', () => {
   assert.deepEqual(changes.sections[0].changes.symbols, ['flush']);
   assert.deepEqual(changes.uncovered.map((file) => [file.path, file.added, file.removed]), [['src/queue.ts', 1, 0]]);
   assert.equal(changes.behind, false);
-  const line = overallLine(changes);
-  assert.ok(line.includes('1 section') && line.includes('1 file') && line.includes('1 not covered'), line);
+  // One section: its own facts say it all, so the card has no overall line.
+  assert.equal(overallLine(changes), undefined);
 });
 
 void test('an explanation behind the head marks its sections not yet in the explanation', () => {
@@ -77,10 +77,6 @@ void test('the overall line counts a change two sections show once', () => {
   assert.deepEqual(changes.sections.map((one) => [one.index, one.changes.added, one.changes.removed]), [[1, 1, 1], [2, 1, 1]], 'each section shows the change');
   // The first hunk once, the uncovered second once: +2 −1 over one file.
   assert.deepEqual(changes.totals, { files: 1, added: 2, removed: 1 });
-  assert.ok(overallLine(changes).includes('+2 −1'), overallLine(changes));
-});
-
-void test('reverted files count on the card', () => {
-  const line = overallLine({ sections: [], uncovered: [], totals: { files: 0, added: 0, removed: 0 }, reverted: [{ url: URL, path: 'b.ts' }] });
-  assert.ok(line.includes('1 file reverted'), line);
+  // Sections, files and lines only: reverted files and changes in no section have their own lists.
+  assert.equal(overallLine(changes), '2 sections · 1 file · +2 −1');
 });

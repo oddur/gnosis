@@ -69,7 +69,7 @@ export interface ChangedSection {
 }
 export interface ExplanationChanges {
   sections: ChangedSection[];
-  /** Changes no section's code overlaps, by PR and file: "Not covered yet". */
+  /** Changes no section's code overlaps, by PR and file: "Not in any section". */
   uncovered: { url: string; path: string; added: number; removed: number; hunks: InterdiffHunk[] }[];
   /** Some PR's explanation is behind its head: Update explanation offers to catch up. */
   behind: boolean;

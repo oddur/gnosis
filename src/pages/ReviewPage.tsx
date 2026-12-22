@@ -947,6 +947,18 @@ function ReviewPageContent({
     }
   );
 
+  // "Changes since your review" (lib/since-review.ts): n goes to the next changed section after the one being read,
+  // Shift+N to the one before, as the card's rows do.
+  const reviewChanged = useMemo(() => sinceReview?.sections.map((one) => one.index) ?? [], [sinceReview?.sections]);
+  const stepChanged = (direction: 1 | -1) => (event: KeyboardEvent) => {
+    if (event.repeat) return;
+    const at = readingSection.current;
+    const target = direction === 1 ? reviewChanged.find((index) => index > at) : [...reviewChanged].reverse().find((index) => index < at);
+    if (target === undefined) return false;
+    handleJumpTo(target);
+  };
+  useKeyboardShortcuts({ n: stepChanged(1), N: stepChanged(-1) }, { enabled: active && !exploreOpen && reviewChanged.length > 0 });
+
   // V marks the section being read viewed and goes to the next; Shift+V takes the last one back, as in Changes.
   const markReadSection = () => {
     // The section being read, not one that kept focus after a scroll (lib/section-viewed.ts).

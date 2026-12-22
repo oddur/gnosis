@@ -5,6 +5,8 @@
  */
 
 export const SINCE_VIEWED_KEYS = { next: 'y', previous: 'Y' } as const;
+/** "Only what changed" (components/SinceReviewDiff.tsx): presses the switch of the hunk being read (lib/use-diff-layout-shortcuts.ts). */
+export const ONLY_CHANGED_KEY = 'o';
 
 export interface SinceViewedTarget {
   /** The diff's element: diffs go in document order. */
