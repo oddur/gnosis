@@ -1779,18 +1779,67 @@ if (dependencyHubs) {
 // ?since-review (tests/since-review-browser.ts): "Changes since your review" (lib/since-review.ts). "Fix reconnect"
 // (#150) has an explanation at its head, and the reader's last review was on an earlier commit. Since then, one line of
 // src/since.ts changed: its first hunk changed since the review, its second did not. The explanation's first section
-// shows both hunks; the second shows src/worker.ts, unchanged; the third has no code.
+// shows both hunks; the second shows src/worker.ts, unchanged; the third has no code. More states, for the checks and
+// the design screenshots:
+// - &sr-many: src/worker.ts changed too (section 2), src/transport/reconnect-policy.ts was added (in no section) and
+//   src/legacy-retry.ts reverted;
+// - &sr-big: eleven hunks in a 420-line src/since.ts, of which only the first changed since the review;
+// - &sr-behind: the explanation was written at the baseline, so it is older than the changes;
+// - &sr-fail: the summary request fails until a check allows it, then Retry's succeeds; &sr-loading: it never answers;
+//   &sr-canttell: the summary can't tell what the change is for; &sr-no-provider: no provider can run, so no sentence;
+// - &sr-rewritten: the baseline is no longer in the branch's history (a force-push).
+// ?since-review&sr-stack is the main stack's version: below.
 if (new URLSearchParams(location.search).has('since-review')) {
   const url = 'https://github.com/klang/engine/pull/150';
   const baseline = 'a'.repeat(40);
   const path = 'src/since.ts';
-  const before = Array.from({ length: 90 }, (_, i) => `const value${i} = ${i};`).join('\n');
-  const after = before.replace('value3 = 3;', 'value3 = 30;').replace('value60 = 60;', 'value60 = 600;');
+  const crit = new URLSearchParams(location.search);
+  const bigScenario = crit.has('sr-big');
+  const bigLines = bigScenario ? Array.from({ length: 11 }, (_, k) => 3 + k * 35) : [3, 60];
+  const before = Array.from({ length: bigScenario ? 420 : 90 }, (_, i) => `const value${i} = ${i};`).join('\n');
+  let after = before;
+  for (const l of bigLines) after = after.replace(`value${l} = ${l};`, `value${l} = ${l * 10};`);
   const first = '@@ -3,3 +3,3 @@';
   const firstBody = ' const value2 = 2;\n-const value3 = 3;\n+const value3 = 30;\n const value4 = 4;';
   const second = '@@ -60,3 +60,3 @@';
   const secondBody = ' const value59 = 59;\n-const value60 = 60;\n+const value60 = 600;\n const value61 = 61;';
   const hunk = (header: string, content: string, file = path) => ({ filePath: file, hunkHeader: header, content, language: 'typescript', renderedHtml: '' });
+  // Line n holds `value${n - 1}`: a hunk around value l starts at line l.
+  const bigHunks = bigLines.map((l) => ({ header: `@@ -${l},3 +${l},3 @@`, body: ` const value${l - 1} = ${l - 1};\n-const value${l} = ${l};\n+const value${l} = ${l * 10};\n const value${l + 1} = ${l + 1};` }));
+  const sinceHunks = bigScenario ? bigHunks.map((h) => hunk(h.header, h.body)) : [hunk(first, firstBody), hunk(second, secondBody)];
+  const sincePatch = bigScenario ? bigHunks.map((h) => `${h.header}\n${h.body}`).join('\n') : `${first}\n${firstBody}\n${second}\n${secondBody}`;
+  const many = crit.has('sr-many');
+  // With &sr-many, two more files. src/transport/retry-budget.ts is new in the PR, and was edited after the review: its
+  // comparison removes a line, so Only what changed has rows of its own. src/format.ts only re-indents a line, a
+  // quiet change Diff appearance can hide, and changes one value; the re-indented line changed again after the review.
+  const shrinkHunks = [
+    ['@@ -1,3 +1,3 @@', ' const s1 = 1;\n-const s2 = 2;\n+const s2 = 20;\n const s3 = 3;'],
+    ['@@ -9,5 +9,2 @@', ' const s9 = 9;\n-const s10 = 10;\n-const s11 = 11;\n-const s12 = 12;\n const s13 = 13;'],
+    ['@@ -19,3 +16,3 @@', ' const s19 = 19;\n-const s20 = 20;\n+const s20 = 200;\n const s21 = 21;'],
+  ];
+  const manyExtraFiles = [
+    { path: 'src/transport/retry-budget.ts', status: 'added' as const, additions: 3, deletions: 0, changeId: 'since-budget', patch: '@@ -0,0 +1,3 @@\n+export const budget = 10;\n+export const refill = 2;\n+export const floor = 1;' },
+    { path: 'src/format.ts', status: 'modified' as const, additions: 2, deletions: 2, changeId: 'since-format', patch: `@@ -1,3 +1,3 @@\n const a = 1;\n-const  b = 2;\n+const b = 2;\n const c = 3;\n@@ -10,3 +10,3 @@\n const j = 10;\n-const k = 11;\n+const k = 110;\n const l = 12;` },
+    { path: 'src/shrink.ts', status: 'modified' as const, additions: 2, deletions: 5, changeId: 'since-shrink', patch: shrinkHunks.map(([header, body]) => `${header}\n${body}`).join('\n') },
+  ];
+  const text = (content: string) => ({ kind: 'text' as const, content });
+  // src/format.ts: twelve lines; the PR re-indents line 2 (a quiet change) and changes line 11.
+  const formatLines = 'abcdefghijkl'.split('').map((name, i) => (name === 'b' ? 'const  b = 2;' : `const ${name} = ${i + 1};`));
+  const manyExtraContents: Partial<Record<string, { before: { kind: 'absent' } | ReturnType<typeof text>; after: ReturnType<typeof text> }>> = {
+    'src/transport/retry-budget.ts': { before: { kind: 'absent' }, after: text('export const budget = 10;\nexport const refill = 2;\nexport const floor = 1;') },
+    'src/format.ts': { before: text(formatLines.join('\n')), after: text(formatLines.join('\n').replace('const  b = 2;', 'const b = 2;').replace('const k = 11;', 'const k = 110;')) },
+  };
+  // src/shrink.ts: the PR changes line 2 (changed again since the review), drops lines 10-12, and changes line 20 (not
+  // since the review). The fourth section shows lines 2 and 20 only: between them, its diff leaves out the dropped
+  // lines, so the fold over line 20 starts after a gap it cannot take in, and its old lines (19-21) are 3 above its new.
+  const shrinkBefore = Array.from({ length: 30 }, (_, i) => `const s${i + 1} = ${i + 1};`);
+  const shrinkAfter = shrinkBefore.filter((_, i) => i < 9 || i > 11).map((line) => line.replace('s2 = 2;', 's2 = 20;').replace('s20 = 20;', 's20 = 200;'));
+  manyExtraContents['src/shrink.ts'] = { before: text(shrinkBefore.join('\n')), after: text(shrinkAfter.join('\n')) };
+  const manyExtraComparison = [
+    { path: 'src/transport/retry-budget.ts', status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -1,3 +1,3 @@\n export const budget = 10;\n-export const refill = 5;\n+export const refill = 2;\n export const floor = 1;' },
+    { path: 'src/format.ts', status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -1,3 +1,3 @@\n const a = 1;\n-const   b = 2;\n+const b = 2;\n const c = 3;' },
+    { path: 'src/shrink.ts', status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -2,1 +2,1 @@\n-const s2 = 21;\n+const s2 = 20;' },
+  ];
   // src/big.ts changed since the review too, but its comparison has no patch (too large): nothing can be marked.
   const bigPatch = '@@ -33,7 +33,7 @@\n const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = 36;\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;';
   const plain = { fileSummaries: [], inlineExplanations: [], reviewChecks: [], explainer: undefined, explainerIdea: undefined, mermaidDiagram: undefined, d2Diagram: undefined };
@@ -1801,7 +1850,7 @@ if (new URLSearchParams(location.search).has('since-review')) {
     prUrl: url,
     prTitle: otherTitles[0],
     snapshot: undefined,
-    headSha: members[0].headSha,
+    headSha: crit.has('sr-behind') ? baseline : members[0].headSha,
     baseSha: members[0].baseSha,
     brief: undefined,
     changedFiles: [
@@ -1810,9 +1859,14 @@ if (new URLSearchParams(location.search).has('since-review')) {
     ],
     totalFilesChanged: 2,
     slides: [
-      { ...base, ...plain, id: 'slide-1', slideNumber: 1, stableId: 'since-limits', title: 'Raise the queue values', narrative: 'Two values in the queue settings go up.', affectedFiles: [path], diffHunks: [hunk(first, firstBody), hunk(second, secondBody)] },
+      { ...base, ...plain, id: 'slide-1', slideNumber: 1, stableId: 'since-limits', title: 'Raise the queue values', narrative: 'Two values in the queue settings go up.', affectedFiles: [path], diffHunks: sinceHunks,
+        // With &sr-big, a check on line 353: in the last hunk, which the fold bar holds.
+        ...(bigScenario ? { reviewChecks: [{ text: 'Does the last value still hold?', filePath: path, startLine: 353 }] } : {}) },
       { ...base, ...plain, id: 'slide-2', slideNumber: 2, stableId: 'since-worker', title: 'Bump the worker value', narrative: 'The worker reads one new value.', affectedFiles: ['src/worker.ts'], diffHunks: [hunk('@@ -33,7 +33,7 @@', ' const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = 36;\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;', 'src/worker.ts')] },
       { ...base, ...plain, id: 'slide-3', slideNumber: 3, stableId: 'since-notes', title: 'Notes on the rollout', narrative: 'Nothing else changes.', affectedFiles: [], diffHunks: [] },
+      ...(many
+        ? [{ ...base, ...plain, id: 'slide-4', slideNumber: 4, stableId: 'since-shrink', title: 'Trim the shrink values', narrative: 'Two values change, far apart.', affectedFiles: ['src/shrink.ts'], diffHunks: [hunk(shrinkHunks[0][0], shrinkHunks[0][1], 'src/shrink.ts'), hunk(shrinkHunks[2][0], shrinkHunks[2][1], 'src/shrink.ts')] }]
+        : []),
     ],
   };
   const entry: ReviewHistoryEntry = { id: 'since-review-explanation', prTitle: otherTitles[0], prUrl: url, author: 'lena', savedAt: date, riskLevel: 'medium', status: 'completed', summary: review.summary };
@@ -1824,12 +1878,20 @@ if (new URLSearchParams(location.search).has('since-review')) {
     loadReview: (id: string) => (id === entry.id ? Promise.resolve(explained) : loadReview(id)),
     getPrChanges: (prUrl: string) =>
       getPrChanges(prUrl).then((changes) =>
-        prUrl === url ? { ...changes, files: [{ path, status: 'modified' as const, additions: 2, deletions: 2, changeId: 'since-v1', patch: `${first}\n${firstBody}\n${second}\n${secondBody}` }, { path: 'src/big.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'since-big-v1', patch: bigPatch }, ...changes.files] } : changes
+        prUrl === url ? { ...changes, files: [{ path, status: 'modified' as const, additions: 2, deletions: 2, changeId: 'since-v1', patch: sincePatch }, ...(many ? [{ path: 'src/worker.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'since-worker', patch: '@@ -33,7 +33,7 @@\n const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = 36;\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;' }, { path: 'src/transport/reconnect-policy.ts', status: 'added' as const, additions: 3, deletions: 0, changeId: 'since-extra', patch: '@@ -0,0 +1,3 @@\n+export const maxAttempts = 5;\n+export const backoffMs = 250;\n+export const jitter = true;' }, ...manyExtraFiles] : []), { path: 'src/big.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'since-big-v1', patch: bigPatch }, ...changes.files.filter((f) => !many || f.path !== 'src/worker.ts')] } : changes
       ),
     getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest) =>
-      request.path === path ? Promise.resolve({ before: { kind: 'text' as const, content: before }, after: { kind: 'text' as const, content: after } }) : getPrChangeFile(request),
+      request.path === path
+        ? Promise.resolve({ before: { kind: 'text' as const, content: before }, after: { kind: 'text' as const, content: after } })
+        : many && manyExtraContents[request.path]
+          ? Promise.resolve(manyExtraContents[request.path]!)
+          : getPrChangeFile(request),
     getPrChangeFileAfter: (request: import('../../lib/pr-changes').PrFileRequest) =>
-      request.path === path ? Promise.resolve({ kind: 'text' as const, content: after }) : getPrChangeFile(request).then((value) => value.after),
+      request.path === path
+        ? Promise.resolve({ kind: 'text' as const, content: after })
+        : many && manyExtraContents[request.path]
+          ? Promise.resolve(manyExtraContents[request.path]!.after)
+          : getPrChangeFile(request).then((value) => value.after),
     // The reader's own review, on the baseline commit (lib/queue-signals.ts `viewerReview`).
     getQueueSignals: async (requests: import('../../lib/queue-signals').QueueSignalRequest[]) =>
       (await getQueueSignals(requests)).map((value) =>
@@ -1839,21 +1901,84 @@ if (new URLSearchParams(location.search).has('since-review')) {
     // With ?hold-summary, the first request waits for `window.fixtureReleaseSummary()`, so a check can leave the tab
     // while it runs.
     sinceReviewSummary: (request: { sections: { id: string }[] }) => {
-      const answer = Object.fromEntries(request.sections.map((section) => [section.id, { kind: 'ready' as const, text: '`value3` goes from 300 to 30.' }]));
-      const fixture = window as unknown as { fixtureSummaryHeld?: boolean; fixtureReleaseSummary?: () => void };
+      // A check sets `fixtureSummaryFails = false` before it presses Retry: every request fails until then.
+      const fixture = window as unknown as { fixtureSummaryHeld?: boolean; fixtureReleaseSummary?: () => void; fixtureSummaryFails?: boolean };
+      if (crit.has('sr-fail') && fixture.fixtureSummaryFails !== false) return Promise.reject(new Error('fixture failure'));
+      const texts: Record<string, string> = { 'since-limits': crit.has('sr-many') ? 'The queue limit `value3` drops from 300 to 30, so producers now wait ten times sooner when the queue is full.' : '`value3` goes from 300 to 30.' };
+      // With &sr-no-provider, the explanation's provider cannot run: no sentences, and nothing to retry.
+      const answer = crit.has('sr-no-provider')
+        ? { sections: {}, unavailable: 'no-provider' as const }
+        : { sections: Object.fromEntries(request.sections.map((section) => [section.id, texts[section.id] && !crit.has('sr-canttell') ? { kind: 'ready' as const, text: texts[section.id] } : { kind: 'cant-tell' as const }])) };
+      if (crit.has('sr-loading')) return new Promise(() => undefined);
       if (fixture.fixtureSummaryHeld || !new URLSearchParams(location.search).has('hold-summary')) return Promise.resolve(answer);
       fixture.fixtureSummaryHeld = true;
       return new Promise((resolve) => {
         fixture.fixtureReleaseSummary = () => resolve(answer);
       });
     },
+    sinceReviewBaselineFiles: () => Promise.resolve([path, 'src/big.ts', 'src/worker.ts', 'src/legacy-retry.ts']),
     // The comparison from the baseline to the head (src/since-review-service.ts): one changed line in src/since.ts.
     sinceReviewInterdiff: (request: { url: string; from: string; to: string }) =>
       Promise.resolve(
+        crit.has('sr-rewritten') && request.url === url ? { kind: 'rewritten' as const, ...request } :
         request.url === url && request.from === baseline
-          ? { kind: 'files' as const, ...request, files: [{ path, status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -3,3 +3,3 @@\n const value2 = 2;\n-const value3 = 300;\n+const value3 = 30;\n const value4 = 4;' }, { path: 'src/big.ts', status: 'modified' as const, additions: 1, deletions: 1 }] }
+          ? { kind: 'files' as const, ...request, files: [{ path, status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -3,3 +3,3 @@\n const value2 = 2;\n-const value3 = 300;\n+const value3 = 30;\n const value4 = 4;' }, { path: 'src/big.ts', status: 'modified' as const, additions: 1, deletions: 1 }, ...(many ? [{ path: 'src/worker.ts', status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -34,3 +34,3 @@\n const value34 = 34;\n-const value35 = 34;\n+const value35 = 36;\n const value36 = 36;' }, { path: 'src/transport/reconnect-policy.ts', status: 'added' as const, additions: 3, deletions: 0, patch: '@@ -0,0 +1,3 @@\n+export const maxAttempts = 5;\n+export const backoffMs = 250;\n+export const jitter = true;' }, ...manyExtraComparison, { path: 'src/legacy-retry.ts', status: 'removed' as const, additions: 0, deletions: 4, patch: '@@ -1,4 +0,0 @@\n-a\n-b\n-c\n-d' }] : [])] }
           : { kind: 'files' as const, ...request, files: [] }
       ),
+  });
+}
+// ?since-review&sr-stack (tests/since-review-browser.ts): the main stack. The reader reviewed each member earlier, and
+// two of them changed since, each in a line its section of the stack's explanation shows: the card groups the changed
+// sections by PR. The changed file is in each PR's own diff, so it is not taken for a reverted one.
+if (new URLSearchParams(location.search).has('since-review') && new URLSearchParams(location.search).has('sr-stack')) {
+  const stackBaseline = (i: number) => `${'b'.repeat(39)}${i}`;
+  // The second section shows #122's scheduler, so two PRs' sections change.
+  review.slides[1] = {
+    ...review.slides[1],
+    affectedFiles: [memberPrefix(members[2]) + 'src/batch-scheduler.ts'],
+    diffHunks: [
+      {
+        filePath: memberPrefix(members[2]) + 'src/batch-scheduler.ts',
+        language: 'typescript',
+        renderedHtml: '',
+        hunkHeader: '@@ -10,4 +10,5 @@',
+        content: ' export function nextBatch(latency: number) {\n-  return 32;\n+  const size = latency > 50 ? 16 : 64;\n+  return size;\n }\n ',
+      },
+    ],
+  };
+  const touched = new Map<string, { path: string; start: number; patch: string }>();
+  for (const slide of review.slides)
+    for (const h of slide.diffHunks) {
+      const m = subject.members.find((one) => h.filePath.startsWith(memberPrefix(one)));
+      const header = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(h.hunkHeader);
+      if (m && header && !touched.has(m.url) && touched.size < 2)
+        touched.set(m.url, { path: h.filePath.slice(memberPrefix(m).length), start: Number(header[1]), patch: `${h.hunkHeader}\n${h.content}` });
+    }
+  const { getQueueSignals: signals0, getPrChanges: changes0 } = mocks;
+  Object.assign(mocks, {
+    getQueueSignals: async (requests: import('../../lib/queue-signals').QueueSignalRequest[]) =>
+      (await signals0(requests)).map((value) => {
+        const i = subject.members.findIndex((m) => m.url === value.url);
+        return i >= 0 ? { ...value, mine: { url: `${value.url}#pullrequestreview-${i}`, author: 'oddur', state: 'COMMENTED', submittedAt: `2026-12-1${5 + i}T10:00:00Z`, headSha: stackBaseline(i) } } : value;
+      }),
+    sinceReviewInterdiff: (request: { url: string; from: string; to: string }) => {
+      // What the stack asked for, for a check's state dump.
+      const calls = ((window as unknown as { fixtureSinceReviewCalls?: string[] }).fixtureSinceReviewCalls ??= []);
+      calls.push(`${request.url.split('/').pop()}:${request.from.slice(0, 7)}..${request.to}`);
+      const t = touched.get(request.url);
+      if (!t) return Promise.resolve({ kind: 'files' as const, ...request, files: [] });
+      return Promise.resolve({ kind: 'files' as const, ...request, files: [{ path: t.path, status: 'modified' as const, additions: 2, deletions: 1, patch: `@@ -${t.start},2 +${t.start},3 @@\n context line\n-  const old = limit;\n+  const next = limit * 2;\n+  assertCapacity(next);` }] });
+    },
+    sinceReviewSummary: (request: { sections: { id: string }[] }) =>
+      Promise.resolve({ sections: Object.fromEntries(request.sections.map((section, i) => [section.id, i === 0 ? { kind: 'ready' as const, text: 'The limit doubles and `assertCapacity` now checks it before the queue accepts work.' } : { kind: 'cant-tell' as const }])) }),
+    // Each changed file is in its PR's diff, with the hunk its section shows.
+    getPrChanges: (prUrl: string) =>
+      changes0(prUrl).then((changes) => {
+        const t = touched.get(prUrl);
+        return !t || changes.files.some((file) => file.path === t.path)
+          ? changes
+          : { ...changes, files: [{ path: t.path, status: 'modified' as const, additions: 2, deletions: 1, changeId: `sr-stack-${t.path}`, patch: t.patch }, ...changes.files] };
+      }),
   });
 }
 // ?symbol-links, with ?tree-symbols (tests/tree-symbols-browser.ts): symbol links in review text (components/SymbolLink.tsx).

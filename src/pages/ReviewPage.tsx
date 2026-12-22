@@ -74,6 +74,7 @@ import {
 } from '../../lib/section-viewed';
 import { useSlideChat } from '../../lib/use-slide-chat';
 import { useKeyboardShortcuts, type ShortcutMap } from '../../lib/use-keyboard-shortcuts';
+import { changedSectionStep } from '../../lib/since-review';
 import { buildFileUrlBase } from '../../lib/github-url';
 import { isLocalUrl, isWorktreeUrl } from '../../lib/local-url';
 import type { DiffSide, ReviewGuide, FreshnessResult, Preferences, Slide } from '../../lib/types';
@@ -946,6 +947,17 @@ function ReviewPageContent({
       capture: true,
     }
   );
+
+  // "Changes since your review" (lib/since-review.ts): n goes to the next changed section after the one being read,
+  // Shift+N to the one before, as the card's rows do.
+  const reviewChanged = useMemo(() => sinceReview?.sections.map((one) => one.index) ?? [], [sinceReview?.sections]);
+  const stepChanged = (event: KeyboardEvent) => {
+    if (event.repeat) return;
+    const target = changedSectionStep(reviewChanged, readingSection.current, event.shiftKey);
+    if (target === undefined) return false;
+    handleJumpTo(target);
+  };
+  useKeyboardShortcuts({ n: stepChanged, N: stepChanged }, { enabled: active && !exploreOpen && reviewChanged.length > 0 });
 
   // V marks the section being read viewed and goes to the next; Shift+V takes the last one back, as in Changes.
   const markReadSection = () => {

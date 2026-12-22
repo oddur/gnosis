@@ -26,12 +26,19 @@ import { explanationVersions } from '../lib/explanation-regenerate';
 import { landOnSection, MOVED_SECTION_NOTICE, sectionStableId } from '../lib/section-ids';
 import { useSinceRead } from '../lib/use-since-read';
 import { SinceReviewContext, explanationOpenedBefore, recordExplanationOpened } from '../lib/use-since-review';
-import { CANT_TELL, baselineLabel, markChangesRead, returnMode, showWhole, withSeenSections } from '../lib/since-review';
-import { explanationChanges, type MemberComparison } from '../lib/since-review-explanation';
+import { CANT_TELL, baselineDetail, baselineLabel, markChangesRead, returnMode, showWhole, withSeenSections } from '../lib/since-review';
+import { behindHead, explanationChanges, type MemberComparison } from '../lib/since-review-explanation';
 import type { SectionSummary, SinceReviewView } from './SinceReviewCard';
 import { SinceReviewDiffContext } from './SinceReviewDiff';
 import { briefChanged, briefFingerprint, commitsSince, sectionsRewritten } from '../lib/since-read';
 import { explanationStyleChanged, savedExplanationStyle, styleChangeText } from '../lib/explanation-style';
+
+/**
+ * A force-push or rebase took the baseline out of the branch's history: no comparison of lines, only the "since you
+ * read" section badges.
+ */
+const rewrittenText = (read: boolean) =>
+  `The branch history changed after ${read ? 'you last read it' : 'your review'}. Gnosis can’t compare the lines, so it marks only the changed sections.`;
 
 export function PrExplanation(props: Parameters<typeof ExplanationWorkspace>[0]) {
   const dock = useReviewDock();
@@ -354,6 +361,9 @@ function ExplanationWorkspace({
     ? // The count is for the newest explanation; an older one selected shows no count.
       !!review && review.reviewId === local.reviewId && local.changedFiles > 0
     : review && (!review.snapshot || review.snapshot.fingerprint !== fingerprint(item.subject));
+  // Behind the head (lib/since-review-explanation.ts `behindHead`): the one rule the card's Update explanation and
+  // the banner share. `changed` above is wider: a new title, description or base also dates the explanation.
+  const headBehind = !local && !!review && behindHead(review, item.subject.members);
   // Reduce noise: the repository's level changed since this explanation followed it, so it is out of date.
   const noiseRepository = review?.noiseReduction?.repository;
   const currentNoise = preferences && noiseRepository ? savedNoiseLevel(preferences, noiseRepository) : undefined;
@@ -452,8 +462,10 @@ function ExplanationWorkspace({
     setHeld({ key: holdKey, on: returnMode({ record: sinceReview.record, head: sinceReview.head, changes: sinceReview.changes, firstVisit }) });
   }, [reviewReady, visit, holdKey]);
   const reviewReturn = reviewReady && held?.key === holdKey && held.on && sinceReview.record.whole !== sinceReview.head;
+  // In return mode the diffs keep their folds and "Only what changed" while the reader reads, as the sections do:
+  // reading the last change never opens the code under them.
   const sinceReviewDiff = useMemo(
-    () => (reviewReady && !sinceReview.record.read ? { fold: reviewReturn } : undefined),
+    () => (reviewReady && (!sinceReview.record.read || reviewReturn) ? { fold: reviewReturn } : undefined),
     [reviewReady, sinceReview?.record.read, reviewReturn]
   );
   const comparisons = useMemo(
@@ -467,19 +479,23 @@ function ExplanationWorkspace({
     [reviewReady, shownForReview, comparisons]
   );
   const changedIds = useMemo(() => reviewChanges?.sections.map((one) => one.id) ?? [], [reviewChanges]);
-  // The generated summary (lib/since-review-summary.ts): one call as the card shows, facts first, sentences after.
-  const [summaries, setSummaries] = useState<{ key: string; map: ReadonlyMap<string, SectionSummary> }>();
+  // The generated summary (lib/since-review-summary.ts): one call as the card shows, facts first, sentences after. A
+  // failed call says so on each changed section, with Retry: `attempt` asks again.
+  const [summaries, setSummaries] = useState<{ key: string; attempt: number; map: ReadonlyMap<string, SectionSummary> }>();
+  const [summaryAttempt, setSummaryAttempt] = useState(0);
   const summaryKey = sinceReview && reviewChanges && shownForReview?.reviewId ? `${sinceReview.subject}|${sinceReview.pair}|${shownForReview.reviewId}|${changedIds.join(',')}` : '';
   useEffect(() => {
     const ask = window.electronAPI.sinceReviewSummary;
-    if (!summaryKey || !ask || !active || !sinceReview || !reviewChanges?.sections.length || sinceReview.record.read || summaries?.key === summaryKey) return;
+    if (!summaryKey || !ask || !active || !sinceReview || !reviewChanges?.sections.length || sinceReview.record.read) return;
+    if (summaries?.key === summaryKey && summaries.attempt === summaryAttempt) return;
     const reviewId = shownForReview?.reviewId;
     if (!reviewId) return;
     const slides = new Map(shownForReview.slides.map((slide) => [sectionStableId(slide), slide]));
     const sections = reviewChanges.sections.map((one) => ({ id: one.id, title: one.title, text: slides.get(one.id)?.narrative ?? '', hunks: one.changes.hunks.map(({ path, hunk }) => ({ path, hunk })) }));
-    setSummaries({ key: summaryKey, map: new Map(sections.map((one) => [one.id, { state: 'loading' as const }])) });
+    const attempt = summaryAttempt;
+    setSummaries({ key: summaryKey, attempt, map: new Map(sections.map((one) => [one.id, { state: 'loading' as const }])) });
     // The request runs to its end whatever the tab does: its answer is kept for this key even after the reader left,
-    // so the card never stays on "Summarizing…". A newer key wins.
+    // so the card never stays on "Summarizing…". A newer key or attempt wins.
     const key = summaryKey;
     void ask({
       reviewId,
@@ -491,29 +507,46 @@ function ExplanationWorkspace({
       .catch(() => null)
       .then((answer) => {
         const map = new Map<string, SectionSummary>();
-        for (const [id, value] of Object.entries(answer ?? {}))
-          map.set(id, value.kind === 'ready' ? { state: 'ready', text: value.text } : { state: 'ready', text: CANT_TELL });
-        setSummaries((previous) => (previous?.key === key ? { key, map } : previous));
+        // A section the answer leaves out failed, as a failed call does: the facts stay, and Retry asks again. With no
+        // provider that can run (not installed, or paused), there is nothing to retry: the facts stand alone.
+        for (const one of sections) {
+          const value = answer?.sections[one.id];
+          if (value) map.set(one.id, value.kind === 'ready' ? { state: 'ready', text: value.text } : { state: 'ready', text: CANT_TELL });
+          else if (answer?.unavailable !== 'no-provider') map.set(one.id, { state: 'failed' });
+        }
+        setSummaries((previous) => (previous?.key === key && previous.attempt === attempt ? { key, attempt, map } : previous));
       });
-  }, [summaryKey, active]);
+  }, [summaryKey, active, summaryAttempt]);
+  const summaryFailed = summaries?.key === summaryKey && [...summaries.map.values()].some((one) => one.state === 'failed');
   const sinceReviewView = useMemo((): SinceReviewView | undefined => {
     if (!sinceReview || !reviewChanges) return undefined;
     const update = sinceReview.update;
     return {
       ...reviewChanges,
       reverted: sinceReview.members.flatMap((member) => (member.reverted ?? []).map((file) => ({ url: member.url, path: file.path }))),
-      groups: sinceReview.members.map((member) => ({ url: member.url, label: baselineLabel(member.baseline), number: member.number, title: member.title })),
+      groups: sinceReview.members.map((member) => ({
+        url: member.url,
+        kind: member.baseline.kind,
+        detail: baselineDetail(member.baseline),
+        label: baselineLabel(member.baseline),
+        number: member.number,
+        title: member.title,
+      })),
       stack: item.subject.kind === 'stack',
       returnMode: reviewReturn,
       allRead: !!sinceReview.record.read,
       ...(summaries?.key === summaryKey ? { summaries: summaries.map } : {}),
+      ...(summaryFailed ? { onRetrySummary: () => setSummaryAttempt((n) => n + 1) } : {}),
       briefUpdated: !!shownForReview && briefChanged(sinceRead?.result, sinceRead?.baselineBrief, briefFingerprint(shownForReview)),
       onShowWhole: () => update((record) => showWhole(record, sinceReview.head)),
       onMarkRead: () => update(markChangesRead),
       onSeen: (ids) => update((record) => withSeenSections(record, ids, changedIds)),
-      ...(reviewChanges.behind && !limited.length ? { onUpdate: () => generate('update') } : {}),
+      behind: headBehind,
+      ...(headBehind && !limited.length ? { onUpdate: () => generate('update') } : {}),
     };
-  }, [sinceReview, reviewChanges, reviewReturn, sinceRead?.result, sinceRead?.baselineBrief, shownForReview, changedIds, limited.length, summaries, summaryKey]);
+  }, [sinceReview, reviewChanges, reviewReturn, sinceRead?.result, sinceRead?.baselineBrief, shownForReview, changedIds, limited.length, summaries, summaryKey, summaryFailed, headBehind]);
+  // The card offers Update explanation for these changes: the page's own "earlier version" banner would say it twice.
+  const cardUpdates = !!sinceReviewView?.onUpdate && !local;
   const showEmpty = !shownReview && !wanted && !running && !failed && !error && !loadError;
   // The inline form's own start: the form stays while it is pending, and after it fails, with the reader's choices and
   // the error, as the dialog did. A started build replaces it.
@@ -639,7 +672,7 @@ function ExplanationWorkspace({
       )}
       {/* An inline start keeps its own recovery action. The live bar owns running and failed tasks. */}
       {!emptyGeneration && !failedBuild && !holdForm && (error || loadError ||
-        (!running && !(failed && buildTask) && (newer || (!readingDraft && changed) || failed))) && (
+        (!running && !(failed && buildTask) && (newer || (!readingDraft && changed && !cardUpdates) || failed))) && (
         <div className="explanation-status" role={error || loadError ? 'alert' : 'status'}>
           <span>
             {error ||
@@ -707,7 +740,10 @@ function ExplanationWorkspace({
       )}
       {sinceReview?.rewritten && shownReview && !readingDraft && (
         <div className="explanation-status" role="status" data-since-review-rewritten="">
-          <span>The branch was rewritten since your review, so the changes since then show by section only.</span>
+          <span>{rewrittenText(sinceReview.members.length > 0 && sinceReview.members.every((member) => member.baseline.kind === 'read'))}</span>
+          <Button variant="outline" size="sm" data-since-review-open-changes="" onClick={onOpenChanges}>
+            Open Changes
+          </Button>
         </div>
       )}
       {movedNotice && shownReview?.reviewId === review?.reviewId && (

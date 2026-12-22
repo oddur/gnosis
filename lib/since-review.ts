@@ -302,7 +302,7 @@ export interface SectionChanges {
 }
 export interface SectionMapping {
   sections: Map<string, SectionChanges>;
-  /** Changes no section's code overlaps: "Not covered yet". */
+  /** Changes no section's code overlaps: "Not in any section". */
   uncovered: { url: string; path: string; hunk: InterdiffHunk }[];
 }
 
@@ -382,7 +382,8 @@ export function mapToSections(
 export function factsLine(changes: Pick<SectionChanges, 'files' | 'added' | 'removed' | 'symbols' | 'unknown'>): string {
   const files = changes.files.length === 1 ? changes.files[0].slice(changes.files[0].lastIndexOf('/') + 1) : `${changes.files.length.toLocaleString()} files`;
   const parts = [files, `+${changes.added.toLocaleString()} −${changes.removed.toLocaleString()}`];
-  if (changes.unknown?.length) parts.push(`${changes.unknown.map((path) => path.slice(path.lastIndexOf('/') + 1)).join(', ')} changed, but can’t be shown here`);
+  // A file whose comparison has no patch (binary, or too large): it changed, but its lines are not known.
+  if (changes.unknown?.length) parts.push(`${changes.unknown.map((path) => path.slice(path.lastIndexOf('/') + 1)).join(', ')}: ${NO_LINE_DETAILS}`);
   if (changes.symbols.length) parts.push(changes.symbols.slice(0, 3).join(', ') + (changes.symbols.length > 3 ? ` +${changes.symbols.length - 3}` : ''));
   return parts.join(' · ');
 }
@@ -453,14 +454,36 @@ export function returnMode(input: { record: SinceReviewRecord; head: string; cha
 export const changesFilterDefault = (input: { record: SinceReviewRecord; changes: boolean; firstVisit: boolean }) =>
   !input.firstVisit && input.changes && !input.record.read;
 
-/** The card's lead: which baseline the changes count from. */
-export function baselineLabel(baseline: SinceReviewBaseline, now = Date.now()): string {
+/**
+ * The changed section `n` goes to from the section being read (`at`), or Shift+N back: the first changed one after it,
+ * or the last before it. The direction is Shift's, not the key's case, so Caps Lock's N still goes forward.
+ */
+export function changedSectionStep(changed: readonly number[], at: number, back: boolean): number | undefined {
+  return back ? [...changed].reverse().find((index) => index < at) : changed.find((index) => index > at);
+}
+
+/** A changed file whose comparison has no patch: Gnosis knows it changed, not which lines. */
+export const NO_LINE_DETAILS = 'no line details';
+
+/** The card's heading: what the changes count from. A stack's members all count from reviews. */
+export const sinceHeading = (baselines: readonly Pick<SinceReviewBaseline, 'kind'>[]) =>
+  baselines.length > 0 && baselines.every((one) => one.kind === 'read') ? 'Changes since you last read' : 'Changes since your review';
+
+/** Beside the heading, the baseline itself: "Dec 18 · abc1234" for a review, "abc1234" for the version last read. */
+export function baselineDetail(baseline: SinceReviewBaseline, now = Date.now()): string {
   const short = baseline.sha.slice(0, 7);
-  if (baseline.kind === 'read') return `Since you last read (${short})`;
+  if (baseline.kind === 'read') return short;
   const at = new Date(baseline.at);
   const sameYear = at.getFullYear() === new Date(now).getFullYear();
   const day = at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
-  return `Since your review on ${day} (${short})`;
+  return `${day} · ${short}`;
+}
+
+/** The baseline in words, for a tooltip or a screen reader: "Since your review on Dec 18 (abc1234)". */
+export function baselineLabel(baseline: SinceReviewBaseline, now = Date.now()): string {
+  const short = baseline.sha.slice(0, 7);
+  if (baseline.kind === 'read') return `Since you last read (${short})`;
+  return `Since your review on ${baselineDetail(baseline, now).replace(` · ${short}`, '')} (${short})`;
 }
 
 /** A changed section's summary when the comparison alone does not show what the change is for (lib/since-review-summary.ts). */

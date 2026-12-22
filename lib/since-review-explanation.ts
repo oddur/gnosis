@@ -50,6 +50,15 @@ export function explanationHeads(review: Pick<ReviewGuide, 'prUrl' | 'headSha' |
   return new Map(head ? [[members[0]?.url ?? review.prUrl, head]] : []);
 }
 
+/**
+ * Whether the explanation is behind the head: some PR's head now is not the one the explanation was written at. The
+ * one rule for "behind": the card's Update explanation and the page's banner both read it (components/PrExplanation.tsx).
+ */
+export function behindHead(review: Pick<ReviewGuide, 'prUrl' | 'headSha' | 'snapshot'>, members: readonly { url: string; headSha: string }[]): boolean {
+  const heads = explanationHeads(review);
+  return members.some((member) => heads.get(member.url) !== member.headSha);
+}
+
 /** One PR's comparison, as the explanation's mapping needs it. */
 export interface MemberComparison {
   url: string;
@@ -69,7 +78,7 @@ export interface ChangedSection {
 }
 export interface ExplanationChanges {
   sections: ChangedSection[];
-  /** Changes no section's code overlaps, by PR and file: "Not covered yet". */
+  /** Changes no section's code overlaps, by PR and file: "Not in any section". */
   uncovered: { url: string; path: string; added: number; removed: number; hunks: InterdiffHunk[] }[];
   /** Some PR's explanation is behind its head: Update explanation offers to catch up. */
   behind: boolean;
@@ -120,5 +129,5 @@ export function explanationChanges(
       if (row.type === '+') totals.added++;
       else if (row.type === '-') totals.removed++;
     }
-  return { sections, uncovered, behind: comparisons.some((one) => coordinate(one.url) !== 'head'), totals };
+  return { sections, uncovered, behind: behindHead(review, comparisons), totals };
 }

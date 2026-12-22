@@ -24,37 +24,75 @@ export interface SinceReviewFile {
 export const UNCHANGED_SINCE: SinceViewedLines = { kind: 'lines', changed: new Set(), runs: [], removed: [] };
 
 const hunks = (count: number) => `${count.toLocaleString()} unchanged ${count === 1 ? 'hunk' : 'hunks'}`;
+const lines = (count: number) => `${count.toLocaleString()} more ${count === 1 ? 'line' : 'lines'}`;
 
-/** Hunks that did not change since the review, folded into one bar: "3 unchanged hunks · Show". */
+/**
+ * Hunks that did not change since the review, folded into one bar with the lines they span: "3 unchanged hunks ·
+ * L37–392 · Show". It takes the place of the header above them, and of the file's trailing lines when the run ends
+ * the file ("1 unchanged hunk · 358 more lines · L60–420 · Show"): one bar, one action.
+ */
 export function UnchangedHunksBar({
   count,
   after,
   before,
+  trailing,
+  cover,
   onShow,
 }: {
   count: number;
   after: readonly [number, number];
   before: readonly [number, number];
+  /** The run ends the file: the lines after its last hunk, when the patch says how many. */
+  trailing?: { hidden?: number };
+  /** Every line the bar stands for, with the unchanged lines around its hunks that it took in. */
+  cover?: { after: readonly [number, number]; before: readonly [number, number] };
   onShow: () => void;
 }) {
+  const end = trailing?.hidden !== undefined ? after[1] + trailing.hidden : after[1];
+  const range = end > after[0] ? `L${after[0]}–${end}` : `L${after[0]}`;
+  const spoken = end > after[0] ? `lines ${after[0]} to ${end}` : `line ${after[0]}`;
+  const more = trailing ? (trailing.hidden !== undefined ? lines(trailing.hidden) : 'more lines') : undefined;
   return (
     <div
       className="diff-gap"
       role="group"
-      aria-label={`${hunks(count)} since your review`}
+      aria-label={`${hunks(count)} since your review${more ? `, and ${more}` : ''}, ${spoken}`}
       data-trailing=""
       data-since-review-fold={count}
-      // A jump into its lines opens it, as one into a quiet change's does (lib/diff-here.ts `openQuietLine`).
+      data-since-review-fold-trailing={trailing ? '' : undefined}
+      // A jump into its lines, or the lines around them it took in, opens it, as one into a quiet change's does
+      // (lib/diff-here.ts `openQuietLine`; `Infinity` for the file's end when the patch does not say where it is).
       data-noise-bar="unchanged since your review"
-      data-noise-after={after.join('-')}
-      data-noise-before={before.join('-')}
+      data-noise-after={(cover?.after ?? after).join('-')}
+      data-noise-before={(cover?.before ?? before).join('-')}
     >
       <span className="diff-gap-trailing">
-        <span className="diff-noise-label">{hunks(count)} since your review</span>
+        <span className="diff-noise-label">{hunks(count)}</span>
+        {more && (
+          <>
+            <span className="diff-gap-dot" aria-hidden="true">
+              ·
+            </span>
+            <span className="diff-gap-count">{more}</span>
+          </>
+        )}
         <span className="diff-gap-dot" aria-hidden="true">
           ·
         </span>
-        <button type="button" className="diff-context-button diff-gap-text" data-noise-show="" data-since-review-show="" onClick={onShow}>
+        <span className="diff-gap-range" aria-hidden="true">
+          {range}
+        </span>
+        <span className="diff-gap-dot" aria-hidden="true">
+          ·
+        </span>
+        <button
+          type="button"
+          className="diff-context-button diff-gap-text"
+          data-noise-show=""
+          data-since-review-show=""
+          title="Show the hunks that did not change since your review"
+          onClick={onShow}
+        >
           Show
         </button>
       </span>
@@ -62,63 +100,48 @@ export function UnchangedHunksBar({
   );
 }
 
-/** A changed hunk's switch between the PR diff and the comparison since the review. */
+/**
+ * A changed hunk's switch between the PR diff and only what changed since the review, in the hunk's header beside
+ * its "Go to change". `o` presses the first one on screen (lib/use-diff-layout-shortcuts.ts).
+ */
 export function OnlyChangedToggle({ pressed, onToggle }: { pressed: boolean; onToggle: () => void }) {
   return (
-    <div className="since-review-hunk-bar">
-      <button
-        type="button"
-        className="diff-context-button since-review-only"
-        aria-pressed={pressed}
-        data-since-review-only=""
-        title={pressed ? 'Show this hunk as in the PR diff' : 'Show only what changed since your review'}
-        onClick={onToggle}
-      >
-        <GitCompareArrows size={13} aria-hidden="true" />
-        Only what changed
-      </button>
+    <button
+      type="button"
+      className="diff-context-button since-review-only"
+      aria-pressed={pressed}
+      data-since-review-only=""
+      title={pressed ? 'Show this hunk as in the PR diff (O)' : 'Show only what changed since your review (O)'}
+      onClick={onToggle}
+    >
+      <GitCompareArrows size={13} aria-hidden="true" />
+      Only what changed
+    </button>
+  );
+}
+
+/** Above each hunk of only what changed, on the code surface: where it is. "Since your review · L3–5". */
+export function InterdiffLabel({ range, spoken }: { range: string; spoken: string }) {
+  return (
+    <div className="diff-gap since-review-interdiff-label" data-since-review-interdiff-label="">
+      <span className="diff-gap-trailing">
+        <span className="diff-noise-label">Since your review</span>
+        <span className="diff-gap-dot" aria-hidden="true">
+          ·
+        </span>
+        <span className="diff-gap-range" title={spoken}>
+          <span aria-hidden="true">{range}</span>
+          <span className="sr-only">{spoken}</span>
+        </span>
+      </span>
     </div>
   );
 }
 
-/**
- * The comparison's hunks as plain diff rows, in the head's and the baseline's line numbers. The same rows in Changes
- * and in the Explanation.
- */
-export function InterdiffView({ hunks: list, label }: { hunks: readonly InterdiffHunk[]; label: string }) {
-  return (
-    <div className="since-review-interdiff" role="group" aria-label={label} data-since-review-interdiff="">
-      {list.length === 0 ? (
-        <p className="since-review-interdiff-empty">No line changed here since your review.</p>
-      ) : (
-        list.map((hunk, index) => {
-          let oldLine = hunk.oldStart,
-            newLine = hunk.newStart;
-          return (
-            <table key={`${hunk.oldStart}:${hunk.newStart}:${index}`} className="since-review-interdiff-hunk">
-              <tbody>
-                <tr className="since-review-interdiff-header">
-                  <td colSpan={3}>{`@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@ ${hunk.context}`.trimEnd()}</td>
-                </tr>
-                {hunk.rows.map((row, i) => {
-                  const old = row.type === '+' ? '' : oldLine++;
-                  const now = row.type === '-' ? '' : newLine++;
-                  return (
-                    <tr key={i} data-row={row.type === '+' ? 'added' : row.type === '-' ? 'removed' : 'context'}>
-                      <td className="since-review-interdiff-number">{old}</td>
-                      <td className="since-review-interdiff-number">{now}</td>
-                      <td className="since-review-interdiff-code">
-                        <span aria-hidden="true">{row.type}</span>
-                        {row.text}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          );
-        })
-      )}
-    </div>
-  );
+/** Two lists of rows are the same change: "Only what changed" would show what the PR diff shows. */
+export function sameChange(a: readonly { type: string; text: string }[], b: readonly { type: string; text: string }[]): boolean {
+  const changed = (rows: readonly { type: string; text: string }[]) => rows.filter((row) => row.type !== ' ');
+  const x = changed(a),
+    y = changed(b);
+  return x.length === y.length && x.every((row, i) => row.type === y[i].type && row.text === y[i].text);
 }

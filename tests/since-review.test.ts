@@ -11,6 +11,11 @@ import {
   comparisonPair,
   contextSymbol,
   factsLine,
+  baselineDetail,
+  baselineLabel,
+  sinceHeading,
+  changedSectionStep,
+  NO_LINE_DETAILS,
   forPair,
   hunkChangedSince,
   interdiffCounts,
@@ -223,6 +228,23 @@ void test('the facts line names files, counts and symbols', () => {
   assert.ok(many.includes('2 files') && many.includes('+1'), many);
 });
 
+void test('the card names its baseline: a review by day and commit, the version last read by commit', () => {
+  const now = Date.parse('2026-12-22T12:00:00Z');
+  const review = { kind: 'review' as const, sha: 'a'.repeat(40), at: '2026-12-18T10:00:00Z' };
+  const read = { kind: 'read' as const, sha: 'b'.repeat(40) };
+  const reviewDetail = baselineDetail(review, now);
+  assert.ok(reviewDetail.includes('Dec 18') && reviewDetail.includes('aaaaaaa') && !reviewDetail.includes('a'.repeat(8)), reviewDetail);
+  assert.ok(baselineDetail(read, now).includes('bbbbbbb') && !baselineDetail(read, now).includes('Dec'));
+  assert.ok(baselineDetail({ ...review, at: '2025-12-18T10:00:00Z' }, now).includes('2025'), 'another year names it');
+  // The heading says which: a review, or the version last read. A stack counts from reviews, so a mix names the review.
+  assert.ok(sinceHeading([review]).includes('review') && !sinceHeading([review]).includes('last read'));
+  assert.ok(sinceHeading([read]).includes('last read'));
+  assert.equal(sinceHeading([review, read]), sinceHeading([review]));
+  assert.equal(sinceHeading([]), sinceHeading([review]), 'no baselines is not "last read"');
+  const label = baselineLabel(review, now);
+  assert.ok(label.includes('Dec 18') && label.includes('aaaaaaa'), label);
+});
+
 void test('reset rules: reading every changed section or marking them read clears the comparison; a new push or review starts again', () => {
   const pair = comparisonPair([{ from: A, to: C }]);
   let record = forPair(readSinceReviewRecord({ opened: true }), pair, C);
@@ -369,7 +391,7 @@ void test('a file without a patch marks the sections that show it, and is uncove
   const mapping = mapToSections(sections, new Map([[URL, [big, lone]]]), () => 'head');
   assert.deepEqual([...mapping.sections.keys()], ['shows']);
   assert.deepEqual(mapping.sections.get('shows')?.unknown, ['big.ts']);
-  assert.ok(factsLine(mapping.sections.get('shows')!).includes('can’t be shown'));
+  assert.ok(factsLine(mapping.sections.get('shows')!).includes('big.ts') && factsLine(mapping.sections.get('shows')!).includes(NO_LINE_DETAILS));
   assert.deepEqual(mapping.uncovered.map((entry) => entry.path), ['lone.bin']);
 });
 
@@ -384,4 +406,13 @@ void test('a reverted file is one the PR changed at the baseline; a merge from t
   const atBaseline = new Set(['src/kept.ts', 'src/feature.ts']);
   assert.deepEqual(revertedFiles(reverted, atBaseline).map((file) => file.path), ['src/feature.ts'], 'the fully reverted PR file is listed, the merged-in one is not');
   assert.deepEqual(revertedFiles(reverted, undefined), [], 'the baseline’s files unknown: no reverted entries');
+});
+
+void test('n and Shift+N step through the changed sections by Shift, whatever the key’s case', () => {
+  const changed = [2, 5, 7];
+  assert.equal(changedSectionStep(changed, 0, false), 2);
+  assert.equal(changedSectionStep(changed, 2, false), 5);
+  assert.equal(changedSectionStep(changed, 7, false), undefined, 'nothing after the last');
+  assert.equal(changedSectionStep(changed, 6, true), 5);
+  assert.equal(changedSectionStep(changed, 2, true), undefined, 'nothing before the first');
 });

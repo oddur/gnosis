@@ -5,7 +5,7 @@ import { useKeyboardShortcuts } from './use-keyboard-shortcuts';
 import { activeWorkspaceRoot, hasVisibleModal } from './workspace-navigation';
 import { useCommandCenter, type AppCommand } from './command-center';
 import { workspaceSections } from './interface-icons';
-import { SINCE_VIEWED_KEYS, sinceStops, stepSinceViewed } from './since-viewed-nav';
+import { ONLY_CHANGED_KEY, SINCE_VIEWED_KEYS, sinceStops, stepSinceViewed } from './since-viewed-nav';
 
 /** The diff view on screen in the active tab, if any. Views mark their root with `data-diff-layout`. */
 function visibleView(): DiffLayoutView | undefined {
@@ -31,8 +31,24 @@ function modalOpen() {
 }
 
 /**
+ * Presses "Only what changed" in the first hunk on screen that has it, below the view's pinned headers: the hunk the
+ * reader is at. False when no diff on screen shows changes since the review.
+ */
+export function toggleOnlyChanged(root: ParentNode, top = 96): boolean {
+  for (const button of root.querySelectorAll<HTMLElement>('[data-since-review-only]')) {
+    if (!button.checkVisibility()) continue;
+    const box = (button.closest('.diff-hunk') ?? button).getBoundingClientRect();
+    if (box.bottom <= top || box.top >= window.innerHeight) continue;
+    button.click();
+    return true;
+  }
+  return false;
+}
+
+/**
  * `d`, `u` and `s` wherever a diff is on screen, and matching commands in the command palette; `y` and Shift+Y go to
- * the next and previous lines changed since the reader viewed the file (lib/since-viewed-nav.ts).
+ * the next and previous lines changed since the reader viewed the file (lib/since-viewed-nav.ts); `o` switches the
+ * hunk being read to only what changed since the review, and back.
  */
 export function useDiffLayoutShortcuts() {
   const center = useCommandCenter();
@@ -45,6 +61,7 @@ export function useDiffLayoutShortcuts() {
       ...diffLayoutShortcutMap(visibleView, modalOpen),
       [SINCE_VIEWED_KEYS.next]: since(1),
       [SINCE_VIEWED_KEYS.previous]: since(-1),
+      [ONLY_CHANGED_KEY]: (event: KeyboardEvent) => (event.repeat || modalOpen() || !toggleOnlyChanged(activeWorkspaceRoot()) ? false : undefined),
     };
   }, []);
   // Changes stops keys from bubbling out of its workspace, so listen before it.

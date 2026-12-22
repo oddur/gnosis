@@ -309,7 +309,7 @@ declare global {
       /** The Overview's "Since yesterday" events after `since` (#390). Local only. */
       getOverviewSince?: (since: number) => Promise<import('../lib/since-log').SinceEvent[]>;
       /** The generated summary of the changed sections (lib/since-review-summary.ts); null when it can't be had. */
-      sinceReviewSummary?: (request: import('./since-review-service').SummaryRequest) => Promise<import('./since-review-service').SummaryAnswer | null>;
+      sinceReviewSummary?: (request: import('./since-review-service').SummaryRequest) => Promise<import('./since-review-service').SummaryResult | null>;
       /** The PR's changed files at the review baseline (lib/since-review.ts `revertedFiles`); null when they can't be read. */
       sinceReviewBaselineFiles?: (request: { url: string; baseSha: string; baseline: string }) => Promise<string[] | null>;
       /** "Changes since your review" (lib/since-review.ts): the comparison from a baseline commit to the head; null when signed out. */

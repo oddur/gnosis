@@ -2392,23 +2392,23 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
 /* A file too large to compare with the revision the reader viewed: said once, quietly, above its code. */
 .diff-since-note-large { margin:0; padding:4px var(--diff-code-inset, 12px); color:var(--muted-foreground); font-size:var(--type-caption); }
 /* "Changes since your review" (lib/since-review.ts, components/SinceReviewDiff.tsx): the same in Changes and the
-   Explanation's diffs. A changed hunk's "Only what changed" switch sits on the code surface above its rows, and the
-   comparison's rows use the code tier's inks. */
-.since-review-hunk-bar { display:flex;justify-content:flex-end;padding:2px var(--diff-code-inset, 12px);background:var(--diff-code-bg, #171719); }
-.since-review-only { display:inline-flex;align-items:center;gap:4px;font-size:var(--type-caption);color:var(--diff-header-fg); }
-.since-review-only:hover { color:var(--code-info-strong);background:color-mix(in srgb, var(--code-info) 16%, transparent); }
-.since-review-only[aria-pressed=true] { color:var(--code-info-strong); }
-.since-review-interdiff { background:var(--diff-code-bg, #171719);font-family:var(--font-mono);font-size:var(--type-code);color:var(--code-neutral);overflow-x:auto; }
-.since-review-interdiff-hunk { border-collapse:collapse;width:100%; }
-.since-review-interdiff-header td { padding:4px var(--diff-code-inset, 12px);color:var(--diff-header-fg);font-size:var(--type-caption); }
-.since-review-interdiff-number { width:1%;padding:0 8px;text-align:right;color:var(--diff-header-muted);user-select:none;white-space:nowrap; }
-.since-review-interdiff-code { padding:0 var(--diff-code-inset, 12px) 0 0;white-space:pre; }
-.since-review-interdiff-code > span { display:inline-block;width:2ch;user-select:none; }
-.since-review-interdiff tr[data-row=added] .since-review-interdiff-code { color:var(--code-added);background:color-mix(in srgb, var(--code-added) 12%, transparent); }
-.since-review-interdiff tr[data-row=removed] .since-review-interdiff-code { color:var(--code-deleted);background:color-mix(in srgb, var(--code-deleted) 12%, transparent); }
-.since-review-interdiff-empty { margin:0;padding:6px var(--diff-code-inset, 12px);color:var(--diff-header-muted);font-family:var(--font-sans);font-size:var(--type-caption); }
-.since-review-outside { background:var(--diff-code-bg, #171719); }
-.since-review-outside > summary { padding:6px var(--diff-code-inset, 12px);color:var(--diff-header-fg);font-size:var(--type-caption);cursor:pointer; }
+   Explanation's diffs. Every part is a .diff-gap, so it takes the bars' --diff-header-* inks and the code theme's
+   palette (lib/code-palette.ts) in both app themes. "Only what changed" sits in the hunk's header beside "Go to
+   change"; its rows are the PR diff's own renderer, under a quiet label on the code surface. */
+.since-review-only { display:inline-flex;align-items:center;gap:4px;min-height:20px;margin-inline-end:8px;padding:0 4px;border-radius:var(--radius-sm);font-size:var(--type-caption);white-space:nowrap; }
+.diff-gap .since-review-only:hover { color:var(--diff-header-fg); }
+.diff-gap .since-review-only[aria-pressed=true] { color:var(--code-info-strong);background:color-mix(in srgb, var(--code-info) 18%, transparent); }
+.diff-gap.since-review-interdiff-label, .diff-gap.since-review-note, .since-review-outside > summary.diff-gap, .diff-gap.since-review-toggle-row {
+  min-height:var(--leading-code);padding:4px 0;background:var(--diff-code-bg, #171719);border-bottom:0;container-type:normal;
+}
+.diff-gap.since-review-interdiff-label .diff-gap-trailing, .diff-gap.since-review-note .diff-gap-trailing, .since-review-outside > summary .diff-gap-trailing { padding-left:var(--diff-code-inset); }
+.diff-gap.since-review-note { margin:0;color:var(--diff-header-fg);border-bottom:1px solid var(--diff-header-line); }
+.diff-gap.since-review-toggle-row { justify-content:flex-end; }
+.since-review-outside > summary.diff-gap { cursor:pointer;list-style:none;border-top:1px solid var(--diff-header-line);color:var(--diff-header-fg); }
+.since-review-outside > summary::-webkit-details-marker { display:none; }
+.since-review-outside > summary svg { flex:none;color:var(--diff-header-muted);transition:rotate 120ms ease-out; }
+.since-review-outside[open] > summary svg { rotate:90deg; }
+.since-review-outside > summary:focus-visible { outline:2px solid var(--code-ring);outline-offset:-2px; }
 .diff-outline-more { position:relative; padding:0; color:var(--outline-muted); font:inherit; text-decoration:underline; text-decoration-color:var(--outline-line); text-underline-offset:3px; }
 .diff-outline-more:hover { color:var(--outline-fg); }
 .diff-outline-more::after { content:''; position:absolute; inset:50% -3px auto; height:24px; translate:0 -50%; }
@@ -9374,29 +9374,50 @@ button.schema-row-button:hover { background:var(--accent); }
   .checks-graph-panes.with-detail .check-detail { position:absolute; inset:0; width:100%; z-index:6; border-left:0; }
 }
 /* "Changes since your review" (components/SinceReviewCard.tsx): the card the Explanation opens on after a push. A
-   bordered panel at the top of the document, no side stripe; the facts line is muted, the sentence plain. */
-.since-review-card { margin:20px 24px 0;padding:14px 16px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--card);color:var(--card-foreground);display:grid;gap:10px;max-width:min(84ch, 100%); }
-.since-review-card-heading { display:flex;align-items:center;gap:8px; }
-.since-review-card-heading h2 { margin:0;font-size:var(--type-panel-title);font-weight:650;line-height:1.4; }
-.since-review-overall { margin:0;display:flex;align-items:center;gap:6px;color:var(--muted-foreground);font-size:var(--type-caption); }
-.since-review-group { display:grid;gap:6px; }
-.since-review-baseline { margin:0;font-size:var(--type-caption);color:var(--muted-foreground); }
-.since-review-baseline strong { color:var(--foreground);font-weight:550; }
-.since-review-sections { margin:0;padding:0;list-style:none;display:grid;gap:2px; }
-.since-review-section { display:grid;gap:2px;width:100%;padding:6px 8px;border-radius:var(--radius-sm);text-align:left;background:none;border:0;color:inherit;cursor:pointer; }
+   bordered panel at the top of the document, no side stripe, as compact as a list: the heading and its baseline on
+   one line, then per changed section its title (the jump), the sentence in body ink and size, and the facts muted. */
+.since-review-card { margin:16px 24px 0;padding:12px 14px 10px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--card);color:var(--card-foreground);display:grid;gap:6px;max-width:min(80ch, 100%); }
+.since-review-card-heading { display:flex;align-items:baseline;gap:8px; }
+.since-review-card-heading > svg { flex:none;align-self:center;color:var(--muted-foreground); }
+.since-review-card-heading h2 { margin:0;font-size:var(--type-body);font-weight:650;line-height:1.4;text-wrap:balance; }
+.since-review-baseline { font-weight:400;color:var(--muted-foreground);font-variant-numeric:tabular-nums;white-space:nowrap; }
+.since-review-overall, .since-review-behind { margin:0;display:flex;align-items:center;gap:6px;color:var(--muted-foreground);font-size:var(--type-caption);font-variant-numeric:tabular-nums; }
+.since-review-group { display:grid;gap:4px; }
+.since-review-group + .since-review-group { margin-top:4px;padding-top:8px;border-top:1px solid var(--border); }
+.since-review-group-heading { margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;font-size:var(--type-caption);font-weight:550; }
+.since-review-group-number { color:var(--muted-foreground);font-variant-numeric:tabular-nums; }
+.since-review-sections { margin:0 -8px;padding:0;list-style:none;display:grid; }
+/* The row is the title's button: its ::after covers the row, and Retry sits above it. */
+.since-review-section { position:relative;display:grid;gap:1px;padding:5px 8px;border-radius:var(--radius-sm); }
 .since-review-section:hover { background:var(--hover); }
-.since-review-section:focus-visible { outline:2px solid var(--ring);outline-offset:-2px; }
-.since-review-section-title { display:flex;align-items:center;gap:6px;font-weight:550; }
-.since-review-section-title svg { margin-left:auto;color:var(--muted-foreground);flex:none; }
+.since-review-section:has(.since-review-section-jump:focus-visible) { outline:2px solid var(--ring);outline-offset:-2px; }
+.since-review-section-jump { display:flex;align-items:baseline;gap:8px;width:100%;padding:0;border:0;background:none;color:inherit;font:inherit;font-weight:550;text-align:left;cursor:pointer; }
+.since-review-section-jump::after { content:'';position:absolute;inset:0;border-radius:inherit; }
+.since-review-section-jump:focus-visible { outline:none; }
+.since-review-section-jump > svg { margin-left:auto;align-self:center;flex:none;color:var(--muted-foreground); }
 .since-review-section-index { min-width:2ch;color:var(--muted-foreground);font-variant-numeric:tabular-nums;font-weight:400; }
+.since-review-summary, .since-review-facts { margin:0;padding-left:calc(2ch + 8px); }
+.since-review-summary { line-height:1.5;color:var(--foreground); }
+.since-review-summary:is([data-since-review-summary=loading], [data-since-review-summary=failed]) { color:var(--muted-foreground);font-size:var(--type-caption); }
+.since-review-summary code { font-size:.92em; }
+.since-review-retry { position:relative;z-index:1;padding:0 2px;border:0;background:none;color:var(--foreground);font:inherit;text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px;cursor:pointer;border-radius:var(--radius-sm); }
+.since-review-retry:hover { text-decoration-color:currentColor; }
+.since-review-retry:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
 .since-review-facts { color:var(--muted-foreground);font-size:var(--type-caption);font-variant-numeric:tabular-nums;overflow-wrap:anywhere; }
-.since-review-summary { font-size:var(--type-caption);line-height:1.5; }
-.since-review-summary[data-since-review-summary=loading] { color:var(--muted-foreground); }
-.since-review-reverted { margin:0;font-size:var(--type-caption);overflow-wrap:anywhere; }
-.since-review-reverted strong { font-weight:550; }
-.since-review-uncovered { display:grid;gap:4px;font-size:var(--type-caption); }
-.since-review-uncovered strong { font-weight:550; }
-.since-review-uncovered ul { margin:0;padding:0;list-style:none;display:grid;gap:2px; }
-.since-review-uncovered li { display:flex;gap:8px;justify-content:space-between;overflow-wrap:anywhere; }
-.since-review-actions { display:flex;flex-wrap:wrap;gap:6px; }
+.since-review-list { margin:0;font-size:var(--type-caption);line-height:1.5;overflow-wrap:anywhere; }
+.since-review-list strong { font-weight:550; }
+.since-review-list-facts { color:var(--muted-foreground);font-variant-numeric:tabular-nums; }
+.since-review-actions { display:flex;flex-wrap:wrap;gap:6px;margin-top:4px; }
 .since-review-actions:empty { display:none; }
+/* Changes' "Changed since your review" filter (components/PrChangesView.tsx): its words stay until the toolbar is
+   narrow, and on, it takes the accent, as a pressed filter does. The line above the files says what it hides. */
+.changes-toolbar [data-slot=button].since-review-filter[aria-pressed=true] { color:var(--accent-foreground);background:var(--accent); }
+.changes-toolbar [data-slot=button].since-review-filter[aria-pressed=true]:hover { color:var(--accent-foreground);background:color-mix(in oklab, var(--accent) 85%, var(--accent-foreground)); }
+.since-review-filter-note { flex:none;margin:0;padding:6px 16px;font-size:var(--type-caption);color:var(--muted-foreground);font-variant-numeric:tabular-nums;border-bottom:1px solid var(--border);background:var(--background); }
+.since-review-filter-note button { padding:0 2px;border:0;background:none;color:var(--foreground);font:inherit;text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px;cursor:pointer;border-radius:var(--radius-sm); }
+.since-review-filter-note button:hover { text-decoration-color:currentColor; }
+.since-review-filter-note button:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
+/* With the filter, the toolbar's secondary words give way sooner, so it stays one row at a 1024px window. */
+@container changes-toolbar (max-width:1180px) {
+  .changes-toolbar:has(.since-review-filter) .toolbar-label.is-secondary { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap; }
+}

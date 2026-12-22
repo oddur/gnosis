@@ -594,7 +594,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('since-review-baseline-files', request),
   sinceReviewInterdiff: (request: { url: string; from: string; to: string }): Promise<import('../lib/since-review').Interdiff | null> =>
     ipcRenderer.invoke('since-review-interdiff', request),
-  sinceReviewSummary: (request: import('./since-review-service').SummaryRequest): Promise<import('./since-review-service').SummaryAnswer | null> =>
+  sinceReviewSummary: (request: import('./since-review-service').SummaryRequest): Promise<import('./since-review-service').SummaryResult | null> =>
     ipcRenderer.invoke('since-review-summary', request),
   getRereviewLines: (targets: import('../lib/rereview-lines').RereviewTarget[]): Promise<import('../lib/rereview-lines').RereviewLines[]> =>
     ipcRenderer.invoke('rereview-lines', targets),

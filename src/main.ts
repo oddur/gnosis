@@ -309,7 +309,7 @@ import { createAppWindows } from './app-windows';
 import { createNotificationStore } from './notification-store';
 import { createSinceLog } from './since-log-service';
 import { sinceEventsFromNotifications, type SinceEvent } from '../lib/since-log';
-import { createSinceReviewService, createSinceReviewSummaries, parseBaselineFilesRequest, parseInterdiffRequest, parseSummaryRequest, type SummaryAnswer } from './since-review-service';
+import { createSinceReviewService, createSinceReviewSummaries, parseBaselineFilesRequest, parseInterdiffRequest, parseSummaryRequest, type SummaryResult } from './since-review-service';
 import type { Interdiff } from '../lib/since-review';
 import { isRereviewLines, parseRereviewTargets, rereviewCacheKey, rereviewCompare, rereviewSize, type RereviewLines } from '../lib/rereview-lines';
 import { createNotificationService, type ToastAction } from './notification-service';
@@ -5550,7 +5550,7 @@ const sinceReviewSummaries = createSinceReviewSummaries({
     }
   },
 });
-ipcMain.handle('since-review-summary', async (_event, raw: unknown): Promise<SummaryAnswer | null> => {
+ipcMain.handle('since-review-summary', async (_event, raw: unknown): Promise<SummaryResult | null> => {
   const request = parseSummaryRequest(raw);
   if (!request) return null;
   try {
