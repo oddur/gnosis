@@ -1785,7 +1785,7 @@ if (dependencyHubs) {
 //   src/legacy-retry.ts reverted;
 // - &sr-big: eleven hunks in a 420-line src/since.ts, of which only the first changed since the review;
 // - &sr-behind: the explanation was written at the baseline, so it is older than the changes;
-// - &sr-fail: the first summary request fails, and Retry's succeeds; &sr-loading: it never answers;
+// - &sr-fail: the summary request fails until a check allows it, then Retry's succeeds; &sr-loading: it never answers;
 //   &sr-canttell: the summary can't tell what the change is for;
 // - &sr-rewritten: the baseline is no longer in the branch's history (a force-push).
 // ?since-review&sr-stack is the main stack's version: below.
@@ -1857,11 +1857,9 @@ if (new URLSearchParams(location.search).has('since-review')) {
     // With ?hold-summary, the first request waits for `window.fixtureReleaseSummary()`, so a check can leave the tab
     // while it runs.
     sinceReviewSummary: (request: { sections: { id: string }[] }) => {
-      const fixture = window as unknown as { fixtureSummaryHeld?: boolean; fixtureReleaseSummary?: () => void; fixtureSummaryFailed?: boolean };
-      if (crit.has('sr-fail') && !fixture.fixtureSummaryFailed) {
-        fixture.fixtureSummaryFailed = true;
-        return Promise.reject(new Error('fixture failure'));
-      }
+      // A check sets `fixtureSummaryFails = false` before it presses Retry: every request fails until then.
+      const fixture = window as unknown as { fixtureSummaryHeld?: boolean; fixtureReleaseSummary?: () => void; fixtureSummaryFails?: boolean };
+      if (crit.has('sr-fail') && fixture.fixtureSummaryFails !== false) return Promise.reject(new Error('fixture failure'));
       const texts: Record<string, string> = { 'since-limits': crit.has('sr-many') ? 'The queue limit `value3` drops from 300 to 30, so producers now wait ten times sooner when the queue is full.' : '`value3` goes from 300 to 30.' };
       const answer = Object.fromEntries(request.sections.map((section) => [section.id, texts[section.id] && !crit.has('sr-canttell') ? { kind: 'ready' as const, text: texts[section.id] } : { kind: 'cant-tell' as const }]));
       if (crit.has('sr-loading')) return new Promise(() => undefined);

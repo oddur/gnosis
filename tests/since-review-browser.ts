@@ -249,7 +249,7 @@ void app.whenReady().then(async () => {
     // ── A failed summary says so, and Retry asks again ──
     await returnTo('&sr-fail');
     await wait(`${summary}?.dataset.sinceReviewSummary==='failed' && !!${summary}.querySelector('[data-since-review-retry]')`, 'No summary, with Retry');
-    await js(`${summary}.querySelector('[data-since-review-retry]').click()`);
+    await js(`window.fixtureSummaryFails = false; ${summary}.querySelector('[data-since-review-retry]').click()`);
     await wait(`${summary}?.dataset.sinceReviewSummary==='ready'`, 'the summary after Retry');
 
     step('rewritten');
