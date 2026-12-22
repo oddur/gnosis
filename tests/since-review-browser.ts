@@ -243,16 +243,6 @@ void app.whenReady().then(async () => {
       'the added file’s comparison rows'
     );
     // A hunk Diff appearance hides as a quiet change has no switch: o goes to a real one.
-    // A fold right after a hunk that shrank, with no gap between: its old-side lines are its own, so a left-side jump
-    // to an old line of the hunk before it does not open it, and one to its own old lines does.
-    const shrink = "document.querySelector('.commit-stream-row[data-file=\"src/shrink.ts\"]')";
-    await openFile('shrink.ts');
-    await wait(`!!${shrink}?.querySelector('[data-since-review-fold]')`, 'the fold after the shrunk hunk');
-    const openOld = (line: number) => js<boolean>(`import('/lib/diff-here.ts').then(({ openQuietLine }) => openQuietLine(${shrink}, ${line}, 'before'))`);
-    assert.equal(await openOld(5), false, 'old line 5 is not the fold’s');
-    assert.ok(await js<boolean>(`!!${shrink}.querySelector('[data-since-review-fold]')`), 'the fold stays');
-    assert.equal(await openOld(8), true, 'old line 8 is the fold’s');
-    await wait(`!${shrink}.querySelector('[data-since-review-fold]')`, 'the fold opens');
     const format = "document.querySelector('.commit-stream-row[data-file=\"src/format.ts\"]')";
     await openFile('format.ts');
     // Its re-indented hunk, hidden or shown, whichever Diff appearance starts with: hidden as a quiet change, it has no
@@ -289,6 +279,17 @@ void app.whenReady().then(async () => {
     await js("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'N', shiftKey: false, bubbles: true }))");
     await waitSettled(win.webContents, 'explanation-navigation');
     await wait(reading(2), 'N without Shift to the next changed section');
+    // The fourth section shows src/shrink.ts's lines 2 and 20 and leaves out the lines dropped between them, so the
+    // fold over line 20 starts after a gap it does not take in. Its old-side lines are its own (19-21), 3 above its new
+    // ones: a left-side jump to old line 17, in the gap, does not open it, and one to old line 20 does.
+    const sectionFour = "document.querySelector('[data-explanation-section=\"4\"]')";
+    await js(`${sectionFour}.scrollIntoView({ block: 'start' })`);
+    await wait(`!!${sectionFour}.querySelector('[data-since-review-fold]')`, 'the fold in the fourth section');
+    const openOld = (line: number) => js<boolean>(`import('/lib/diff-here.ts').then(({ openQuietLine }) => openQuietLine(${sectionFour}, ${line}, 'before'))`);
+    assert.equal(await openOld(17), false, 'old line 17 is not the fold’s');
+    assert.ok(await js<boolean>(`!!${sectionFour}.querySelector('[data-since-review-fold]')`), 'the fold stays');
+    assert.equal(await openOld(20), true, 'old line 20 is the fold’s');
+    await wait(`!${sectionFour}.querySelector('[data-since-review-fold]')`, 'the fold opens');
 
     step('big jump');
     // ── Jumps into what a fold bar stands for open it: a check's line in a folded hunk lands, and a line the bar took

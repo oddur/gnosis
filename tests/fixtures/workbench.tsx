@@ -1812,10 +1812,15 @@ if (new URLSearchParams(location.search).has('since-review')) {
   // With &sr-many, two more files. src/transport/retry-budget.ts is new in the PR, and was edited after the review: its
   // comparison removes a line, so Only what changed has rows of its own. src/format.ts only re-indents a line, a
   // quiet change Diff appearance can hide, and changes one value; the re-indented line changed again after the review.
+  const shrinkHunks = [
+    ['@@ -1,3 +1,3 @@', ' const s1 = 1;\n-const s2 = 2;\n+const s2 = 20;\n const s3 = 3;'],
+    ['@@ -9,5 +9,2 @@', ' const s9 = 9;\n-const s10 = 10;\n-const s11 = 11;\n-const s12 = 12;\n const s13 = 13;'],
+    ['@@ -19,3 +16,3 @@', ' const s19 = 19;\n-const s20 = 20;\n+const s20 = 200;\n const s21 = 21;'],
+  ];
   const manyExtraFiles = [
     { path: 'src/transport/retry-budget.ts', status: 'added' as const, additions: 3, deletions: 0, changeId: 'since-budget', patch: '@@ -0,0 +1,3 @@\n+export const budget = 10;\n+export const refill = 2;\n+export const floor = 1;' },
     { path: 'src/format.ts', status: 'modified' as const, additions: 2, deletions: 2, changeId: 'since-format', patch: `@@ -1,3 +1,3 @@\n const a = 1;\n-const  b = 2;\n+const b = 2;\n const c = 3;\n@@ -10,3 +10,3 @@\n const j = 10;\n-const k = 11;\n+const k = 110;\n const l = 12;` },
-    { path: 'src/shrink.ts', status: 'modified' as const, additions: 2, deletions: 4, changeId: 'since-shrink', patch: '@@ -1,6 +1,4 @@\n const s1 = 1;\n-const s2 = 2;\n-const s3 = 3;\n-const s4 = 4;\n+const s2 = 20;\n const s5 = 5;\n const s6 = 6;\n@@ -7,3 +5,3 @@\n const s7 = 7;\n-const s8 = 8;\n+const s8 = 80;\n const s9 = 9;' },
+    { path: 'src/shrink.ts', status: 'modified' as const, additions: 2, deletions: 5, changeId: 'since-shrink', patch: shrinkHunks.map(([header, body]) => `${header}\n${body}`).join('\n') },
   ];
   const text = (content: string) => ({ kind: 'text' as const, content });
   // src/format.ts: twelve lines; the PR re-indents line 2 (a quiet change) and changes line 11.
@@ -1824,10 +1829,11 @@ if (new URLSearchParams(location.search).has('since-review')) {
     'src/transport/retry-budget.ts': { before: { kind: 'absent' }, after: text('export const budget = 10;\nexport const refill = 2;\nexport const floor = 1;') },
     'src/format.ts': { before: text(formatLines.join('\n')), after: text(formatLines.join('\n').replace('const  b = 2;', 'const b = 2;').replace('const k = 11;', 'const k = 110;')) },
   };
-  // src/shrink.ts: its first hunk drops two lines (new numbers run 2 below old ones from there) and changed since the
-  // review; the hunk right after it, with no gap between, did not, so it folds. Its bar's old lines are 7-9 only.
-  const shrinkBefore = Array.from({ length: 9 }, (_, i) => `const s${i + 1} = ${i + 1};`);
-  const shrinkAfter = ['const s1 = 1;', 'const s2 = 20;', 'const s5 = 5;', 'const s6 = 6;', 'const s7 = 7;', 'const s8 = 80;', 'const s9 = 9;'];
+  // src/shrink.ts: the PR changes line 2 (changed again since the review), drops lines 10-12, and changes line 20 (not
+  // since the review). The fourth section shows lines 2 and 20 only: between them, its diff leaves out the dropped
+  // lines, so the fold over line 20 starts after a gap it cannot take in, and its old lines (19-21) are 3 above its new.
+  const shrinkBefore = Array.from({ length: 30 }, (_, i) => `const s${i + 1} = ${i + 1};`);
+  const shrinkAfter = shrinkBefore.filter((_, i) => i < 9 || i > 11).map((line) => line.replace('s2 = 2;', 's2 = 20;').replace('s20 = 20;', 's20 = 200;'));
   manyExtraContents['src/shrink.ts'] = { before: text(shrinkBefore.join('\n')), after: text(shrinkAfter.join('\n')) };
   const manyExtraComparison = [
     { path: 'src/transport/retry-budget.ts', status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -1,3 +1,3 @@\n export const budget = 10;\n-export const refill = 5;\n+export const refill = 2;\n export const floor = 1;' },
@@ -1858,6 +1864,9 @@ if (new URLSearchParams(location.search).has('since-review')) {
         ...(bigScenario ? { reviewChecks: [{ text: 'Does the last value still hold?', filePath: path, startLine: 353 }] } : {}) },
       { ...base, ...plain, id: 'slide-2', slideNumber: 2, stableId: 'since-worker', title: 'Bump the worker value', narrative: 'The worker reads one new value.', affectedFiles: ['src/worker.ts'], diffHunks: [hunk('@@ -33,7 +33,7 @@', ' const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = 36;\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;', 'src/worker.ts')] },
       { ...base, ...plain, id: 'slide-3', slideNumber: 3, stableId: 'since-notes', title: 'Notes on the rollout', narrative: 'Nothing else changes.', affectedFiles: [], diffHunks: [] },
+      ...(many
+        ? [{ ...base, ...plain, id: 'slide-4', slideNumber: 4, stableId: 'since-shrink', title: 'Trim the shrink values', narrative: 'Two values change, far apart.', affectedFiles: ['src/shrink.ts'], diffHunks: [hunk(shrinkHunks[0][0], shrinkHunks[0][1], 'src/shrink.ts'), hunk(shrinkHunks[2][0], shrinkHunks[2][1], 'src/shrink.ts')] }]
+        : []),
     ],
   };
   const entry: ReviewHistoryEntry = { id: 'since-review-explanation', prTitle: otherTitles[0], prUrl: url, author: 'lena', savedAt: date, riskLevel: 'medium', status: 'completed', summary: review.summary };
