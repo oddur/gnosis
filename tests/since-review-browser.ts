@@ -28,7 +28,7 @@ void app.whenReady().then(async () => {
       throw new Error(`${code}: ${String(e)}`);
     }) as Promise<T>;
   const dump =
-    "({tab:document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab,filter:document.querySelector('[data-since-review-filter]')?.getAttribute('aria-pressed'),note:document.querySelector('[data-since-review-filter-note]')?.textContent,rows:[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file),folds:[...document.querySelectorAll('[data-since-review-fold]')].map(e=>e.dataset.sinceReviewFold+':'+e.textContent),only:document.querySelectorAll('[data-since-review-only]').length,card:document.querySelector('[data-since-review-card]')?.outerHTML.slice(0,1500),sections:[...document.querySelectorAll('.explanation-document > [data-explanation-section]')].map(s=>s.dataset.explanationSection+':'+s.hasAttribute('data-collapsed')),status:[...document.querySelectorAll('.explanation-status')].map(e=>e.textContent),reading:document.querySelector('[aria-label=\"Explanation section\"]')?.title,title:document.querySelector('h1')?.textContent,stackCalls:window.fixtureSinceReviewCalls,focus:document.activeElement?.outerHTML.slice(0,200)})";
+    "({tab:document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab,filter:document.querySelector('[data-since-review-filter]')?.getAttribute('aria-pressed'),note:document.querySelector('[data-since-review-filter-note]')?.textContent,rows:[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file),folds:[...document.querySelectorAll('[data-since-review-fold]')].map(e=>e.dataset.sinceReviewFold+':'+e.textContent),only:document.querySelectorAll('[data-since-review-only]').length,card:document.querySelector('[data-since-review-card]')?.outerHTML.slice(0,1500),sections:[...document.querySelectorAll('.explanation-document > [data-explanation-section]')].map(s=>s.dataset.explanationSection+':'+s.hasAttribute('data-collapsed')),status:[...document.querySelectorAll('.explanation-status')].map(e=>e.textContent),reading:document.querySelector('[aria-label=\"Explanation section\"]')?.title,title:document.querySelector('h1')?.textContent,format:document.querySelector('.commit-stream-row[data-file=\"src/format.ts\"]')?.innerText.slice(0,300),stackCalls:window.fixtureSinceReviewCalls,focus:document.activeElement?.outerHTML.slice(0,200)})";
   const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
   const shots = process.env.GNOSIS_SCREENSHOT_DIR ?? path.resolve('.impeccable/since-review');
   const capture = async (name: string) => {
@@ -241,12 +241,16 @@ void app.whenReady().then(async () => {
     // A hunk Diff appearance hides as a quiet change has no switch: o goes to a real one.
     const format = "document.querySelector('.commit-stream-row[data-file=\"src/format.ts\"]')";
     await openFile('format.ts');
-    await wait(`!!${format}?.querySelector('[data-since-review-only]')`, 'the re-indented file’s switch');
+    // Hidden or shown, whichever Diff appearance starts with: hidden, it has no switch; shown, it has one. w turns it.
+    const hidden = `!!${format}?.querySelector('[data-noise-bar]') && !${format}.querySelector('[data-since-review-only]')`;
+    const shown = `!!${format}?.querySelector('[data-since-review-only]') && !${format}.querySelector('[data-noise-bar]')`;
+    await wait(`(${hidden}) || (${shown})`, 'the re-indented file, hidden or with its switch');
+    const startedHidden = await js<boolean>(hidden);
     await js('document.activeElement?.blur()');
     press('w');
-    await wait(`!!${format}.querySelector('[data-noise-bar]') && !${format}.querySelector('[data-since-review-only]')`, 'no switch on a hidden hunk');
+    await wait(startedHidden ? shown : hidden, startedHidden ? 'the switch with the hunk shown' : 'no switch on the hidden hunk');
     press('w');
-    await wait(`!${format}.querySelector('[data-noise-bar]') && !!${format}.querySelector('[data-since-review-only]')`, 'the switch back with the hunk');
+    await wait(startedHidden ? hidden : shown, startedHidden ? 'no switch on the hidden hunk' : 'the switch with the hunk shown');
     await openExplanation();
     // Tab goes from one changed section to the next; Enter on one jumps to it.
     await js(`${card}.querySelector('[data-since-review-section="1"]').focus()`);
