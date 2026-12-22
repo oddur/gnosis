@@ -42,12 +42,22 @@ void app.whenReady().then(async () => {
     await js("for (const key of Object.keys(localStorage)) if (!/^gnosis-(since-review|explanation-read):/.test(key)) localStorage.removeItem(key); sessionStorage.clear()").catch(() => undefined);
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?since-review&keep-progress&theme=light${query}`);
     await waitForWorkbenchQueue(win.webContents);
-    await js(`[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes(${JSON.stringify(row)})).click()`);
-    // The row opens its drawer, or, once the PR was opened before in this window, the PR itself. A page the window
-    // had open before (the last check's) is not this one: its title names it.
-    const shown = `!!document.querySelector('[role=tab][data-pr-tab=explanation]') && !!document.querySelector('h1')?.textContent.includes(${JSON.stringify(row)})`;
-    await wait(`!!document.querySelector('button[data-open-subject]') || (${shown})`, 'the drawer or the PR');
-    if (!(await js<boolean>(shown))) await clickControl(win.webContents, row === 'Fix reconnect' ? 'openPr' : 'openStack');
+    // The window may open on a PR it had open before: this one, or another, from the queue where the row shows.
+    const page = `[...document.querySelectorAll('[role=tab][data-pr-tab=explanation]')].some(t=>t.checkVisibility())`;
+    const titled = `[...document.querySelectorAll('h1')].some(h=>h.checkVisibility() && h.textContent.includes(${JSON.stringify(row)}))`;
+    const shown = `${page} && ${titled}`;
+    if (!(await js<boolean>(shown))) {
+      if (await js<boolean>(page)) {
+        await clickControl(win.webContents, 'queue');
+        await wait(`!(${page})`, 'the queue');
+      }
+      const rowButton = `[...document.querySelectorAll('.queue-row-main')].find(b=>b.checkVisibility() && b.textContent.includes(${JSON.stringify(row)}))`;
+      await wait(`!!${rowButton}`, 'the row');
+      await js(`${rowButton}.click()`);
+      // The row opens its drawer, or, once the PR was opened before in this window, the PR itself.
+      await wait(`!!document.querySelector('button[data-open-subject]') || (${shown})`, 'the drawer or the PR');
+      if (!(await js<boolean>(shown))) await clickControl(win.webContents, row === 'Fix reconnect' ? 'openPr' : 'openStack');
+    }
     await wait(shown, 'the PR page');
   };
   const openExplanation = async (card = true) => {
