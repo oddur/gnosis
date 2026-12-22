@@ -42,26 +42,18 @@ void app.whenReady().then(async () => {
     await js("for (const key of Object.keys(localStorage)) if (!/^gnosis-(since-review|explanation-read):/.test(key)) localStorage.removeItem(key); sessionStorage.clear()").catch(() => undefined);
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?since-review&keep-progress&theme=light${query}`);
     await waitForWorkbenchQueue(win.webContents);
-    // The window may open on a PR it had open before: this one, or another, from the queue where the row shows.
+    // The window reopens the tabs the last check left open: close them, so each check opens its subject from the queue.
+    await wait(
+      "(()=>{const close=[...document.querySelectorAll('.workspace-tab-close')].find(b=>/Fix reconnect|bounded command queue/.test(b.getAttribute('aria-label')??'')); if (!close) return true; close.click(); return false})()",
+      'no PR tab left open'
+    );
     const page = `[...document.querySelectorAll('[role=tab][data-pr-tab=explanation]')].some(t=>t.checkVisibility())`;
     const titled = `[...document.querySelectorAll('h1')].some(h=>h.checkVisibility() && h.textContent.includes(${JSON.stringify(row)}))`;
     const shown = `${page} && ${titled}`;
-    if (!(await js<boolean>(shown))) {
-      // The row the queue shows, else the one a collapsed queue keeps (it opens the same drawer). From another PR's
-      // page, only the queue's own row: the window goes to the queue first, and waits for the row to show there.
-      const rows = `[...document.querySelectorAll('.queue-row-main')].filter(b=>b.textContent.includes(${JSON.stringify(row)}))`;
-      let rowButton = `(${rows}.find(b=>b.checkVisibility()) ?? ${rows}[0])`;
-      if (await js<boolean>(page)) {
-        await clickControl(win.webContents, 'queue');
-        rowButton = `${rows}.find(b=>b.checkVisibility())`;
-        await wait(`!(${page}) && !!${rowButton}`, 'the queue');
-      }
-      await wait(`!!${rowButton}`, 'the row');
-      await js(`${rowButton}.click()`);
-      // The row opens its drawer, or, once the PR was opened before in this window, the PR itself.
-      await wait(`!!document.querySelector('button[data-open-subject]') || (${shown})`, 'the drawer or the PR');
-      if (!(await js<boolean>(shown))) await clickControl(win.webContents, row === 'Fix reconnect' ? 'openPr' : 'openStack');
-    }
+    await js(`[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes(${JSON.stringify(row)})).click()`);
+    // The row opens its drawer, or, once the subject was opened before in this window, the subject itself.
+    await wait(`[...document.querySelectorAll('button[data-open-subject]')].some(b=>b.checkVisibility()) || (${shown})`, 'the drawer or the PR');
+    if (!(await js<boolean>(shown))) await clickControl(win.webContents, row === 'Fix reconnect' ? 'openPr' : 'openStack');
     await wait(shown, 'the PR page');
   };
   const openExplanation = async (card = true) => {
