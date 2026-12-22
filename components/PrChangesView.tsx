@@ -1093,13 +1093,17 @@ export function PrChangesView({
     () => (treeSymbols ? reviewFiles(allowed) : []),
     [treeSymbols, entries, allowedSignature, marksVersion, carryVersion, codeSettings, noiseFilter]
   );
+  // Under "Changed since your review", what is left counts the files the filter shows, as the viewed count does.
+  const countedSignature = changedSince ? counted.map((e) => e.key).join('\n') : '';
   const { left, updated } = useMemo(() => {
-    const keys = new Map(leftFiles.map((file) => [file.key, file.fileKey]));
+    const shown = changedSince ? new Set(counted.map((e) => e.key)) : undefined;
+    const files = shown ? leftFiles.filter((file) => shown.has(file.key)) : leftFiles;
+    const keys = new Map(files.map((file) => [file.key, file.fileKey]));
     return {
-      left: itemsLeft(leftFiles, (key, id) => progress.isSymbolViewed(keys.get(key) ?? '', id)),
-      updated: updatedCount(leftFiles.map((file) => file.fileKey)),
+      left: itemsLeft(files, (key, id) => progress.isSymbolViewed(keys.get(key) ?? '', id)),
+      updated: updatedCount(files.map((file) => file.fileKey)),
     };
-  }, [leftFiles]);
+  }, [leftFiles, changedSince, countedSignature]);
   useEffect(() => {
     if (!treeSymbols || commit || combined) return;
     for (const file of leftFiles) ensureCarried(file.fileKey, file.symbols);

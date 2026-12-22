@@ -454,6 +454,14 @@ export function returnMode(input: { record: SinceReviewRecord; head: string; cha
 export const changesFilterDefault = (input: { record: SinceReviewRecord; changes: boolean; firstVisit: boolean }) =>
   !input.firstVisit && input.changes && !input.record.read;
 
+/**
+ * The changed section `n` goes to from the section being read (`at`), or Shift+N back: the first changed one after it,
+ * or the last before it. The direction is Shift's, not the key's case, so Caps Lock's N still goes forward.
+ */
+export function changedSectionStep(changed: readonly number[], at: number, back: boolean): number | undefined {
+  return back ? [...changed].reverse().find((index) => index < at) : changed.find((index) => index > at);
+}
+
 /** A changed file whose comparison has no patch: Gnosis knows it changed, not which lines. */
 export const NO_LINE_DETAILS = 'no line details';
 

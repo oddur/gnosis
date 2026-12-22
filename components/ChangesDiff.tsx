@@ -1996,7 +1996,14 @@ export function ChangesDiff<A>({
   const latestTagFolded = useRef(tagFolded);
   latestTagFolded.current = tagFolded;
   // Changes since your review's fold bars (below): a jump into what one stands for opens it, and aims again.
-  const latestReviewFolds = useRef<{ folded: ReadonlyMap<string, { keys: string[] }>; absorbed: ReadonlyMap<number, string>; open: (first: string) => void }>(undefined);
+  const latestReviewFolds = useRef<{
+    folded: ReadonlyMap<string, { keys: string[] }>;
+    absorbed: ReadonlyMap<number, string>;
+    open: (first: string) => void;
+    /** Hunks showing only what changed since the review, and the way back to their PR diff rows. */
+    only: ReadonlySet<string>;
+    showPr: (key: string) => void;
+  }>(undefined);
   const latestOpenTagged = useRef(openTagged);
   latestOpenTagged.current = openTagged;
   const latestNoise = useRef(noise);
@@ -2365,6 +2372,14 @@ export function ChangesDiff<A>({
         }
         const block = latestBlocks.current.find((b) => b.kind === 'hunk' && b.key === place.key);
         if (block?.kind !== 'hunk' || !block.slices.length) return undefined;
+        // The line is in a hunk showing only what changed: its PR diff rows come back, and the jump aims again.
+        if (folds?.only.has(block.key)) {
+          if (!openedQuiet.has(`only:${block.key}`)) {
+            openedQuiet.add(`only:${block.key}`);
+            folds.showPr(block.key);
+          }
+          return undefined;
+        }
         // The line is in a hunk Show only folds: it opens, and the jump aims again once it renders.
         if (latestTagFolded.current(block)) {
           if (!openedQuiet.has(block.key)) {
@@ -2687,12 +2702,17 @@ export function ChangesDiff<A>({
         const trailing = next?.kind === 'gap' && !next.below && plainGap(next) ? next : undefined;
         if (trailing) mergedTrailing.add(trailing.gap.index);
         for (const gap of [leading, ...blocks.slice(from, to), trailing]) if (gap?.kind === 'gap') absorbed.set(gap.gap.index, keys[0]);
-        const lead = leading?.gap.newStart ?? after[0];
-        const tail = trailing ? (trailing.gap.newEnd ?? Infinity) : after[1];
-        const offset = (gap: typeof leading) => gap?.gap.oldOffset ?? 0;
+        // Each side in its own numbers: a gap's old lines are its new ones plus its offset, and without a gap the
+        // run's own old lines bound it.
         const cover = {
-          after: [Math.min(lead, after[0]), Math.max(tail, after[1])] as [number, number],
-          before: [Math.min(lead + offset(leading), before[0]), Math.max(tail + offset(trailing), before[1])] as [number, number],
+          after: [leading ? Math.min(leading.gap.newStart, after[0]) : after[0], trailing ? Math.max(trailing.gap.newEnd ?? Infinity, after[1]) : after[1]] as [
+            number,
+            number,
+          ],
+          before: [
+            leading ? Math.min(leading.gap.newStart + leading.gap.oldOffset, before[0]) : before[0],
+            trailing ? Math.max(trailing.gap.newEnd === undefined ? Infinity : trailing.gap.newEnd + trailing.gap.oldOffset, before[1]) : before[1],
+          ] as [number, number],
         };
         members.forEach((block, i) =>
           folded.set(block.key, { first: i === 0, count: run.count, after, before, keys, cover, ...(trailing ? { trailing: { hidden: trailing.hidden } } : {}) })
@@ -2700,7 +2720,18 @@ export function ChangesDiff<A>({
       }
     return { folded, changedSince, toggles, mergedTrailing, absorbed, outside: [...sinceReview.outside] };
   }, [blocks, sinceReview, shownFolds, bySlice, targetKey]);
-  latestReviewFolds.current = { folded: reviewFolds.folded, absorbed: reviewFolds.absorbed, open: (first) => setShownFolds((shown) => new Set([...shown, first])) };
+  latestReviewFolds.current = {
+    folded: reviewFolds.folded,
+    absorbed: reviewFolds.absorbed,
+    open: (first) => setShownFolds((shown) => new Set([...shown, first])),
+    only: onlyChanged,
+    showPr: (key) =>
+      setOnlyChanged((previous) => {
+        const next = new Set(previous);
+        next.delete(key);
+        return next;
+      }),
+  };
   // "Only what changed": the comparison's hunks as slices of the same diff, with the same renderer, gutter and colours
   // as the PR diff's (the Shared Diff Rule). Their numbers are the baseline's and the head's, not the PR diff's: they take
   // no comments, none of the PR diff's line marks (rails, quiet, moved, written, since), and no part in its line

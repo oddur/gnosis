@@ -233,6 +233,15 @@ interface SummaryDependencies {
 }
 /** What a summary request answers per section: a checked sentence, "Can't tell", or nothing (facts only). */
 export type SummaryAnswer = Record<string, { kind: 'ready'; text: string } | { kind: 'cant-tell' }>;
+/**
+ * The answer, and why sections are missing from it when no model could run: the explanation's provider is not
+ * installed, or is paused. Then the card shows the facts alone, with nothing to retry; a section missing for any other
+ * reason (a failed or partial answer) is a failure the reader can retry.
+ */
+export interface SummaryResult {
+  sections: SummaryAnswer;
+  unavailable?: 'no-provider';
+}
 const CACHE_LIMIT = 500;
 
 /**
@@ -268,8 +277,8 @@ export function createSinceReviewSummaries(deps: SummaryDependencies) {
       fs.rmSync(temp, { force: true });
     }
   };
-  const running = new Map<string, Promise<SummaryAnswer>>();
-  async function run(request: SummaryRequest): Promise<SummaryAnswer> {
+  const running = new Map<string, Promise<SummaryResult>>();
+  async function run(request: SummaryRequest): Promise<SummaryResult> {
     const key = (section: string) => summaryCacheKey({ subject: request.subject, baseline: request.baseline, head: request.head, section });
     const known = load();
     const answer: SummaryAnswer = {};
@@ -278,7 +287,7 @@ export function createSinceReviewSummaries(deps: SummaryDependencies) {
       if (saved) answer[section.id] = saved;
       return !saved;
     });
-    if (!missing.length) return answer;
+    if (!missing.length) return { sections: answer };
     const review = JSON.parse(fs.readFileSync(path.join(deps.reviewsDir(), `${request.reviewId}.json`), 'utf8')) as ReviewGuide;
     const prefs = deps.preferences();
     // The explanation's own provider, model and effort, as Write Brief uses.
@@ -287,7 +296,7 @@ export function createSinceReviewSummaries(deps: SummaryDependencies) {
       { provider: prefs.provider, model: prefs.model, effort: prefs.effort, thinking: prefs.thinking },
       deps.repositoryModel?.(review)
     );
-    if (!deps.installed(provider) || deps.paused(provider)) return answer;
+    if (!deps.installed(provider) || deps.paused(provider)) return { sections: answer, unavailable: 'no-provider' };
     const signal = AbortSignal.timeout(deps.timeoutMs ?? 120_000);
     const outcomes = await summarizeSections(missing, {
       model,
@@ -304,10 +313,10 @@ export function createSinceReviewSummaries(deps: SummaryDependencies) {
       known.set(key(id), value);
     }
     save();
-    return answer;
+    return { sections: answer };
   }
   return {
-    summarize(request: SummaryRequest): Promise<SummaryAnswer> {
+    summarize(request: SummaryRequest): Promise<SummaryResult> {
       const id = JSON.stringify([request.subject, request.baseline, request.head, request.sections.map((section) => section.id)]);
       const active = running.get(id);
       if (active) return active;

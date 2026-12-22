@@ -507,10 +507,12 @@ function ExplanationWorkspace({
       .catch(() => null)
       .then((answer) => {
         const map = new Map<string, SectionSummary>();
-        // A section the answer leaves out failed, as a failed call does: the facts stay, and Retry asks again.
+        // A section the answer leaves out failed, as a failed call does: the facts stay, and Retry asks again. With no
+        // provider that can run (not installed, or paused), there is nothing to retry: the facts stand alone.
         for (const one of sections) {
-          const value = answer?.[one.id];
-          map.set(one.id, !value ? { state: 'failed' } : value.kind === 'ready' ? { state: 'ready', text: value.text } : { state: 'ready', text: CANT_TELL });
+          const value = answer?.sections[one.id];
+          if (value) map.set(one.id, value.kind === 'ready' ? { state: 'ready', text: value.text } : { state: 'ready', text: CANT_TELL });
+          else if (answer?.unavailable !== 'no-provider') map.set(one.id, { state: 'failed' });
         }
         setSummaries((previous) => (previous?.key === key && previous.attempt === attempt ? { key, attempt, map } : previous));
       });

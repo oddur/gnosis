@@ -14,6 +14,7 @@ import {
   baselineDetail,
   baselineLabel,
   sinceHeading,
+  changedSectionStep,
   NO_LINE_DETAILS,
   forPair,
   hunkChangedSince,
@@ -405,4 +406,13 @@ void test('a reverted file is one the PR changed at the baseline; a merge from t
   const atBaseline = new Set(['src/kept.ts', 'src/feature.ts']);
   assert.deepEqual(revertedFiles(reverted, atBaseline).map((file) => file.path), ['src/feature.ts'], 'the fully reverted PR file is listed, the merged-in one is not');
   assert.deepEqual(revertedFiles(reverted, undefined), [], 'the baseline’s files unknown: no reverted entries');
+});
+
+void test('n and Shift+N step through the changed sections by Shift, whatever the key’s case', () => {
+  const changed = [2, 5, 7];
+  assert.equal(changedSectionStep(changed, 0, false), 2);
+  assert.equal(changedSectionStep(changed, 2, false), 5);
+  assert.equal(changedSectionStep(changed, 7, false), undefined, 'nothing after the last');
+  assert.equal(changedSectionStep(changed, 6, true), 5);
+  assert.equal(changedSectionStep(changed, 2, true), undefined, 'nothing before the first');
 });
