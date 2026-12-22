@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
-import { captureStill, loadWorkbenchPage, screenshotsEnabled, settleStill, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, screenshotsEnabled, setViewport, settleStill, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 
 /**
  * "Changes since your review" (lib/since-review.ts), on the workbench fixture's `?since-review` scenario: the reader
@@ -28,7 +28,7 @@ void app.whenReady().then(async () => {
       throw new Error(`${code}: ${String(e)}`);
     }) as Promise<T>;
   const dump =
-    "({tab:document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab,filter:document.querySelector('[data-since-review-filter]')?.getAttribute('aria-pressed'),note:document.querySelector('[data-since-review-filter-note]')?.textContent,rows:[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file),folds:[...document.querySelectorAll('[data-since-review-fold]')].map(e=>e.dataset.sinceReviewFold+':'+e.textContent),only:document.querySelectorAll('[data-since-review-only]').length,card:document.querySelector('[data-since-review-card]')?.outerHTML.slice(0,1500),sections:[...document.querySelectorAll('.explanation-document > [data-explanation-section]')].map(s=>s.dataset.explanationSection+':'+s.hasAttribute('data-collapsed')),status:[...document.querySelectorAll('.explanation-status')].map(e=>e.textContent),reading:document.querySelector('[aria-label=\"Explanation section\"]')?.title,title:document.querySelector('h1')?.textContent,format:document.querySelector('.commit-stream-row[data-file=\"src/format.ts\"]')?.innerText.slice(0,300),stackCalls:window.fixtureSinceReviewCalls,focus:document.activeElement?.outerHTML.slice(0,200)})";
+    "({tab:document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab,filter:document.querySelector('[data-since-review-filter]')?.getAttribute('aria-pressed'),note:document.querySelector('[data-since-review-filter-note]')?.textContent,rows:[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file),folds:[...document.querySelectorAll('[data-since-review-fold]')].map(e=>e.dataset.sinceReviewFold+':'+e.textContent),only:document.querySelectorAll('[data-since-review-only]').length,card:document.querySelector('[data-since-review-card]')?.outerHTML.slice(0,1500),sections:[...document.querySelectorAll('.explanation-document > [data-explanation-section]')].map(s=>s.dataset.explanationSection+':'+s.hasAttribute('data-collapsed')),status:[...document.querySelectorAll('.explanation-status')].map(e=>e.textContent),reading:document.querySelector('[aria-label=\"Explanation section\"]')?.title,title:document.querySelector('h1')?.textContent,format:document.querySelector('.commit-stream-row[data-file=\"src/format.ts\"]')?.innerText.slice(0,300),stackCalls:window.fixtureSinceReviewCalls,added:(r=>r&&{diffs:r.querySelectorAll('diffs-container').length,only:r.querySelectorAll('[data-since-review-only]').length,data:{...r.dataset},height:r.getBoundingClientRect().height})(document.querySelector('.commit-stream-row[data-file=\"src/transport/reconnect-policy.ts\"]')),since:(r=>r?{diffs:r.querySelectorAll('diffs-container').length,only:r.querySelectorAll('[data-since-review-only]').length}:'not mounted')(document.querySelector('.commit-stream-row[data-file=\"src/since.ts\"]')),stream:(e=>e&&{scrollTop:e.scrollTop,clientHeight:e.clientHeight,scrollHeight:e.scrollHeight})(document.querySelector('.commit-stream-content')?.parentElement),viewport:innerWidth+'x'+innerHeight,platform:navigator.platform,focus:document.activeElement?.outerHTML.slice(0,200)})";
   const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
   const shots = process.env.GNOSIS_SCREENSHOT_DIR ?? path.resolve('.impeccable/since-review');
   const capture = async (name: string) => {
@@ -41,6 +41,8 @@ void app.whenReady().then(async () => {
     // each visit starts from the queue, not the PR it was on.
     await js("for (const key of Object.keys(localStorage)) if (!/^gnosis-(since-review|explanation-read):/.test(key)) localStorage.removeItem(key); sessionStorage.clear()").catch(() => undefined);
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?since-review&keep-progress&theme=light${query}`);
+    // The macOS and Windows runners clamp the window to a 1024px screen; the page lays out at 1440×900 everywhere.
+    await setViewport(win, 1440, 900);
     await waitForWorkbenchQueue(win.webContents);
     // The window reopens the tabs the last check left open: close them, so each check opens its subject from the queue.
     await wait(
@@ -228,10 +230,11 @@ void app.whenReady().then(async () => {
     await returnTo('&sr-many');
     await wait(`!!${card}.querySelector('[data-since-review-overall]') && !!${card}.querySelector('[data-since-review-uncovered]') && !!${card}.querySelector('[data-since-review-reverted]')`, 'the overall line and the lists');
     assert.ok(await js<boolean>(`!!${card}.querySelector('[data-since-review-uncovered-file="src/transport/reconnect-policy.ts"]')`), 'an added file in no section');
-    // Changes: an added file has nothing to show "only" of, so it has no switch; a changed one has.
+    // Changes: an added file has nothing to show "only" of, so it has no switch; a changed one has (retry-budget.ts and
+    // format.ts below). The stream mounts only the rows near the view, so src/since.ts, further down, may not be drawn.
     await clickControl(win.webContents, 'changes');
     const added = "document.querySelector('.commit-stream-row[data-file=\"src/transport/reconnect-policy.ts\"]')";
-    await wait(`${filter}?.getAttribute('aria-pressed')==='true' && !!${added}?.querySelector('diffs-container') && !!${changes}?.querySelector('[data-since-review-only]')`, 'the added file under the filter');
+    await wait(`${filter}?.getAttribute('aria-pressed')==='true' && !!${added}?.querySelector('diffs-container')`, 'the added file under the filter');
     assert.equal(await js(`${added}.querySelectorAll('[data-since-review-only]').length`), 0, 'no Only what changed on an added file');
     // A file the PR adds that changed again after the review has rows of its own to show: they draw, removed line too.
     const budget = "document.querySelector('.commit-stream-row[data-file=\"src/transport/retry-budget.ts\"]')";
