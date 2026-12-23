@@ -155,6 +155,14 @@ void app.whenReady().then(async () => {
     await search('zebraquartz', /^[123] of 3$/);
     // Chromium starts at the first match from where the page is; each step moves one on, wrapping at the end.
     const first = Number((await js<string>(barContents(), label)).split(' ')[0]);
+    // For the failure output: what changes in the file's DOM while the steps run (a change under the active match
+    // makes Chromium lose its place).
+    await js(page, `(()=>{window.__mutations=[];const row=document.querySelector('.commit-stream-row[data-file="src/find/a-probe.ts"]');
+      const note=(where)=>(list)=>{for(const m of list){if(window.__mutations.length>30)return;const t=m.target;
+        window.__mutations.push(where+':'+m.type+':'+(t.nodeType===1?t.localName+'.'+[...t.classList].slice(0,2).join('.')+(t.dataset?.line!==undefined?'#'+t.dataset.line:''):'#text')+(m.attributeName?'@'+m.attributeName:'')+' +'+m.addedNodes.length+' -'+m.removedNodes.length)}};
+      const opts={subtree:true,childList:true,characterData:true,attributes:true};
+      new MutationObserver(note('row')).observe(row,opts);
+      for(const h of row.querySelectorAll('diffs-container'))if(h.shadowRoot)new MutationObserver(note('shadow')).observe(h.shadowRoot,opts);})()`);
     const after = (n: number, by: number) => ((n - 1 + by + 3) % 3) + 1;
     press(barContents(), 'Return');
     await waitBar(`${label}==='${after(first, 1)} of 3'`, 'Enter went to the next match');
@@ -191,6 +199,7 @@ void app.whenReady().then(async () => {
   } catch (error) {
     console.error(error);
     console.error(`Find results, oldest first: ${results.join(' ')}`);
+    console.error(`Mutations: ${await js<string>(page, "JSON.stringify(window.__mutations??null)").catch(String)}`);
     await capture('failure').catch(() => {});
     process.exitCode = 1;
   } finally {
