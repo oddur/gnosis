@@ -47,6 +47,12 @@ void app.whenReady().then(async () => {
     devTools: false,
   });
   const page = win.webContents;
+  // Every result Chromium reports, for the failure output.
+  const results: string[] = [];
+  page.on('found-in-page', (_event, r) => {
+    results.push(`${r.requestId}:${r.activeMatchOrdinal}/${r.matches}${r.finalUpdate ? '' : '~'}`);
+    if (results.length > 40) results.shift();
+  });
   const barContents = (): WebContents => {
     const contents = bar.contents();
     if (!contents) throw new Error('The find bar has no view yet');
@@ -184,6 +190,7 @@ void app.whenReady().then(async () => {
     console.log('Find in page browser checks passed.');
   } catch (error) {
     console.error(error);
+    console.error(`Find results, oldest first: ${results.join(' ')}`);
     await capture('failure').catch(() => {});
     process.exitCode = 1;
   } finally {
