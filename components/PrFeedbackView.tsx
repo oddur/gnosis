@@ -1,4 +1,5 @@
 import { isResponseThread, isUnresolvedThread } from '../lib/response-needed';
+import { useFindNote } from '../lib/use-find-note';
 import { FeedbackCodeThread } from './FeedbackCodeThread';
 import type { Preferences } from '../lib/types';
 import { Popover } from 'radix-ui';
@@ -433,6 +434,12 @@ export function PrFeedbackView({
     paddingEnd: 48,
   });
   useVirtualizerSettled('feedback-timeline', virtual, rowsShown);
+  // Items away from the view are not in the DOM, so find on this screen cannot reach them.
+  useFindNote(() =>
+    rowsShown && scrollRef.current?.checkVisibility() && virtual.getVirtualItems().length < rows.length
+      ? 'Conversation searches only the items near its view. Scroll it to search the rest.'
+      : undefined
+  );
   // Posting from the pinned composer can put the new row far beyond the virtual window.
   // Reveal this write once, without following other people's comments or taking focus from a new draft.
   useLayoutEffect(() => {

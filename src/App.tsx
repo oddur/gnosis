@@ -1,4 +1,5 @@
 import { Activity, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { FindInPage } from '../components/FindInPage';
 import { RepositorySettingsProvider } from '../components/RepositorySettingsProvider';
 import { RecentlyViewedContext } from '../components/RecentlyViewed';
 import { ActivityDrawer, ACTIVITY_SHORTCUT, useActivityDock } from '../components/ActivityDrawer';
@@ -709,6 +710,7 @@ export function App() {
             />
             <SnoozePickerHost />
             <Toaster />
+            <FindInPage />
           </CommandCenter>
         </WorkspaceNavigation.Provider>
       </RecentlyViewedContext.Provider>

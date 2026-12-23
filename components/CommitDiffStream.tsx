@@ -1,10 +1,12 @@
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
-import { memo, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useCallback, type ReactNode, type Ref } from 'react';
+import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useCallback, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { PrChangeFile } from '../lib/pr-changes';
 import { noteLayout, registerSettled, useVirtualizerSettled } from '../lib/test-settled';
 import { registerDiffHeights } from '../lib/diff-heights';
 import { captureDiffLineAnchor, diffLineAnchorTop, diffLineHost, diffLineOffsetInRow, followScrollAnchor, readerLineCorrection } from '../lib/diff-layout';
 import { streamHolds } from '../lib/jump-retry';
+import { findStore, type ActiveFindQuery } from '../lib/find-controller';
+import { streamFindNotes, streamFindPlan, type FindStreamPlan } from '../lib/find-in-page';
 import type { ViewedEnd } from './ViewedNextButton';
 
 export interface CommitDiffStreamHandle {
@@ -97,6 +99,24 @@ export function CommitDiffStream({
     const key = target.closest<HTMLElement>('[data-file]')?.dataset.file;
     if (key) setDiscussions((old) => (old.has(key) ? old : new Set([...old, key])));
   }
+  // Find on this screen (lib/find-in-page.ts): while the bar has a query, the files whose data matches it mount too, so
+  // Chromium's find reaches their lines. Planned when the query changes, from the file in view, and only while the
+  // stream shows: a hidden tab mounts nothing for it.
+  const find = useSyncExternalStore(findStore.subscribe, findStore.get);
+  const [findPlan, setFindPlan] = useState<{ query: ActiveFindQuery; plan: FindStreamPlan }>();
+  const findPlanRef = useRef(findPlan);
+  findPlanRef.current = findPlan;
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    if (!find || !el?.checkVisibility()) {
+      setFindPlan(undefined);
+      return;
+    }
+    const rows = latestVirtual.current.getVirtualItems();
+    const top = latestVirtual.current.scrollOffset ?? el.scrollTop;
+    const start = (rows.find((row) => row.end > top + 2) ?? rows[0])?.index ?? 0;
+    setFindPlan({ query: find, plan: streamFindPlan(files, find, start, new Set(rows.map((row) => row.index))) });
+  }, [find, files]);
   const keyAt = useCallback((i: number) => current.current.files[i].key, [only]);
   const virtual = useVirtualizer({
     count: files.length,
@@ -114,12 +134,39 @@ export function CommitDiffStream({
           ...defaultRangeExtractor(range),
           ...files.flatMap((file, index) => (discussions.has(file.key) ? [index] : [])),
           ...(focused ? [files.findIndex((f) => f.key === focused)].filter((i) => i >= 0) : []),
+          ...(findPlan?.plan.mount.filter((i) => i < files.length) ?? []),
         ]),
       ].sort((a, b) => a - b),
   });
   useVirtualizerSettled('diff-stream', virtual);
   const latestVirtual = useRef(virtual);
   latestVirtual.current = virtual;
+  // The find waits until the planned files have mounted and drawn their lines, and says what the plan left out.
+  useLayoutEffect(
+    () =>
+      findStore.register({
+        ready: () => {
+          const query = findStore.get();
+          const el = viewport.current;
+          if (!query || !el?.checkVisibility()) return true;
+          const planned = findPlanRef.current;
+          if (planned?.query !== query) return false;
+          return planned.plan.mount.every((index) => findRowReady(el, current.current.files[index]?.key));
+        },
+        notes: () => {
+          const planned = findPlanRef.current;
+          const el = viewport.current;
+          if (!planned || planned.query !== findStore.get() || !el?.checkVisibility()) return [];
+          const folded = planned.plan.content.filter((index) => findRowFolded(el, current.current.files[index]?.key)).length;
+          return streamFindNotes(planned.plan, folded);
+        },
+        more: () => {
+          const planned = findPlanRef.current;
+          return !!planned && planned.query === findStore.get() && planned.plan.more > 0 && !!viewport.current?.checkVisibility();
+        },
+      }),
+    []
+  );
   const items = virtual.getVirtualItems();
   // A filter can hide an edited file while its reply or save is still in flight.
   // Keep the same keyed row (and editor instances) mounted outside the measured list.
@@ -189,6 +236,15 @@ export function CommitDiffStream({
     following.current = undefined;
   }
   useLayoutEffect(() => () => stopFollow(), []);
+  // A find moving to a match scrolls the stream: that scroll wins over a held file top, as the reader's own does.
+  useEffect(
+    () =>
+      findStore.onStep(() => {
+        pending.current = undefined;
+        stopFollow();
+      }),
+    []
+  );
   // The reader's line keeps its place while the file row it is in changes size above it: a slice drawing at its real
   // height, a hunk's diff filling in. The stream turns off the browser's scroll anchoring (it fights the virtualizer),
   // and the virtualizer only keeps the place for rows wholly above the view. The line at the top of the view is noted
@@ -485,6 +541,28 @@ export function CommitDiffStream({
       {completion}
     </div>
   );
+}
+
+function findRow(el: HTMLElement, key: string | undefined) {
+  return key === undefined ? null : el.querySelector<HTMLElement>(`.commit-stream-row[data-file="${CSS.escape(key)}"]`);
+}
+
+/**
+ * A file mounted for a find has its lines in the DOM: every slice mounted, every shown hunk's diff drawn
+ * (lib/diff-heights.ts). Hidden ones (a folded file's body) are not searched, so they are not waited for.
+ */
+function findRowReady(el: HTMLElement, key: string | undefined) {
+  const row = findRow(el, key);
+  if (!row) return false;
+  for (const slice of row.querySelectorAll('.changes-slice:not([data-mounted])')) if (slice.checkVisibility()) return false;
+  for (const host of row.querySelectorAll('diffs-container'))
+    if (host.checkVisibility() && !host.shadowRoot?.querySelector('[data-line]')) return false;
+  return true;
+}
+
+/** A file shows folded (Viewed, or Collapse test files): its lines are not in the DOM. */
+function findRowFolded(el: HTMLElement, key: string | undefined) {
+  return !!findRow(el, key)?.querySelector('.changes-file-fold[aria-expanded="false"]');
 }
 
 /** A row's file renders again when the stream's renderer changes, not when the virtualizer only measures or moves

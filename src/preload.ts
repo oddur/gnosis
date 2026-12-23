@@ -70,6 +70,7 @@ import type {
   InteractiveExplainer,
 } from '../lib/types';
 import type { UpdateChannel } from '../lib/update-channel';
+import { findPageApi } from './find-page-api';
 
 // Main asks every window to save pending review state before it closes saved data at quit. The listener
 // lives here, so a page that has not registered a flush yet still answers at once.
@@ -792,6 +793,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   /** Whether a worktree terminal has focus: main then gives it ⌘+ / ⌘− / ⌘0 instead of the page zoom. */
   setTerminalFocus: (focused: boolean): void => ipcRenderer.send('terminal-focus', focused),
+  /** Find on this screen (⌘F): the bar and Chromium's find in page (src/find-bar.ts). */
+  find: findPageApi(ipcRenderer),
   /** Saves only the terminal font's fields given (the zoomed size), and tells every window. */
   saveTerminalFont: (patch: import('../lib/terminal-font').TerminalFontPreferences): Promise<void> =>
     ipcRenderer.invoke('save-terminal-font', patch),

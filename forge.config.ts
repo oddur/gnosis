@@ -122,6 +122,8 @@ const config: ForgeConfig = {
         { entry: 'src/preload.ts', config: 'vite.preload.config.ts', target: 'preload' },
         // The menu bar panel's own small preload (#308), none of the main window's API.
         { entry: 'src/menubar-preload.ts', config: 'vite.preload.config.ts', target: 'preload' },
+        // The find bar's own small preload (src/find-bar.ts), none of the main window's API.
+        { entry: 'src/find-bar-preload.ts', config: 'vite.preload.config.ts', target: 'preload' },
         // The exported explanation's reader (Export as HTML): a classic script and its stylesheet, next to main.js, which
         // src/explanation-export.ts inlines into each exported file. A web build, so it takes the preload target's
         // single-chunk output; vite.reader.config.ts makes it an IIFE.
@@ -131,6 +133,8 @@ const config: ForgeConfig = {
         { name: 'main_window', config: 'vite.renderer.config.ts' },
         // The menu bar panel (#308): menubar.html, src/menubar/main.tsx.
         { name: 'menubar_window', config: 'vite.menubar.config.ts' },
+        // The find bar over each app window (src/find-bar.ts): find-bar.html, src/find-bar/main.tsx.
+        { name: 'find_bar', config: 'vite.find-bar.config.ts' },
       ],
     }),
     new FusesPlugin({

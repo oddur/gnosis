@@ -1,0 +1,254 @@
+import { findCountLabel, type FindBarState, type FindCommand, type FindPageApi, type FindQuery, type FindResult } from './find-in-page';
+
+/**
+ * Find on this screen, in the page (lib/find-in-page.ts): the query in effect, the parts of the screen that take part,
+ * and the controller that turns the bar's commands into Chromium searches and the results into the bar's count.
+ */
+
+/** A part of the screen the find cannot fully search by itself: the Changes stream, a long list, the terminal. */
+export interface FindSource {
+  /** Its text for the query in effect is in the DOM. The search waits for it, up to FIND_READY_LIMIT_MS. */
+  ready?: () => boolean;
+  /** What it leaves out of the search, in words. */
+  notes: () => string[];
+  /** It knows of matches it left out: the count says "+". */
+  more?: () => boolean;
+}
+
+export type ActiveFindQuery = FindQuery & { version: number };
+
+/** The query in effect while the bar has one, for the parts that mount text for it, and the sources. */
+export function createFindStore() {
+  let active: ActiveFindQuery | undefined;
+  let version = 0;
+  const listeners = new Set<() => void>();
+  const stepListeners = new Set<() => void>();
+  const sources = new Set<FindSource>();
+  return {
+    get: () => active,
+    /** Sets the query in effect, or none. Returns its version. */
+    set: (query: FindQuery | undefined) => {
+      active = query?.text ? { text: query.text, matchCase: query.matchCase, version: ++version } : undefined;
+      for (const listener of [...listeners]) listener();
+      return active?.version;
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    /** A search is about to move to a match: a scroll the find makes wins over a held scroll position. */
+    step: () => {
+      for (const listener of [...stepListeners]) listener();
+    },
+    onStep: (listener: () => void) => {
+      stepListeners.add(listener);
+      return () => {
+        stepListeners.delete(listener);
+      };
+    },
+    register: (source: FindSource) => {
+      sources.add(source);
+      return () => {
+        sources.delete(source);
+      };
+    },
+    sources: () => [...sources],
+  };
+}
+export type FindStore = ReturnType<typeof createFindStore>;
+
+/** The page's store. */
+export const findStore = createFindStore();
+
+/** Typing searches after this pause. */
+export const FIND_DEBOUNCE_MS = 120;
+/** A search waits at most this long for the sources to mount their text, then searches what is there. */
+export const FIND_READY_LIMIT_MS = 1500;
+
+export interface FindClock {
+  now: () => number;
+  setTimeout: (callback: () => void, ms: number) => unknown;
+  clearTimeout: (handle: unknown) => void;
+  /** Runs `callback` before the next frame (requestAnimationFrame in the page). */
+  frame: (callback: () => void) => unknown;
+  cancelFrame: (handle: unknown) => void;
+}
+
+const pageClock = (): FindClock => ({
+  now: () => performance.now(),
+  setTimeout: (callback, ms) => window.setTimeout(callback, ms),
+  clearTimeout: (handle) => window.clearTimeout(handle as number),
+  frame: (callback) => window.requestAnimationFrame(callback),
+  cancelFrame: (handle) => window.cancelAnimationFrame(handle as number),
+});
+
+export interface FindController {
+  /** The bar opened, or ⌘F was pressed with it open: search again, as the screen may have changed. */
+  open: () => void;
+  command: (command: FindCommand) => void;
+  result: (result: FindResult) => void;
+  /** ⌘G and ⇧⌘G in the page. */
+  step: (forward: boolean) => void;
+  isOpen: () => boolean;
+  /** For the browser checks: the query in effect has its count, and nothing waits. */
+  settled: () => true | string;
+}
+
+/**
+ * Runs the find: each query after a short pause, once the sources have mounted their text for it; Enter and the
+ * buttons step from the active match. Results of an older request are dropped.
+ */
+export function createFindController(
+  api: Pick<FindPageApi, 'search' | 'stop' | 'state'>,
+  options: { dark: () => boolean; store?: FindStore; clock?: FindClock }
+): FindController {
+  const store = options.store ?? findStore;
+  const clock = options.clock ?? pageClock();
+  let open = false;
+  let query: FindQuery = { text: '', matchCase: false };
+  let result: { active: number; total: number; final: boolean } | undefined;
+  /** The request whose results count; undefined while a search is on its way. */
+  let request: number | undefined;
+  /** Each search, so a result that arrives before its request id is not lost. */
+  let searches = 0;
+  const early = new Map<number, FindResult>();
+  let debounce: unknown;
+  let waiting: { frame?: unknown; limit?: unknown } | undefined;
+
+  function cancel() {
+    if (debounce !== undefined) clock.clearTimeout(debounce);
+    debounce = undefined;
+    if (waiting?.frame !== undefined) clock.cancelFrame(waiting.frame);
+    if (waiting?.limit !== undefined) clock.clearTimeout(waiting.limit);
+    waiting = undefined;
+  }
+
+  function publish() {
+    const sources = store.sources();
+    const active = store.get();
+    const state: FindBarState = {
+      label: findCountLabel(query.text, result, !!active && sources.some((source) => source.more?.())),
+      notes: active ? sources.flatMap((source) => source.notes()) : [],
+      dark: options.dark(),
+    };
+    api.state(state);
+  }
+
+  function search(newSession: boolean, forward: boolean) {
+    const text = query.text;
+    if (!text) return;
+    store.step();
+    const mine = ++searches;
+    request = undefined;
+    void api.search(text, { forward, newSession, matchCase: query.matchCase }).then(
+      (id) => {
+        if (mine !== searches) return;
+        request = id;
+        const buffered = early.get(id);
+        early.clear();
+        if (buffered) take(buffered);
+      },
+      () => {
+        if (mine === searches) early.clear();
+      }
+    );
+  }
+
+  function take(found: FindResult) {
+    result = { active: found.activeMatchOrdinal, total: found.matches, final: found.finalUpdate };
+    publish();
+  }
+
+  /** Puts the query in effect, waits for the sources, then starts a new search. */
+  function apply() {
+    cancel();
+    const version = store.set(query);
+    if (version === undefined) return;
+    const ready = () => store.sources().every((source) => source.ready?.() ?? true);
+    const go = () => {
+      cancel();
+      if (store.get()?.version !== version) return;
+      search(true, true);
+    };
+    if (ready()) {
+      go();
+      return;
+    }
+    const check = () => {
+      if (!waiting) return;
+      if (ready()) go();
+      else waiting.frame = clock.frame(check);
+    };
+    waiting = { frame: clock.frame(check), limit: clock.setTimeout(go, FIND_READY_LIMIT_MS) };
+  }
+
+  function clear() {
+    cancel();
+    searches++;
+    request = undefined;
+    result = undefined;
+    early.clear();
+    store.set(undefined);
+    api.stop();
+  }
+
+  function step(forward: boolean) {
+    if (!open || !query.text) return;
+    // A query still waiting to run: run it now. Its first match is where the step goes.
+    if (debounce !== undefined || waiting || !store.get()) {
+      apply();
+      return;
+    }
+    search(false, forward);
+  }
+
+  return {
+    open() {
+      open = true;
+      if (query.text) apply();
+      publish();
+    },
+    command(command) {
+      if (command.type === 'close') {
+        open = false;
+        clear();
+        publish();
+        return;
+      }
+      if (command.type === 'step') {
+        step(command.forward);
+        return;
+      }
+      open = true;
+      query = { text: command.text, matchCase: command.matchCase };
+      if (!query.text) {
+        clear();
+        publish();
+        return;
+      }
+      if (debounce !== undefined) clock.clearTimeout(debounce);
+      debounce = clock.setTimeout(apply, FIND_DEBOUNCE_MS);
+    },
+    result(found) {
+      if (request === undefined) {
+        // Its request id has not come back yet: keep the newest result of each request.
+        early.set(found.requestId, found);
+        return;
+      }
+      if (found.requestId !== request) return;
+      take(found);
+    },
+    step,
+    isOpen: () => open,
+    settled() {
+      if (!open || !query.text) return true;
+      if (debounce !== undefined) return 'the query waits for typing to pause';
+      if (waiting) return 'the search waits for the screen to mount matching text';
+      if (request === undefined) return 'a search is on its way';
+      if (!result?.final) return 'the search has no final result yet';
+      return true;
+    },
+  };
+}

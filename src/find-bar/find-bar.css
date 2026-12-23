@@ -1,0 +1,121 @@
+/*
+  The find bar (src/find-bar.ts). Tokens and fonts are shared with the main window through src/tokens.css; none of the
+  workbench CSS loads here. The bar follows the app's theme: the page sends it with every state.
+*/
+@import 'tailwindcss' source(none);
+@import '../fonts.css';
+@import '../tokens.css';
+
+html,
+body,
+#root {
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+:root {
+  color-scheme: light;
+}
+:root.dark {
+  color-scheme: dark;
+}
+body {
+  font-family: var(--font-sans);
+  font-size: var(--type-control);
+  color: var(--popover-foreground);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+
+/* The view clips to the same radius (src/find-bar.ts RADIUS). */
+.find-bar {
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--popover);
+  padding: 6px;
+}
+.find-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.find-bar-field {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--input);
+  border-radius: 5px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  user-select: text;
+  outline: none;
+}
+.find-bar-field::placeholder {
+  color: var(--muted-foreground);
+}
+.find-bar-field:focus-visible {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 1px var(--ring);
+}
+.find-bar-count {
+  flex-shrink: 0;
+  min-width: 4.5em;
+  padding: 0 6px;
+  font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+}
+.find-bar-button {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+}
+.find-bar-button svg {
+  width: 16px;
+  height: 16px;
+}
+.find-bar-button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.find-bar-button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.find-bar-button:disabled {
+  opacity: 0.5;
+}
+.find-bar-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.find-bar-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--divider);
+}
+.find-bar-notes {
+  margin: 6px 2px 0;
+  padding: 6px 0 0;
+  border-top: 1px solid var(--divider);
+  list-style: none;
+  font-size: var(--type-caption);
+  line-height: 16px;
+  color: var(--muted-foreground);
+  user-select: text;
+}
+.find-bar-notes li + li {
+  margin-top: 2px;
+}

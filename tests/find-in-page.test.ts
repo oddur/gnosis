@@ -1,0 +1,280 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  findBarKey,
+  findCountLabel,
+  findShortcut,
+  parseFindCommand,
+  parseFindState,
+  streamFindNotes,
+  streamFindPlan,
+  type FindBarState,
+  type FindSearchOptions,
+} from '../lib/find-in-page';
+import { createFindController, createFindStore, FIND_DEBOUNCE_MS, FIND_READY_LIMIT_MS, type FindClock } from '../lib/find-controller';
+
+const key = (key: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing: boolean }> = {}) => ({
+  key,
+  metaKey: false,
+  ctrlKey: false,
+  altKey: false,
+  shiftKey: false,
+  ...mods,
+});
+
+void test('⌘F opens on macOS, Ctrl+F elsewhere; the other modifier, Alt or Shift does not', () => {
+  const closed = { mac: true, open: false, inTerminal: false };
+  assert.equal(findShortcut(key('f', { metaKey: true }), closed), 'open');
+  assert.equal(findShortcut(key('F', { metaKey: true }), closed), 'open', 'Caps Lock reports a capital');
+  assert.equal(findShortcut(key('f', { ctrlKey: true }), closed), undefined, 'Ctrl+F on a Mac moves the caret in a field');
+  assert.equal(findShortcut(key('f', { metaKey: true, altKey: true }), closed), undefined);
+  assert.equal(findShortcut(key('f', { metaKey: true, shiftKey: true }), closed), undefined);
+  assert.equal(findShortcut(key('f', { metaKey: true, isComposing: true }), closed), undefined);
+  const windows = { mac: false, open: false, inTerminal: false };
+  assert.equal(findShortcut(key('f', { ctrlKey: true }), windows), 'open');
+  assert.equal(findShortcut(key('f', { metaKey: true }), windows), undefined);
+});
+
+void test('In the terminal, Ctrl+F stays the shell’s on Windows and Linux; ⌘F on a Mac still opens the bar', () => {
+  assert.equal(findShortcut(key('f', { ctrlKey: true }), { mac: false, open: false, inTerminal: true }), undefined);
+  assert.equal(findShortcut(key('f', { metaKey: true }), { mac: true, open: false, inTerminal: true }), 'open');
+});
+
+void test('⌘G and ⇧⌘G step only while the bar is open, so ⇧⌘G keeps regenerating the explanation otherwise', () => {
+  assert.equal(findShortcut(key('g', { metaKey: true }), { mac: true, open: true, inTerminal: false }), 'next');
+  assert.equal(findShortcut(key('G', { metaKey: true, shiftKey: true }), { mac: true, open: true, inTerminal: false }), 'previous');
+  assert.equal(findShortcut(key('G', { metaKey: true, shiftKey: true }), { mac: true, open: false, inTerminal: false }), undefined);
+  assert.equal(findShortcut(key('g', { ctrlKey: true }), { mac: false, open: true, inTerminal: false }), undefined, 'Windows and Linux step with Enter');
+});
+
+void test('In the bar: Enter and ⇧Enter step, Esc closes, ⌘F selects, ⌘G steps on a Mac', () => {
+  assert.equal(findBarKey(key('Enter'), true), 'next');
+  assert.equal(findBarKey(key('Enter', { shiftKey: true }), true), 'previous');
+  assert.equal(findBarKey(key('Enter', { isComposing: true }), true), undefined, 'Enter that ends an IME composition');
+  assert.equal(findBarKey(key('Escape'), false), 'close');
+  assert.equal(findBarKey(key('f', { metaKey: true }), true), 'select');
+  assert.equal(findBarKey(key('f', { ctrlKey: true }), false), 'select');
+  assert.equal(findBarKey(key('g', { metaKey: true }), true), 'next');
+  assert.equal(findBarKey(key('G', { metaKey: true, shiftKey: true }), true), 'previous');
+  assert.equal(findBarKey(key('a'), true), undefined);
+});
+
+void test('The count: n of N, "+" when matching text was left out, and nothing without a query', () => {
+  assert.equal(findCountLabel('', { active: 1, total: 2 }, false), '');
+  assert.equal(findCountLabel('x', undefined, false), '');
+  assert.equal(findCountLabel('x', { active: 3, total: 12 }, false), '3 of 12');
+  assert.equal(findCountLabel('x', { active: 3, total: 12 }, true), '3 of 12+');
+  assert.equal(findCountLabel('x', { active: 0, total: 0 }, false), 'No matches');
+});
+
+const file = (path: string, patch?: string, viewed = false, previousPath?: string) => ({ file: { path, patch, previousPath }, viewed });
+const lines = (n: number, text = 'line') => Array.from({ length: n }, (_, i) => `+${text} ${i}`).join('\n');
+
+void test('Stream plan: files match by their lines or path, folded (viewed) files by their path only', () => {
+  const files = [
+    file('src/a.ts', '@@ -1 +1 @@\n-old\n+const needle = 1;'),
+    file('src/b.ts', '@@ -1 +1 @@\n+nothing here'),
+    file('src/needle.ts', '@@ -1 +1 @@\n+x'),
+    file('src/c.ts', '+needle', true),
+    file('src/d.ts', '+x', false, 'src/old-needle.ts'),
+  ];
+  const plan = streamFindPlan(files, { text: 'NEEDLE', matchCase: false });
+  assert.deepEqual(plan.mount, [0, 2, 4]);
+  assert.deepEqual(plan.content, [0]);
+  assert.equal(plan.more, 0);
+  assert.deepEqual(streamFindPlan(files, { text: 'NEEDLE', matchCase: true }).mount, [], 'Match case');
+  assert.deepEqual(streamFindPlan(files, { text: '', matchCase: false }).mount, []);
+});
+
+void test('Stream plan: the budget starts at the file in view, wraps to the top, and counts what it leaves out', () => {
+  const files = Array.from({ length: 10 }, (_, i) => file(`f${i}.ts`, lines(10, 'hit')));
+  const plan = streamFindPlan(files, { text: 'hit', matchCase: false }, 6, new Set(), { files: 3, lines: 1000 });
+  assert.deepEqual(plan.mount, [6, 7, 8], 'From the file in view on, in stream order');
+  assert.equal(plan.more, 7);
+  const wrapped = streamFindPlan(files, { text: 'hit', matchCase: false }, 8, new Set(), { files: 4, lines: 1000 });
+  assert.deepEqual(wrapped.mount, [0, 1, 8, 9]);
+  const byLines = streamFindPlan(files, { text: 'hit', matchCase: false }, 0, new Set(), { files: 100, lines: 25 });
+  assert.deepEqual(byLines.mount, [0, 1], 'Ten lines each, within 25 lines');
+  const big = [file('big.ts', lines(5000, 'hit'))];
+  assert.deepEqual(streamFindPlan(big, { text: 'hit', matchCase: false }, 0, new Set(), { files: 3, lines: 100 }).mount, [0], 'One file always mounts');
+});
+
+void test('Stream plan: unviewed files without a loaded patch are named as not searched, unless they are mounted', () => {
+  const files = [file('a.ts'), file('b.ts'), file('needle.ts'), file('c.ts', undefined, true)];
+  const plan = streamFindPlan(files, { text: 'needle', matchCase: false }, 0, new Set([1]));
+  assert.deepEqual(plan.mount, [2], 'Its path still matches');
+  assert.equal(plan.unsearched, 2, 'a.ts and needle.ts; b.ts is mounted, c.ts is folded');
+  assert.deepEqual(streamFindNotes(plan, 0), ['2 files in Changes are not loaded. Only their names are searched.']);
+  assert.deepEqual(streamFindNotes({ mount: [], content: [], more: 1, unsearched: 0 }, 1), [
+    '1 more file in Changes matches. Type more to narrow the search.',
+    '1 matching file in Changes is folded. Expand it to search the lines.',
+  ]);
+});
+
+void test('Main passes on only well-formed commands and states', () => {
+  assert.deepEqual(parseFindCommand({ type: 'query', text: 'a', matchCase: false }), { type: 'query', text: 'a', matchCase: false });
+  assert.deepEqual(parseFindCommand({ type: 'step', forward: false, extra: 1 }), { type: 'step', forward: false });
+  assert.deepEqual(parseFindCommand({ type: 'close' }), { type: 'close' });
+  assert.equal(parseFindCommand({ type: 'query', text: 'x'.repeat(501), matchCase: false }), undefined);
+  assert.equal(parseFindCommand({ type: 'step' }), undefined);
+  assert.equal(parseFindCommand('close'), undefined);
+  assert.deepEqual(parseFindState({ label: '1 of 2', notes: ['a', 3], dark: true }), { label: '1 of 2', notes: ['a'], dark: true });
+  assert.equal(parseFindState({ label: 1, notes: [], dark: true }), undefined);
+});
+
+/** A clock the test steps by hand. */
+function fakeClock() {
+  let now = 0;
+  let next = 0;
+  const timers = new Map<number, { at: number; run: () => void }>();
+  const frames = new Map<number, () => void>();
+  const clock: FindClock = {
+    now: () => now,
+    setTimeout: (run, ms) => {
+      timers.set(++next, { at: now + ms, run });
+      return next;
+    },
+    clearTimeout: (id) => timers.delete(id as number),
+    frame: (run) => {
+      frames.set(++next, run);
+      return next;
+    },
+    cancelFrame: (id) => frames.delete(id as number),
+  };
+  return {
+    clock,
+    advance(ms: number) {
+      now += ms;
+      for (const [id, timer] of [...timers].sort((a, b) => a[1].at - b[1].at))
+        if (timer.at <= now && timers.has(id)) {
+          timers.delete(id);
+          timer.run();
+        }
+    },
+    frame() {
+      const due = [...frames];
+      frames.clear();
+      for (const [, run] of due) run();
+    },
+  };
+}
+
+function harness() {
+  const time = fakeClock();
+  const store = createFindStore();
+  const searches: { text: string; options: FindSearchOptions; resolve: (id: number) => void }[] = [];
+  const states: FindBarState[] = [];
+  let stops = 0;
+  const controller = createFindController(
+    {
+      search: (text, options) => new Promise<number>((resolve) => searches.push({ text, options, resolve })),
+      stop: () => stops++,
+      state: (state) => states.push(state),
+    },
+    { dark: () => false, store, clock: time.clock }
+  );
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+  return { time, store, searches, states, controller, settle, stops: () => stops };
+}
+
+void test('Typing searches once after a pause, as a new session; older results are dropped', async () => {
+  const h = harness();
+  h.controller.open();
+  h.controller.command({ type: 'query', text: 'ne', matchCase: false });
+  h.time.advance(FIND_DEBOUNCE_MS - 1);
+  h.controller.command({ type: 'query', text: 'needle', matchCase: false });
+  h.time.advance(FIND_DEBOUNCE_MS - 1);
+  assert.equal(h.searches.length, 0, 'Still typing');
+  h.time.advance(1);
+  assert.equal(h.searches.length, 1);
+  assert.deepEqual(h.searches[0].options, { forward: true, newSession: true, matchCase: false });
+  assert.equal(h.searches[0].text, 'needle');
+  assert.equal(h.store.get()?.text, 'needle', 'The query is in effect for the stream');
+  h.searches[0].resolve(7);
+  await h.settle();
+  h.controller.result({ requestId: 6, activeMatchOrdinal: 1, matches: 99, finalUpdate: true });
+  assert.equal(h.states.at(-1)?.label ?? '', '', 'A result of an older request');
+  h.controller.result({ requestId: 7, activeMatchOrdinal: 1, matches: 3, finalUpdate: true });
+  assert.equal(h.states.at(-1)?.label, '1 of 3');
+  assert.equal(h.controller.settled(), true);
+});
+
+void test('A result that arrives before its request id is kept', async () => {
+  const h = harness();
+  h.controller.open();
+  h.controller.command({ type: 'query', text: 'x', matchCase: true });
+  h.time.advance(FIND_DEBOUNCE_MS);
+  h.controller.result({ requestId: 3, activeMatchOrdinal: 2, matches: 5, finalUpdate: true });
+  h.searches[0].resolve(3);
+  await h.settle();
+  assert.equal(h.states.at(-1)?.label, '2 of 5');
+});
+
+void test('Enter steps from the active match; a query still waiting runs instead', async () => {
+  const h = harness();
+  h.controller.open();
+  h.controller.command({ type: 'query', text: 'x', matchCase: false });
+  h.controller.command({ type: 'step', forward: true });
+  assert.equal(h.searches.length, 1, 'The step ran the query at once');
+  assert.equal(h.searches[0].options.newSession, true);
+  h.searches[0].resolve(1);
+  await h.settle();
+  let steps = 0;
+  h.store.onStep(() => steps++);
+  h.controller.command({ type: 'step', forward: false });
+  h.controller.step(true);
+  assert.deepEqual(
+    h.searches.slice(1).map((search) => search.options),
+    [
+      { forward: false, newSession: false, matchCase: false },
+      { forward: true, newSession: false, matchCase: false },
+    ]
+  );
+  assert.equal(steps, 2, 'Each step lets the stream give up a held scroll position');
+});
+
+void test('The search waits for the stream to mount its matching files, up to a limit', async () => {
+  const h = harness();
+  let ready = false;
+  h.store.register({ ready: () => ready, notes: () => ['note'], more: () => true });
+  h.controller.open();
+  h.controller.command({ type: 'query', text: 'x', matchCase: false });
+  h.time.advance(FIND_DEBOUNCE_MS);
+  h.time.frame();
+  assert.equal(h.searches.length, 0);
+  assert.match(String(h.controller.settled()), /mount/);
+  ready = true;
+  h.time.frame();
+  assert.equal(h.searches.length, 1, 'Searched once the files mounted');
+  h.searches[0].resolve(1);
+  await h.settle();
+  h.controller.result({ requestId: 1, activeMatchOrdinal: 1, matches: 4, finalUpdate: true });
+  assert.deepEqual(h.states.at(-1), { label: '1 of 4+', notes: ['note'], dark: false });
+
+  ready = false;
+  h.controller.command({ type: 'query', text: 'xy', matchCase: false });
+  h.time.advance(FIND_DEBOUNCE_MS);
+  h.time.frame();
+  assert.equal(h.searches.length, 1);
+  h.time.advance(FIND_READY_LIMIT_MS);
+  assert.equal(h.searches.length, 2, 'Past the limit it searches what is there');
+});
+
+void test('Esc closes: the search stops, the query leaves the stream, and an empty field clears', () => {
+  const h = harness();
+  h.controller.open();
+  h.controller.command({ type: 'query', text: 'x', matchCase: false });
+  h.time.advance(FIND_DEBOUNCE_MS);
+  h.controller.command({ type: 'close' });
+  assert.equal(h.stops(), 1);
+  assert.equal(h.store.get(), undefined);
+  assert.equal(h.controller.isOpen(), false);
+  assert.equal(h.controller.settled(), true);
+  h.controller.step(true);
+  assert.equal(h.searches.length, 1, 'No step with the bar closed');
+  h.controller.open();
+  assert.equal(h.searches.length, 2, 'Opening again searches the kept query again');
+  h.controller.command({ type: 'query', text: '', matchCase: false });
+  assert.equal(h.stops(), 2);
+  assert.equal(h.states.at(-1)?.label, '');
+});

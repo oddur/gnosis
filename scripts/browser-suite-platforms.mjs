@@ -23,6 +23,7 @@ export const OS_SENSITIVE_SUITES = {
   triage: 'the test picks the modifier by the host platform',
   'workspace-tabs': '⌘/Ctrl tab shortcuts through native key events, and window focus',
   'tree-symbols': 'modifier clicks through native input events, and focus',
+  'find-in-page': '⌘F through native key events, a view over the window, and focus moving between the two',
   'multi-selection': 'modifier-click selection; failed on Windows only in recent runs',
   'pr-actions': 'modifier shortcuts through native key events, and focus',
   'open-in-editor': 'modifier shortcuts; failed on Windows only in recent runs',
