@@ -5,7 +5,14 @@ import { after, test } from 'node:test';
 import { codexProvider, createCodexEventHandler } from '../lib/providers/codex';
 import { setBinaryOverride } from '../lib/providers/shared';
 import { effortLevels } from '../lib/effort';
-import { modelLabel, normalizeModelSelection, RETIRED_CLAUDE_MODELS, RETIRED_CODEX_MODELS } from '../lib/models';
+import {
+  DEFAULT_CLAUDE_MODEL,
+  DEFAULT_FAST_CLAUDE_MODEL,
+  modelLabel,
+  normalizeModelSelection,
+  RETIRED_CLAUDE_MODELS,
+  RETIRED_CODEX_MODELS,
+} from '../lib/models';
 
 setBinaryOverride('codex', path.resolve('tests/fixtures/codex.mjs'));
 after(() => setBinaryOverride('codex', ''));
@@ -196,6 +203,23 @@ void test('GPT-6.3 Astra is offered next to GPT-6.2 Astra and a saved choice of 
   assert.deepEqual(normalizeModelSelection('codex', 'gpt-6.2-astra'), { provider: 'codex', model: 'gpt-6.2-astra' });
   assert.ok(!Object.hasOwn(RETIRED_CODEX_MODELS, 'gpt-6.2-astra'));
   assert.equal(effortLevels('codex', 'gpt-6.3-astra').at(-1), 'ultra');
+});
+
+void test('Opus 5.6 and Sonnet 5.6 are offered next to Opus 5.5 and Sonnet 5.5, and the defaults stay put', () => {
+  const claude = (model: string) => ({ provider: 'claude', model });
+  for (const [id, label] of [
+    ['claude-opus-5-6', 'Opus 5.6'],
+    ['claude-sonnet-5-6', 'Sonnet 5.6'],
+    ['claude-opus-5-5', 'Opus 5.5'],
+    ['claude-sonnet-5-5', 'Sonnet 5.5'],
+  ] as const) {
+    assert.deepEqual(normalizeModelSelection('claude', id), claude(id), `a saved ${id} is kept`);
+    assert.equal(modelLabel('claude', id), label);
+    assert.ok(!Object.hasOwn(RETIRED_CLAUDE_MODELS, id));
+    assert.equal(effortLevels('claude', id).at(-1), 'max');
+  }
+  assert.equal(DEFAULT_CLAUDE_MODEL, 'claude-opus-5-5');
+  assert.equal(DEFAULT_FAST_CLAUDE_MODEL, 'claude-sonnet-5-5');
 });
 
 void test('model labels cover current, retired and unknown ids', () => {
