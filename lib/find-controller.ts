@@ -109,6 +109,12 @@ export function createFindController(
   let open = false;
   let query: FindQuery = { text: '', matchCase: false };
   let result: { active: number; total: number; final: boolean } | undefined;
+  /**
+   * The match a step goes to. Chromium steps from its active match, and starts over from the top of the page when the
+   * DOM under that match changed since (a diff drawing its highlighted lines replaces them). A step that lands
+   * elsewhere, with the same total, steps on until it reaches this one, at most once round all the matches.
+   */
+  let target: { ordinal: number; forward: boolean; total: number; tries: number } | undefined;
   /** The request whose results count; undefined while a search is on its way. */
   let request: number | undefined;
   /** Each search, so a result that arrives before its request id is not lost. */
@@ -136,9 +142,10 @@ export function createFindController(
     api.state(state);
   }
 
-  function search(newSession: boolean, forward: boolean) {
+  function search(newSession: boolean, forward: boolean, correcting = false) {
     const text = query.text;
     if (!text) return;
+    if (!correcting) target = undefined;
     store.step();
     const mine = ++searches;
     request = undefined;
@@ -157,6 +164,15 @@ export function createFindController(
   }
 
   function take(found: FindResult) {
+    if (target && found.finalUpdate) {
+      const { ordinal, forward, total, tries } = target;
+      if (found.matches === total && found.activeMatchOrdinal !== ordinal && tries < total) {
+        target.tries++;
+        search(false, forward, true);
+        return;
+      }
+      target = undefined;
+    } else if (target) return;
     result = { active: found.activeMatchOrdinal, total: found.matches, final: found.finalUpdate };
     publish();
   }
@@ -189,6 +205,7 @@ export function createFindController(
     searches++;
     request = undefined;
     result = undefined;
+    target = undefined;
     early.clear();
     store.set(undefined);
     api.stop();
@@ -201,7 +218,11 @@ export function createFindController(
       apply();
       return;
     }
+    // From the match the bar shows; a step already on its way moves on from where it goes.
+    const from = target?.ordinal ?? result?.active ?? 0;
+    const total = target?.total ?? result?.total ?? 0;
     search(false, forward);
+    if (total > 1 && from > 0) target = { ordinal: forward ? (from % total) + 1 : ((from + total - 2) % total) + 1, forward, total, tries: 0 };
   }
 
   return {
@@ -247,6 +268,7 @@ export function createFindController(
       if (debounce !== undefined) return 'the query waits for typing to pause';
       if (waiting) return 'the search waits for the screen to mount matching text';
       if (request === undefined) return 'a search is on its way';
+      if (target) return `a step is on its way to match ${target.ordinal}`;
       if (!result?.final) return 'the search has no final result yet';
       return true;
     },

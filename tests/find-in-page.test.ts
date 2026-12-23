@@ -278,3 +278,42 @@ void test('Esc closes: the search stops, the query leaves the stream, and an emp
   assert.equal(h.stops(), 2);
   assert.equal(h.states.at(-1)?.label, '');
 });
+
+void test('A step that lands elsewhere, as Chromium does when the DOM under its match changed, steps on to the next match', async () => {
+  const h = harness();
+  h.controller.open();
+  h.controller.command({ type: 'query', text: 'x', matchCase: false });
+  h.time.advance(FIND_DEBOUNCE_MS);
+  h.searches[0].resolve(1);
+  await h.settle();
+  h.controller.result({ requestId: 1, activeMatchOrdinal: 2, matches: 3, finalUpdate: true });
+  assert.equal(h.states.at(-1)?.label, '2 of 3');
+  h.controller.command({ type: 'step', forward: true });
+  h.searches[1].resolve(2);
+  await h.settle();
+  // Chromium lost its place and started over at the top.
+  h.controller.result({ requestId: 2, activeMatchOrdinal: 1, matches: 3, finalUpdate: true });
+  assert.equal(h.states.at(-1)?.label, '2 of 3', 'The bar does not show the wrong match');
+  assert.notEqual(h.controller.settled(), true, 'Not settled while it steps on');
+  assert.equal(h.searches.length, 3);
+  assert.deepEqual(h.searches[2].options, { forward: true, newSession: false, matchCase: false });
+  h.searches[2].resolve(3);
+  await h.settle();
+  h.controller.result({ requestId: 3, activeMatchOrdinal: 2, matches: 3, finalUpdate: true });
+  h.searches[3].resolve(4);
+  await h.settle();
+  h.controller.result({ requestId: 4, activeMatchOrdinal: 3, matches: 3, finalUpdate: true });
+  assert.equal(h.states.at(-1)?.label, '3 of 3');
+  assert.equal(h.controller.settled(), true);
+  assert.equal(h.searches.length, 4);
+
+  // Backward from 1 wraps to the last; a total that changed is taken as it is.
+  h.controller.command({ type: 'step', forward: false });
+  h.controller.command({ type: 'step', forward: false });
+  h.searches[4].resolve(5);
+  h.searches[5].resolve(6);
+  await h.settle();
+  h.controller.result({ requestId: 6, activeMatchOrdinal: 1, matches: 5, finalUpdate: true });
+  assert.equal(h.states.at(-1)?.label, '1 of 5');
+  assert.equal(h.searches.length, 6);
+});
