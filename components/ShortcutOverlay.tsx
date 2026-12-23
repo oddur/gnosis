@@ -63,7 +63,7 @@ const shortcutGroups = (): ShortcutGroup[] => [
       { keys: isMac() ? '⌘ K' : 'Ctrl K', label: 'Open command palette' },
       { keys: isMac() ? '⌘ ,' : 'Ctrl ,', label: 'Open Settings' },
       { keys: isMac() ? '⌘ F' : 'Ctrl F', label: 'Find on this screen' },
-      { keys: isMac() ? '⌘ G  ⇧ ⌘ G' : 'Enter  Shift Enter', label: 'Next / previous match, while Find is open' },
+      { keys: isMac() ? '⌘ G  ⌘ ⇧ G' : 'Enter  Shift Enter', label: 'Next / previous match, while Find is open' },
       { keys: '?', label: 'Show this cheatsheet' },
       { keys: 'Esc', label: 'Dismiss dialog or overlay' },
     ],

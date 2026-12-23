@@ -354,6 +354,12 @@
       "label": "Triage bar: on to the next open step",
       "source": "components/TriageBar.tsx",
       "evidence": "']': () => go('next'),"
+    },
+    {
+      "keys": "⇧ Enter",
+      "label": "In the find bar: go to the previous match",
+      "source": "lib/find-in-page.ts",
+      "evidence": "if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.altKey) return event.shiftKey ? 'previous' : 'next';"
     }
   ]
 }
