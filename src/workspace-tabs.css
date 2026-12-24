@@ -60,7 +60,7 @@
   height: 18px;
   margin-inline: 5px;
   flex: none;
-  background: var(--primary);
+  background: var(--strong);
   mask: url(../icon/brand/mark.svg) center/contain no-repeat;
 }
 @media (max-width: 900px) {

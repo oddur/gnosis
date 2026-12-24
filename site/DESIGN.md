@@ -275,7 +275,7 @@ Use neutral fills and fine borders to separate sections. Each open PR uses a ful
 
 Corners stay gently rounded. Primary buttons, source panes, and command containers use the default radius. Assembly and screenshot containers use the larger container radius. PR rows use the layer radius, while playback and enlargement controls use the control radius.
 
-Mobile assembly corners use the mobile radius. Mobile screenshots use the layer radius. The header and footer use the outlined Brackets logo from `/gnosis.svg`. Inline SVG icons use rounded strokes with width 1.7 and a default size of 20px.
+Mobile assembly corners use the mobile radius. Mobile screenshots use the layer radius. The header and footer use the outlined Brackets logo in ink (`/gnosis.svg`) or chalk (`/gnosis-dark.svg`) to match the selected theme. Inline SVG icons use rounded strokes with width 1.7 and a default size of 20px.
 
 ## Components
 
