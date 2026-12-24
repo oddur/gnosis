@@ -5,7 +5,7 @@
   <img src="logos/light/gnosis-horizontal-light.svg" alt="Gnosis" width="290">
 </picture>
 
-The eye is a pair of opposing brackets around a circular pupil. The lettering is outlined, so the artwork needs no fonts. The colors come from the app's primary and foreground tokens in [src/tokens.css](../src/tokens.css).
+The eye is a pair of opposing brackets around a circular pupil. The lettering is outlined, so the artwork needs no fonts. The mark uses Ink's neutral foregrounds from [src/tokens.css](../src/tokens.css). Blue remains available for interactive controls.
 
 ## Pick an asset
 
@@ -15,13 +15,13 @@ The eye is a pair of opposing brackets around a circular pupil. The lettering is
 | Design, slides and print | [Logos](logos/) in four arrangements and four colors, each as SVG, transparent PNG, PDF and EPS                                                               |
 | Social                   | [Avatars and link preview](social/)                                                                                                                           |
 | macOS                    | [Icon Composer artwork](macos/Gnosis.icon/), [ICNS](macos/AppIcon.icns), [iconset](macos/Gnosis.iconset/), [menu bar templates with and without a dot](tray/) |
-| Windows                  | [Multi-size ICO](windows/Gnosis.ico) for the application and installer, [MSIX tiles](windows/MSIX/) for a blue background                                     |
+| Windows                  | [Multi-size ICO](windows/Gnosis.ico) for the application and installer, [MSIX tiles](windows/MSIX/) for a graphite background                                 |
 | Linux                    | [Launcher](linux/gnosis.png) and [hicolor sizes](linux/hicolor/)                                                                                              |
 | iOS and iPadOS           | [AppIcon.appiconset](ios/AppIcon.appiconset/) for an Xcode asset catalog                                                                                      |
 | Android                  | [Adaptive, monochrome and legacy launcher resources](android/res/) and [store art](android/play_store_512.png)                                                |
 | Browser                  | [Favicon, Apple touch and maskable icons](web/) with [head tags](web/README.txt), [extension icons](extensions/)                                              |
 
-Use **light** on pale backgrounds and **dark** on dark surfaces. The mark is `#284EAF` in light mode and `#A6BFFF` in dark mode. Use white or black for one-color applications. Keep the mark's proportions and leave at least one pupil radius of clear space around it in compositions. For small icons, use the platform artwork with its own inset.
+Use **light** on pale backgrounds and **dark** on dark surfaces. The mark and lettering are ink (`#131316`) in light mode and chalk (`#F6F6F7`) in dark mode. Launcher icons use a white eye on graphite (`#222225`). The dark macOS appearance uses chalk on ink. Use white or black for one-color applications. Keep the mark's proportions and leave at least one pupil radius of clear space around it in compositions. For small icons, use the platform artwork with its own inset.
 
 ## Motion
 
@@ -39,7 +39,7 @@ Git LFS stores the nine MOVs and the two native Mac preview PNGs. If you have po
 
 ## Regenerate
 
-Edit the [mark](brand/mark.svg) and [outlined lettering](brand/wordmark.svg). The motion script uses the circle as the pupil and one path per letter. Icon Composer appearance settings live in [icon.json](macos/Gnosis.icon/icon.json).
+Edit the [mark](brand/mark.svg) and [outlined lettering](brand/wordmark.svg). The motion script uses the circle as the pupil and one path per letter. The palette lives in [art.mjs](scripts/art.mjs). Keep the SVG masters, [Icon Composer appearances](macos/Gnosis.icon/icon.json) and [reel backgrounds](scripts/preview.sh) in sync with it.
 
 Run these commands from the repository root. Generation uses Node and librsvg's `rsvg-convert`. The checked-in files work without regenerating them.
 

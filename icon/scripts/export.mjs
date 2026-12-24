@@ -1,7 +1,7 @@
 // Assemble the portable artwork and platform files outside the app bundle.
 import { cpSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { blue, navy, letters, lockup, place, render, save, svg, symbol, themes } from './art.mjs';
+import { graphite, ink, letters, lockup, place, render, save, svg, symbol, themes } from './art.mjs';
 
 const art = 'icon/logos';
 const icons = 'icon';
@@ -27,7 +27,7 @@ for (const size of [16, 22, 24, 32, 48, 64, 96, 128, 256, 512]) {
 }
 cpSync('icon/linux/gnosis.svg', join(icons, 'linux/hicolor/scalable/apps/gnosis.svg'));
 for (const theme of ['light', 'dark']) {
-  const backdrop = theme === 'light' ? blue : navy;
+  const backdrop = theme === 'light' ? graphite : ink;
   const face = theme === 'light' ? '#fff' : themes.dark[0];
   const avatar = svg(100, 100, `<rect width="100" height="100" fill="${backdrop}"/>` + symbol(50, 50, 73, face));
   save(join(icons, 'social/avatar-' + theme + '.png'), render(avatar, 1024));

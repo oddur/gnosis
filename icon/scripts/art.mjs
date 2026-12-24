@@ -2,12 +2,11 @@
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
-export const blue = '#284eaf',
-  ice = '#a6bfff',
-  ink = '#242a35',
-  chalk = '#e3e7ef',
-  navy = '#15244a';
-export const themes = { light: [blue, ink], dark: [ice, chalk], white: ['#fff', '#fff'], black: ['#000', '#000'] };
+// Ink's strong foregrounds and dark card surface. The mark stays neutral in both themes.
+export const ink = '#131316',
+  chalk = '#f6f6f7',
+  graphite = '#222225';
+export const themes = { light: [ink, ink], dark: [chalk, chalk], white: ['#fff', '#fff'], black: ['#000', '#000'] };
 function contents(name) {
   return readFileSync(new URL(`../brand/${name}.svg`, import.meta.url), 'utf8')
     .trim()

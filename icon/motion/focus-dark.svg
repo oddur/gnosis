@@ -21,6 +21,6 @@
 }
 .gnosis-focus-dark-blink{transform-origin:0 0;animation:gnosis-focus-dark-blink 3.2s cubic-bezier(.333333,0,.666667,1) infinite both}
 }</style>
-<g fill="#a6bfff" transform="translate(100 100) scale(1)"><g class="gnosis-focus-dark-blink"><path d="M-80 0L-39 -41Q-16 -64 29 -48L-7 -39Q-17 -36.5 -25 -28.5L-53.5 0L-25 28.5L-40 40Z"/>
+<g fill="#f6f6f7" transform="translate(100 100) scale(1)"><g class="gnosis-focus-dark-blink"><path d="M-80 0L-39 -41Q-16 -64 29 -48L-7 -39Q-17 -36.5 -25 -28.5L-53.5 0L-25 28.5L-40 40Z"/>
   <path transform="rotate(180)" d="M-80 0L-39 -41Q-16 -64 29 -48L-7 -39Q-17 -36.5 -25 -28.5L-53.5 0L-25 28.5L-40 40Z"/><g class="gnosis-focus-dark-gaze"><circle r="26"/></g></g></g>
 </svg>

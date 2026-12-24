@@ -14,6 +14,7 @@ const {
   description = 'Gnosis is a free, open-source desktop app for GitHub code review on macOS, Windows and Linux. It shows the PRs that need you, explains each change with your own Claude Code or Codex, and shares explanations as encrypted links.',
 } = Astro.props;
 const canonical = new URL(Astro.url.pathname, 'https://gnosis.to');
+const ogImage = 'https://gnosis.to/og-card.png?v=ink';
 const ogImageAlt =
   'Gnosis: open-source desktop app for GitHub code review. Beside the title, the Brief of a PR explanation in the app.';
 ---
@@ -40,7 +41,7 @@ const ogImageAlt =
     <meta property="og:type" content="website" />
     <meta property="og:url" content={canonical} />
     <meta property="og:site_name" content="Gnosis" />
-    <meta property="og:image" content="https://gnosis.to/og-card.png" />
+    <meta property="og:image" content={ogImage} />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -55,11 +56,11 @@ const ogImageAlt =
       </>
     )}
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:image" content="https://gnosis.to/og-card.png" />
+    <meta name="twitter:image" content={ogImage} />
     <meta name="twitter:image:alt" content={ogImageAlt} />
-    <link rel="icon" href="/favicon.ico?v=brackets" sizes="16x16 32x32 48x48" />
-    <link rel="icon" href="/favicon.svg?v=brackets" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" href="/favicon.ico?v=ink" sizes="16x16 32x32 48x48" />
+    <link rel="icon" href="/favicon.svg?v=ink" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=ink" />
     <link rel="manifest" href="/site.webmanifest" />
     <link rel="preload" as="font" href="/fonts/onest-latin.woff2" type="font/woff2" crossorigin />
     <title>{title}</title>

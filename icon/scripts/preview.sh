@@ -2,10 +2,10 @@
 set -e
 cd icon/motion
 ffmpeg -v error -y -i prores/intro-light.mov -i prores/focus-white.mov -i prores/assemble-dark.mov -i prores/intro-dark.mov -filter_complex '
-color=c=0xfcfcfd:s=1920x1080:r=30:d=2.4,format=rgb24[bg1];
-color=c=0x284eaf:s=1920x1080:r=30:d=3.2,format=rgb24[bg2];
-color=c=0x171a20:s=1920x1080:r=30:d=1.6,format=rgb24[bg3];
-color=c=0x171a20:s=1920x1080:r=30:d=2.4,format=rgb24[bg4];
+color=c=0xfdfdfd:s=1920x1080:r=30:d=2.4,format=rgb24[bg1];
+color=c=0x222225:s=1920x1080:r=30:d=3.2,format=rgb24[bg2];
+color=c=0x131316:s=1920x1080:r=30:d=1.6,format=rgb24[bg3];
+color=c=0x131316:s=1920x1080:r=30:d=2.4,format=rgb24[bg4];
 [0:v]scale=1280:400,format=rgba[l];
 [1:v]scale=560:560,format=rgba[f];
 [2:v]scale=560:560,format=rgba[m];

@@ -84,7 +84,7 @@
   content: '';
   width: 26px;
   height: 20px;
-  background: var(--accent-foreground);
+  background: currentColor;
   mask: url('../icon/brand/mark.svg') center / contain no-repeat;
 }
 .snapshot-topics-toggle { padding: 6px 9px; border-radius: var(--radius-control); }

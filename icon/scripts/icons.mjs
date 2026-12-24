@@ -3,17 +3,17 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { blue, ink, brackets, pupil, lockup, place, render, save, svg, symbol } from './art.mjs';
+import { graphite, themes, brackets, pupil, lockup, place, render, save, svg, symbol } from './art.mjs';
 
 const rect = (color, radius = 0) => `<rect width="100" height="100" rx="${radius}" fill="${color}"/>`;
-const tile = (radius = 0, width = 74) => svg(100, 100, rect(blue, radius) + symbol(50, 50, width, 'white'));
+const tile = (radius = 0, width = 74) => svg(100, 100, rect(graphite, radius) + symbol(50, 50, width, 'white'));
 const png = (file, art, size) => save(file, render(art, size));
 const app = tile(23);
 const full = tile();
 const launcher = svg(
   100,
   100,
-  `<g transform="translate(5 5) scale(.9)">${rect(blue, 18)}${symbol(50, 50, 74, 'white')}</g>`
+  `<g transform="translate(5 5) scale(.9)">${rect(graphite, 18)}${symbol(50, 50, 74, 'white')}</g>`
 );
 
 // ICO directory entries use 0 for 256px. The Windows shell accepts PNG frames with alpha.
@@ -43,7 +43,8 @@ const web = new Map([
   ['favicon.ico', ico([16, 32, 48])],
   ['favicon.svg', tile(22, 81)],
   ['apple-touch-icon.png', render(full, 180)],
-  ['gnosis.svg', lockup(blue, ink)],
+  ['gnosis.svg', lockup(...themes.light)],
+  ['gnosis-dark.svg', lockup(...themes.dark)],
 ]);
 // Keep private and offline documents self-contained, including their tab icon.
 const favicon = Buffer.from(web.get('favicon.svg')).toString('base64');
@@ -104,7 +105,7 @@ png('icon/android/play_store_512.png', full, 512);
 // Adaptive layers are 108dp. The 56dp-wide artwork fits in the central 66dp safe circle.
 const layers = {
   ic_launcher: [48, app],
-  ic_launcher_background: [108, svg(108, 108, '<rect width="108" height="108" fill="' + blue + '"/>')],
+  ic_launcher_background: [108, svg(108, 108, '<rect width="108" height="108" fill="' + graphite + '"/>')],
   ic_launcher_foreground: [108, svg(108, 108, symbol(54, 54, 56, 'white'))],
   ic_launcher_monochrome: [108, svg(108, 108, symbol(54, 54, 56, 'black'))],
 };
