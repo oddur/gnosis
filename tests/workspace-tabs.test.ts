@@ -115,9 +115,10 @@ void test('tab shortcuts leave editing, IME, native quit and modified combinatio
   assert.equal(workspaceShortcut(k('t', { altKey: true })), undefined);
 });
 void test('native tab accelerators suppress Close Window and forward exactly once', () => {
-  const contents = new EventEmitter() as EventEmitter & { send: (channel: string, action: unknown) => void };
+  const contents = new EventEmitter() as EventEmitter & { send: (channel: string, action: unknown) => void; isDestroyed: () => boolean };
   const actions: unknown[] = [];
   contents.send = (channel, action) => actions.push([channel, action]);
+  contents.isDestroyed = () => false;
   attachWorkspaceShortcuts({ webContents: contents } as unknown as BrowserWindow);
   let prevented = 0;
   const event = { preventDefault: () => prevented++ };

@@ -59,7 +59,12 @@ export interface FindPageApi {
   state: (state: FindBarState) => void;
   onCommand: (callback: (command: FindCommand) => void) => () => void;
   onResult: (callback: (result: FindResult) => void) => () => void;
+  /** A find key main took from the page, from any of its frames (src/find-bar.ts). */
+  onKey: (callback: (action: FindKeyAction) => void) => () => void;
 }
+
+/** What a find key in the page does (`findShortcut`). */
+export type FindKeyAction = 'open' | 'next' | 'previous';
 
 /** The bar's side of the IPC (src/find-bar-preload.ts). */
 export interface FindBarApi {
@@ -87,7 +92,7 @@ function primary(event: Keys, mac: boolean) {
  * ⇧⌘G keeps its own meaning (regenerate the explanation). In a worktree terminal on Windows and Linux, Ctrl+F is the
  * shell's (forward one character), so the terminal keeps it there.
  */
-export function findShortcut(event: Keys, context: { mac: boolean; open: boolean; inTerminal: boolean }): 'open' | 'next' | 'previous' | undefined {
+export function findShortcut(event: Keys, context: { mac: boolean; open: boolean; inTerminal: boolean }): FindKeyAction | undefined {
   if (event.isComposing || !primary(event, context.mac)) return undefined;
   const key = event.key.toLowerCase();
   if (key === 'f' && !event.shiftKey) return !context.mac && context.inTerminal ? undefined : 'open';
@@ -124,7 +129,7 @@ export interface FindStreamFile {
     /** Absent when the patch is loaded only as the file opens (a large PR). */
     patch?: string;
   };
-  /** Viewed files show folded: only their header, with the path. */
+  /** Viewed files show folded (only their header, with the path) unless the reader opened one. */
   viewed: boolean;
 }
 
@@ -136,8 +141,10 @@ export interface FindStreamPlan {
   content: number[];
   /** Files that match but are not mounted: past the budget. */
   more: number;
-  /** Unviewed files whose patch is not loaded: their lines cannot be searched, only their path. */
+  /** Files whose patch is not loaded and that do not show open: their lines cannot be searched, only their path. */
   unsearched: number;
+  /** Viewed files that match in their lines but show folded, so their lines are not searched. */
+  foldedViewed: number;
 }
 
 /** At most this many files mount for a query beyond the ones in view, */
@@ -145,28 +152,40 @@ export const FIND_MAX_FILES = 40;
 /** and at most this many patch lines among them: each line is DOM, and a mounted file draws all its lines. */
 export const FIND_MAX_LINES = 6000;
 
-const lowered = new WeakMap<object, { patch: string; lines: number; lower: string }>();
+/**
+ * Text as Chromium's find compares it with Match case off: accents and other combining marks ignored ("cafe" finds
+ * "café"), and case folded. With Match case on, Chromium compares the text as it is.
+ */
+export function findFold(text: string): string {
+  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+}
+
+/** Whether `text` has the query in it, the way Chromium's find matches. `folded`: `findFold(text)`, when kept. */
+export function findMatches(text: string | undefined, query: FindQuery, folded?: string): boolean {
+  if (!text || !query.text) return false;
+  return query.matchCase ? text.includes(query.text) : (folded ?? findFold(text)).includes(findFold(query.text));
+}
+
+const foldedPatches = new WeakMap<object, { patch: string; lines: number; folded: string }>();
 
 function patchOf({ file }: FindStreamFile) {
   if (!file.patch) return undefined;
-  const cached = lowered.get(file);
+  const cached = foldedPatches.get(file);
   if (cached && cached.patch === file.patch) return cached;
   let lines = 1;
   for (let i = file.patch.indexOf('\n'); i >= 0; i = file.patch.indexOf('\n', i + 1)) lines++;
-  const entry = { patch: file.patch, lines, lower: file.patch.toLowerCase() };
-  lowered.set(file, entry);
+  const entry = { patch: file.patch, lines, folded: findFold(file.patch) };
+  foldedPatches.set(file, entry);
   return entry;
-}
-
-function contains(text: string | undefined, query: FindQuery, lower?: string) {
-  if (!text) return false;
-  return query.matchCase ? text.includes(query.text) : (lower ?? text.toLowerCase()).includes(query.text.toLowerCase());
 }
 
 /**
  * Which files of the stream to mount so Chromium's find reaches their matches. A file matches by its path, or by its
- * patch when it shows its lines (unviewed). The raw patch is searched: a line's text is in it as shown, so a file that
- * shows a match is never left out; one whose match spans a +/- prefix mounts for nothing, which costs only time.
+ * patch. The raw patch is searched: a line's text is in it as shown, so a file that shows a match is never left out;
+ * one whose match spans a +/- prefix mounts for nothing, which costs only time.
+ * A viewed file shows folded unless the reader opened it (`open`: mounted viewed files that show open). An open one
+ * is searched like any other; a folded one that matches in its lines is counted (`foldedViewed`), and mounts only if
+ * its path matches, as its lines would not show.
  * Files are taken from `start` (the file in view) on, then from the top, until FIND_MAX_FILES or FIND_MAX_LINES.
  * `mounted`: the files mounted now, which load their own lines.
  */
@@ -175,20 +194,24 @@ export function streamFindPlan(
   query: FindQuery,
   start = 0,
   mounted: ReadonlySet<number> = new Set(),
-  budget = { files: FIND_MAX_FILES, lines: FIND_MAX_LINES }
+  budget = { files: FIND_MAX_FILES, lines: FIND_MAX_LINES },
+  open: ReadonlySet<number> = new Set()
 ): FindStreamPlan {
-  const plan: FindStreamPlan = { mount: [], content: [], more: 0, unsearched: 0 };
+  const plan: FindStreamPlan = { mount: [], content: [], more: 0, unsearched: 0, foldedViewed: 0 };
   if (!query.text) return plan;
   let lines = 0;
   const from = Math.min(Math.max(0, start), Math.max(0, files.length - 1));
   for (let step = 0; step < files.length; step++) {
     const index = (from + step) % files.length;
     const file = files[index];
-    const patch = file.viewed ? undefined : patchOf(file);
-    const inContent = !!patch && contains(patch.patch, query, patch.lower);
-    const inPath = contains(file.file.path, query) || contains(file.file.previousPath, query);
-    // A mounted file loads its lines as it shows.
-    if (!file.viewed && !file.file.patch && !mounted.has(index)) plan.unsearched++;
+    const shows = !file.viewed || open.has(index);
+    const patch = patchOf(file);
+    const inPatch = !!patch && findMatches(patch.patch, query, query.matchCase ? undefined : patch.folded);
+    const inContent = inPatch && shows;
+    if (inPatch && !shows) plan.foldedViewed++;
+    const inPath = findMatches(file.file.path, query) || findMatches(file.file.previousPath, query);
+    // A mounted file that shows open loads its lines as it shows.
+    if (!file.file.patch && !(mounted.has(index) && shows)) plan.unsearched++;
     if (!inContent && !inPath) continue;
     const cost = inContent ? patch.lines : 1;
     if (plan.mount.length && (plan.mount.length >= budget.files || lines + cost > budget.lines)) {
@@ -204,12 +227,19 @@ export function streamFindPlan(
   return plan;
 }
 
-/** The notes for what a stream's plan left out. `folded`: files that match in their lines but show folded. */
-export function streamFindNotes(plan: FindStreamPlan, folded: number): string[] {
+/**
+ * The notes for what a stream's plan left out. `folded`: mounted files that match in their lines but show folded (Collapse
+ * test files, or a viewed file folded again); the plan's folded viewed files are added to it. `hidden`: mounted files
+ * that show open but whose match is only in a collapsed part (quiet changes, tag folds, unchanged since your review).
+ */
+export function streamFindNotes(plan: FindStreamPlan, folded: number, hidden = 0): string[] {
   const notes: string[] = [];
   const count = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+  const allFolded = folded + plan.foldedViewed;
   if (plan.more) notes.push(`${count(plan.more, 'more file in Changes matches', 'more files in Changes match')}. Type more to narrow the search.`);
-  if (folded) notes.push(`${count(folded, 'matching file in Changes is folded. Expand it', 'matching files in Changes are folded. Expand them')} to search the lines.`);
+  if (allFolded) notes.push(`${count(allFolded, 'matching file in Changes is folded. Expand it', 'matching files in Changes are folded. Expand them')} to search the lines.`);
+  if (hidden)
+    notes.push(`${count(hidden, 'file in Changes matches only in a collapsed section. Expand it', 'files in Changes match only in collapsed sections. Expand them')} to search the lines.`);
   if (plan.unsearched) notes.push(`${count(plan.unsearched, 'file in Changes is not loaded. Only its name is', 'files in Changes are not loaded. Only their names are')} searched.`);
   return notes;
 }

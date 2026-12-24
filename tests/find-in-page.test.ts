@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { EventEmitter } from 'node:events';
+import type { WebContents } from 'electron';
 import {
   findBarKey,
   findCountLabel,
+  findFold,
   findShortcut,
   parseFindCommand,
   parseFindState,
@@ -11,7 +14,16 @@ import {
   type FindBarState,
   type FindSearchOptions,
 } from '../lib/find-in-page';
-import { createFindController, createFindStore, FIND_DEBOUNCE_MS, FIND_READY_LIMIT_MS, type FindClock } from '../lib/find-controller';
+import {
+  createFindController,
+  createFindStore,
+  FIND_DEBOUNCE_MS,
+  FIND_LATE_LIMIT_MS,
+  FIND_PARTIAL_NOTE,
+  FIND_READY_LIMIT_MS,
+  type FindClock,
+} from '../lib/find-controller';
+import { forwardWorkspaceShortcuts } from '../src/window-workspace-navigation';
 
 const key = (key: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing: boolean }> = {}) => ({
   key,
@@ -70,7 +82,7 @@ void test('The count: n of N, "+" when matching text was left out, and nothing w
 const file = (path: string, patch?: string, viewed = false, previousPath?: string) => ({ file: { path, patch, previousPath }, viewed });
 const lines = (n: number, text = 'line') => Array.from({ length: n }, (_, i) => `+${text} ${i}`).join('\n');
 
-void test('Stream plan: files match by their lines or path, folded (viewed) files by their path only', () => {
+void test('Stream plan: files match by their lines or path; folded viewed files are counted, open ones searched', () => {
   const files = [
     file('src/a.ts', '@@ -1 +1 @@\n-old\n+const needle = 1;'),
     file('src/b.ts', '@@ -1 +1 @@\n+nothing here'),
@@ -82,8 +94,32 @@ void test('Stream plan: files match by their lines or path, folded (viewed) file
   assert.deepEqual(plan.mount, [0, 2, 4]);
   assert.deepEqual(plan.content, [0]);
   assert.equal(plan.more, 0);
+  assert.equal(plan.foldedViewed, 1, 'The viewed file matches in its lines, which show folded');
+  assert.deepEqual(streamFindNotes(plan, 0), ['1 matching file in Changes is folded. Expand it to search the lines.']);
+  // The reader opened the viewed file: its lines show, so it is searched like the others.
+  const open = streamFindPlan(files, { text: 'NEEDLE', matchCase: false }, 0, new Set([3]), undefined, new Set([3]));
+  assert.deepEqual(open.mount, [0, 2, 3, 4]);
+  assert.deepEqual(open.content, [0, 3]);
+  assert.equal(open.foldedViewed, 0);
   assert.deepEqual(streamFindPlan(files, { text: 'NEEDLE', matchCase: true }).mount, [], 'Match case');
   assert.deepEqual(streamFindPlan(files, { text: '', matchCase: false }).mount, []);
+});
+
+void test('Stream plan: text is matched as Chromium matches it, accents and case ignored unless Match case is on', () => {
+  const files = [file('src/menu.ts', '@@ -1 +1 @@\n+const name = "Café";'), file('src/other.ts', '+x')];
+  assert.deepEqual(streamFindPlan(files, { text: 'cafe', matchCase: false }).content, [0], '"cafe" finds "Café"');
+  assert.deepEqual(streamFindPlan(files, { text: 'CAFÉ', matchCase: false }).content, [0]);
+  assert.deepEqual(streamFindPlan(files, { text: 'cafe', matchCase: true }).content, [], 'Match case compares the text as it is');
+  assert.deepEqual(streamFindPlan(files, { text: 'Café', matchCase: true }).content, [0]);
+  // A decomposed é (e and a combining accent) folds the same as the composed one.
+  assert.equal(findFold('Cafe\u0301'), findFold('Café'));
+});
+
+void test('Stream notes: files whose match is only in a collapsed section are named', () => {
+  const plan = { mount: [0, 1], content: [0, 1], more: 0, unsearched: 0, foldedViewed: 0 };
+  assert.deepEqual(streamFindNotes(plan, 0, 1), ['1 file in Changes matches only in a collapsed section. Expand it to search the lines.']);
+  assert.deepEqual(streamFindNotes(plan, 0, 2), ['2 files in Changes match only in collapsed sections. Expand them to search the lines.']);
+  assert.deepEqual(streamFindNotes(plan, 0, 0), []);
 });
 
 void test('Stream plan: the budget starts at the file in view, wraps to the top, and counts what it leaves out', () => {
@@ -99,15 +135,34 @@ void test('Stream plan: the budget starts at the file in view, wraps to the top,
   assert.deepEqual(streamFindPlan(big, { text: 'hit', matchCase: false }, 0, new Set(), { files: 3, lines: 100 }).mount, [0], 'One file always mounts');
 });
 
-void test('Stream plan: unviewed files without a loaded patch are named as not searched, unless they are mounted', () => {
-  const files = [file('a.ts'), file('b.ts'), file('needle.ts'), file('c.ts', undefined, true)];
-  const plan = streamFindPlan(files, { text: 'needle', matchCase: false }, 0, new Set([1]));
+void test('Stream plan: files without a loaded patch are named as not searched, unless they are mounted and open', () => {
+  const files = [file('a.ts'), file('b.ts'), file('needle.ts'), file('c.ts', undefined, true), file('d.ts', undefined, true)];
+  const plan = streamFindPlan(files, { text: 'needle', matchCase: false }, 0, new Set([1, 3, 4]), undefined, new Set([4]));
   assert.deepEqual(plan.mount, [2], 'Its path still matches');
-  assert.equal(plan.unsearched, 2, 'a.ts and needle.ts; b.ts is mounted, c.ts is folded');
-  assert.deepEqual(streamFindNotes(plan, 0), ['2 files in Changes are not loaded. Only their names are searched.']);
-  assert.deepEqual(streamFindNotes({ mount: [], content: [], more: 1, unsearched: 0 }, 1), [
+  assert.equal(plan.unsearched, 3, 'a.ts, needle.ts and c.ts (viewed, folded); b.ts is mounted, d.ts is mounted and open');
+  assert.deepEqual(streamFindNotes(plan, 0), ['3 files in Changes are not loaded. Only their names are searched.']);
+  assert.deepEqual(streamFindNotes({ mount: [], content: [], more: 1, unsearched: 0, foldedViewed: 1 }, 1), [
     '1 more file in Changes matches. Type more to narrow the search.',
-    '1 matching file in Changes is folded. Expand it to search the lines.',
+    '2 matching files in Changes are folded. Expand them to search the lines.',
+  ]);
+});
+
+void test('⌘W, ⌘T and ⌘1–9 in the find bar go to the page’s tabs, and the menu does not get them', () => {
+  const bar = new EventEmitter();
+  const sent: unknown[] = [];
+  const page = { isDestroyed: () => false, send: (channel: string, action: unknown) => sent.push([channel, action]) };
+  forwardWorkspaceShortcuts(bar as unknown as WebContents, page as unknown as WebContents);
+  let prevented = 0;
+  const event = { preventDefault: () => prevented++ };
+  const input = { type: 'keyDown', key: 'w', meta: true, control: false, alt: false, shift: false, isComposing: false, isAutoRepeat: false };
+  bar.emit('before-input-event', event, input);
+  bar.emit('before-input-event', event, { ...input, key: '3' });
+  bar.emit('before-input-event', event, { ...input, key: 'a' });
+  bar.emit('before-input-event', event, { ...input, type: 'keyUp' });
+  assert.equal(prevented, 2);
+  assert.deepEqual(sent, [
+    ['workspace-shortcut', 'close'],
+    ['workspace-shortcut', 3],
   ]);
 });
 
@@ -258,6 +313,81 @@ void test('The search waits for the stream to mount its matching files, up to a 
   assert.equal(h.searches.length, 1);
   h.time.advance(FIND_READY_LIMIT_MS);
   assert.equal(h.searches.length, 2, 'Past the limit it searches what is there');
+});
+
+void test('A query typed while an older one waits for the stream is searched with its own plan', async () => {
+  const h = harness();
+  // The stream is ready once it has planned and mounted for the query in effect.
+  let planned: string | undefined;
+  h.store.register({ ready: () => planned === h.store.get()?.text, notes: () => [] });
+  h.controller.open();
+  h.controller.command({ type: 'query', text: 'foo', matchCase: false });
+  h.time.advance(FIND_DEBOUNCE_MS);
+  assert.equal(h.store.get()?.text, 'foo');
+  assert.match(String(h.controller.settled()), /mount/, 'foo waits for the stream');
+  // "bar" is typed while foo waits; then foo's files mount.
+  h.controller.command({ type: 'query', text: 'bar', matchCase: false });
+  planned = 'foo';
+  h.time.frame();
+  h.time.advance(FIND_READY_LIMIT_MS);
+  assert.equal(h.searches.length, 0, "foo's wait ended with it: nothing searched bar with foo's plan");
+  h.time.advance(FIND_DEBOUNCE_MS);
+  assert.equal(h.store.get()?.text, 'bar', 'bar is in effect, so the stream plans for it');
+  h.time.frame();
+  assert.equal(h.searches.length, 0, "bar waits for its own plan");
+  planned = 'bar';
+  h.time.frame();
+  assert.deepEqual(
+    h.searches.map((search) => search.text),
+    ['bar']
+  );
+  h.searches[0].resolve(1);
+  await h.settle();
+  h.controller.result({ requestId: 1, activeMatchOrdinal: 1, matches: 2, finalUpdate: true });
+  assert.equal(h.states.at(-1)?.label, '1 of 2');
+  assert.equal(h.controller.settled(), true);
+});
+
+void test('A search the time limit ran before the stream was ready shows "+" and a note, and runs again once it is', async () => {
+  const h = harness();
+  let ready = false;
+  h.store.register({ ready: () => ready, notes: () => [] });
+  h.controller.open();
+  h.controller.command({ type: 'query', text: 'x', matchCase: false });
+  h.time.advance(FIND_DEBOUNCE_MS);
+  h.time.advance(FIND_READY_LIMIT_MS);
+  assert.equal(h.searches.length, 1, 'Past the limit it searches what is there');
+  h.searches[0].resolve(1);
+  await h.settle();
+  h.controller.result({ requestId: 1, activeMatchOrdinal: 1, matches: 2, finalUpdate: true });
+  assert.deepEqual(h.states.at(-1), { label: '1 of 2+', notes: [FIND_PARTIAL_NOTE], dark: false });
+  assert.match(String(h.controller.settled()), /runs again/);
+  h.time.frame();
+  assert.equal(h.searches.length, 1, 'Not ready yet');
+  ready = true;
+  h.time.frame();
+  assert.equal(h.searches.length, 2, 'Searched again once the stream was ready');
+  assert.deepEqual(h.searches[1].options, { forward: true, newSession: true, matchCase: false });
+  h.searches[1].resolve(2);
+  await h.settle();
+  h.controller.result({ requestId: 2, activeMatchOrdinal: 1, matches: 5, finalUpdate: true });
+  assert.deepEqual(h.states.at(-1), { label: '1 of 5', notes: [], dark: false });
+  assert.equal(h.controller.settled(), true);
+
+  // A stream that never gets ready: it stops watching after a while, and the count keeps its "+" and note.
+  ready = false;
+  h.controller.command({ type: 'query', text: 'xy', matchCase: false });
+  h.time.advance(FIND_DEBOUNCE_MS);
+  h.time.advance(FIND_READY_LIMIT_MS);
+  h.searches[2].resolve(3);
+  await h.settle();
+  h.controller.result({ requestId: 3, activeMatchOrdinal: 0, matches: 0, finalUpdate: true });
+  assert.deepEqual(h.states.at(-1), { label: 'No matches', notes: [FIND_PARTIAL_NOTE], dark: false }, 'Never "No matches" without a note');
+  h.time.advance(FIND_LATE_LIMIT_MS);
+  h.time.frame();
+  assert.equal(h.searches.length, 3);
+  assert.equal(h.controller.settled(), true);
+  assert.deepEqual(h.states.at(-1)?.notes, [FIND_PARTIAL_NOTE]);
 });
 
 void test('Esc closes: the search stops, the query leaves the stream, and an empty field clears', () => {

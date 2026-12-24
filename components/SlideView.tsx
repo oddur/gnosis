@@ -1088,6 +1088,7 @@ function SlideViewContent({
               variant="outline"
               size="sm"
               onClick={onExplore}
+              data-explore-explainer={slide.explainer ? 'open' : 'create'}
               title={
                 slide.explainer
                   ? 'Open the saved interactive explanation without generating it again'

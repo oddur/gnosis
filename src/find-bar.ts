@@ -10,14 +10,18 @@
  * channels come from an app window's page, the bar's from that window's bar, and payloads are checked before they pass.
  */
 import { ipcMain, WebContentsView, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron';
-import { FIND_MAX_LENGTH, parseFindCommand, parseFindState, type FindBarState, type FindCommand, type FindResult } from '../lib/find-in-page';
+import { FIND_MAX_LENGTH, findShortcut, parseFindCommand, parseFindState, type FindBarState, type FindCommand, type FindKeyAction, type FindResult } from '../lib/find-in-page';
+import { terminalHasFocus } from './terminal-zoom';
 import { TITLEBAR_HEIGHT } from './window-chrome';
+import { forwardWorkspaceShortcuts } from './window-workspace-navigation';
 
 export interface FindBarDeps {
   preload: string;
   /** Loads the bar's page: the dev server or the packaged file. */
   load: (view: WebContentsView) => Promise<void>;
   devTools: boolean;
+  /** ⌘ (macOS) or Ctrl (elsewhere) is the find keys' modifier. Defaults to this platform's. */
+  mac?: boolean;
 }
 
 const WIDTH = 392;
@@ -72,6 +76,8 @@ function create(bar: FindBar) {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', (event) => event.preventDefault());
   contents.on('will-attach-webview', (event) => event.preventDefault());
+  // ⌘W, ⌘T and ⌘1–9 with the field focused act on the tabs, as they do in the page; ⌘W would otherwise close the window.
+  forwardWorkspaceShortcuts(contents, bar.page);
   byBar.set(contents.id, bar);
   bar.window.contentView.addChildView(view);
   bar.view = view;
@@ -160,6 +166,19 @@ export function attachFindBar(window: BrowserWindow, deps: FindBarDeps) {
   const id = page.id;
   byPage.set(id, bar);
   register();
+  // The find keys, from any frame of the page: an interactive explanation's iframe has focus of its own, and its keys
+  // never reach the app's listeners. Taken here, the page does not see the key, so its own listener does not run too.
+  const mac = deps.mac ?? process.platform === 'darwin';
+  page.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const action = findShortcut(
+      { key: input.key, metaKey: input.meta, ctrlKey: input.control, altKey: input.alt, shiftKey: input.shift, isComposing: input.isComposing },
+      { mac, open: bar.visible, inTerminal: terminalHasFocus(id) }
+    );
+    if (!action) return;
+    event.preventDefault();
+    page.send('find:key', action satisfies FindKeyAction);
+  });
   page.on('found-in-page', (_event, result) => {
     page.send('find:result', {
       requestId: result.requestId,

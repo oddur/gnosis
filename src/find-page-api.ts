@@ -3,7 +3,7 @@
  * preload and the browser suite's fixture preload, so both speak the same channels.
  */
 import type { IpcRenderer, IpcRendererEvent } from 'electron';
-import type { FindBarState, FindCommand, FindPageApi, FindResult, FindSearchOptions } from '../lib/find-in-page';
+import type { FindBarState, FindCommand, FindKeyAction, FindPageApi, FindResult, FindSearchOptions } from '../lib/find-in-page';
 
 export function findPageApi(ipc: IpcRenderer): FindPageApi {
   const on =
@@ -23,5 +23,6 @@ export function findPageApi(ipc: IpcRenderer): FindPageApi {
     state: (state: FindBarState) => ipc.send('find:state', state),
     onCommand: on<FindCommand>('find:command'),
     onResult: on<FindResult>('find:result'),
+    onKey: on<FindKeyAction>('find:key'),
   };
 }

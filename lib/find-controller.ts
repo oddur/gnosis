@@ -66,6 +66,13 @@ export const findStore = createFindStore();
 export const FIND_DEBOUNCE_MS = 120;
 /** A search waits at most this long for the sources to mount their text, then searches what is there. */
 export const FIND_READY_LIMIT_MS = 1500;
+/**
+ * A search that ran at FIND_READY_LIMIT_MS before the sources were ready keeps watching for them this much longer,
+ * and searches again once they are. Its count says "+" until then.
+ */
+export const FIND_LATE_LIMIT_MS = 10_000;
+/** The note while the count may be low: the search ran before the screen had mounted all its matching text. */
+export const FIND_PARTIAL_NOTE = 'Matching text is still loading, so the count can be low. The search runs again when it has loaded.';
 
 export interface FindClock {
   now: () => number;
@@ -122,21 +129,38 @@ export function createFindController(
   const early = new Map<number, FindResult>();
   let debounce: unknown;
   let waiting: { frame?: unknown; limit?: unknown } | undefined;
+  /**
+   * The search ran at the time limit before the sources were ready: the count may be low. It watches for them a while
+   * longer (FIND_LATE_LIMIT_MS) and searches again once they are.
+   */
+  let late: { frame?: unknown; limit?: unknown; watching: boolean } | undefined;
 
-  function cancel() {
-    if (debounce !== undefined) clock.clearTimeout(debounce);
-    debounce = undefined;
+  function stopWaiting() {
     if (waiting?.frame !== undefined) clock.cancelFrame(waiting.frame);
     if (waiting?.limit !== undefined) clock.clearTimeout(waiting.limit);
     waiting = undefined;
+  }
+
+  function stopLate() {
+    if (late?.frame !== undefined) clock.cancelFrame(late.frame);
+    if (late?.limit !== undefined) clock.clearTimeout(late.limit);
+    late = undefined;
+  }
+
+  /** Nothing waits to run: no typing pause, no wait for the sources, no late search. */
+  function cancel() {
+    if (debounce !== undefined) clock.clearTimeout(debounce);
+    debounce = undefined;
+    stopWaiting();
+    stopLate();
   }
 
   function publish() {
     const sources = store.sources();
     const active = store.get();
     const state: FindBarState = {
-      label: findCountLabel(query.text, result, !!active && sources.some((source) => source.more?.())),
-      notes: active ? sources.flatMap((source) => source.notes()) : [],
+      label: findCountLabel(query.text, result, !!late || (!!active && sources.some((source) => source.more?.()))),
+      notes: active ? [...(late ? [FIND_PARTIAL_NOTE] : []), ...sources.flatMap((source) => source.notes())] : [],
       dark: options.dark(),
     };
     api.state(state);
@@ -177,27 +201,61 @@ export function createFindController(
     publish();
   }
 
-  /** Puts the query in effect, waits for the sources, then starts a new search. */
+  /**
+   * Puts the query in effect, waits for the sources, then starts a new search. Each wait belongs to its query: a newer
+   * query cancels it (`command`), so a search always runs with the text whose plan the sources mounted.
+   */
   function apply() {
     cancel();
     const version = store.set(query);
     if (version === undefined) return;
+    const text = query.text;
     const ready = () => store.sources().every((source) => source.ready?.() ?? true);
-    const go = () => {
-      cancel();
-      if (store.get()?.version !== version) return;
+    const current = () => store.get()?.version === version && query.text === text;
+    const go = (atLimit: boolean) => {
+      stopWaiting();
+      if (!current()) return;
       search(true, true);
+      // Searched what was there before the sources were ready: the count may be low, so search again once they are.
+      if (atLimit && !ready()) watchLate();
+    };
+    const watchLate = () => {
+      const recheck = () => {
+        if (!late?.watching) return;
+        late.frame = undefined;
+        if (!current()) {
+          stopLate();
+          return;
+        }
+        if (!ready()) {
+          late.frame = clock.frame(recheck);
+          return;
+        }
+        stopLate();
+        search(true, true);
+      };
+      late = {
+        watching: true,
+        frame: clock.frame(recheck),
+        // Past this, it stops watching; the count keeps its "+" and the note.
+        limit: clock.setTimeout(() => {
+          if (!late) return;
+          if (late.frame !== undefined) clock.cancelFrame(late.frame);
+          late = { watching: false };
+          publish();
+        }, FIND_LATE_LIMIT_MS),
+      };
     };
     if (ready()) {
-      go();
+      go(false);
       return;
     }
     const check = () => {
       if (!waiting) return;
-      if (ready()) go();
+      if (ready()) go(false);
       else waiting.frame = clock.frame(check);
     };
-    waiting = { frame: clock.frame(check), limit: clock.setTimeout(go, FIND_READY_LIMIT_MS) };
+    waiting = { frame: clock.frame(check), limit: clock.setTimeout(() => go(true), FIND_READY_LIMIT_MS) };
   }
 
   function clear() {
@@ -249,7 +307,8 @@ export function createFindController(
         publish();
         return;
       }
-      if (debounce !== undefined) clock.clearTimeout(debounce);
+      // A new query: the older one's wait for the sources, or its late search, ends with it.
+      cancel();
       debounce = clock.setTimeout(apply, FIND_DEBOUNCE_MS);
     },
     result(found) {
@@ -267,6 +326,7 @@ export function createFindController(
       if (!open || !query.text) return true;
       if (debounce !== undefined) return 'the query waits for typing to pause';
       if (waiting) return 'the search waits for the screen to mount matching text';
+      if (late?.watching) return 'the search ran before the screen mounted matching text, and runs again once it has';
       if (request === undefined) return 'a search is on its way';
       if (target) return `a step is on its way to match ${target.ordinal}`;
       if (!result?.final) return 'the search has no final result yet';

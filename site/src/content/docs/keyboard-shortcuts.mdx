@@ -36,8 +36,11 @@ Press <Kbd keys="⌘ F" /> to open the find bar at the top right of the window. 
 | <Kbd keys="Esc" /> | Close the find bar and remove the highlights |
 
 - The find bar finds text in the queue, the Overview, the tabs of a PR, explanations, Settings and open dialogs. It also finds text in diffs.
+- Accents and uppercase letters do not change the result. For example, "cafe" finds "Café".
 - In Changes, the find bar also finds text in files that are not on screen yet, up to 40 files. If more files match, the count shows "+", for example "1 of 200+". Type more text to find fewer matches.
-- Lines of folded files are not searched. The find bar tells you how many folded files match.
+- Viewed files that you expanded are searched. Lines of folded files, such as viewed files and files folded by "Collapse test files", are not searched. The find bar tells you how many folded files match.
+- Lines in a collapsed section of a file, such as quiet changes or lines that did not change since your review, are not searched. The find bar tells you how many files match only there.
+- If Changes is still loading matching files when the search runs, the count shows "+" and the find bar tells you. The search runs again when they have loaded.
 - The text of the terminal is not searched. On Windows and Linux, Ctrl+F in a terminal goes to the shell.
 - Long lists, such as the queue and Conversation, search only the rows near the part that you see. The find bar tells you when this occurs.
 

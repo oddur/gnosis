@@ -24,7 +24,8 @@ import {
  *
  * Covers: ⌘F opens the bar and focuses its field; typing finds text in the queue and inside a diff's shadow root, with
  * the count; Enter and ⇧Enter step; Esc closes and clears; ⌘F again selects the field's text; ⌘F works over a dialog,
- * which stays open; and a match in a Changes file the stream has not mounted is reached and scrolled into view.
+ * which stays open; a match in a Changes file the stream has not mounted is reached and scrolled into view; ⌘W in the
+ * bar goes to the tabs, not the window; and ⌘F with focus inside an interactive explanation's iframe opens the bar.
  */
 const TARGET = 'zz/far-target.ts';
 
@@ -45,8 +46,17 @@ void app.whenReady().then(async () => {
     preload: path.join(__dirname, 'find-bar-preload.cjs'),
     load: (view) => view.webContents.loadURL(new URL('/tests/fixtures/find-bar.html', process.env.GNOSIS_WORKBENCH_URL).href),
     devTools: false,
+    // The fixture page's platform is macOS (tests/fixtures/workbench.tsx), so the find keys are ⌘ on every runner.
+    mac: true,
   });
   const page = win.webContents;
+  // What main sends the page, for the checks on the keys main forwards.
+  const sent: string[] = [];
+  const send = page.send.bind(page);
+  page.send = (channel: string, ...args: unknown[]) => {
+    sent.push(channel);
+    send(channel, ...args);
+  };
   // Every result Chromium reports, for the failure output.
   const results: string[] = [];
   page.on('found-in-page', (_event, r) => {
@@ -79,7 +89,8 @@ void app.whenReady().then(async () => {
   const until = async (check: () => boolean, what: string) => {
     const deadline = Date.now() + 30_000;
     while (!check()) {
-      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}\n${await js<string>(page, pageDump)}`);
+      if (Date.now() > deadline)
+        throw new Error(`Timed out waiting for ${what}\nSent to the page: ${sent.slice(-12).join(' ')}\n${await js<string>(page, pageDump)}`);
       await new Promise((resolve) => setTimeout(resolve, 25)); // timing-ok: poll
     }
   };
@@ -132,6 +143,12 @@ void app.whenReady().then(async () => {
     // ⌘F opens the bar; typing finds text in the queue.
     await openBar();
     await search('transport shutdown', /^\d+ of \d+$/);
+
+    // ⌘W with the field focused goes to the tabs, as in the page; the menu's Close Window does not get it.
+    const shortcuts = sent.filter((channel) => channel === 'workspace-shortcut').length;
+    press(barContents(), 'w', ['meta']);
+    await until(() => sent.filter((channel) => channel === 'workspace-shortcut').length > shortcuts, '⌘W in the bar to reach the tabs');
+    assert.equal(win.isDestroyed(), false, '⌘W in the bar did not close the window');
 
     // ⌘F again, with the bar open, selects the field's text.
     page.focus();
@@ -195,6 +212,35 @@ void app.whenReady().then(async () => {
     await capture('find-bar-dark-dialog');
     await closeBar();
     assert.equal(await js(page, "!!document.querySelector('[role=dialog][data-state=open]')"), true, 'The dialog is still open');
+
+    // ⌘F with focus inside an interactive explanation's iframe: its keys never reach the app's page, so main takes them.
+    page.focus();
+    press(page, 'Escape');
+    await wait("!document.querySelector('[role=dialog][data-state=open]')", 'the command palette closed');
+    await js(page, "document.documentElement.classList.remove('dark')");
+    await clickControl(page, 'queue');
+    await js(page, "document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
+    await clickControl(page, 'openExplanation');
+    await wait("!!document.querySelector('button[data-explore-explainer=open]')", 'the explanation with a saved interactive explanation');
+    await js(page, "(()=>{const b=document.querySelector('button[data-explore-explainer=open]');b.scrollIntoView();b.click()})()");
+    await wait("!!document.querySelector('.review-tool-slot iframe')", 'the interactive explanation');
+    const frameOf = () => page.mainFrame.framesInSubtree.find((frame) => frame !== page.mainFrame && frame.url === 'about:srcdoc');
+    await until(() => !!frameOf(), "the interactive explanation's frame");
+    page.focus();
+    await js(page, "document.querySelector('.review-tool-slot iframe').focus()");
+    // Focus a part of the frame's document, and poll until the frame reports it has focus.
+    const frameFocus = "(()=>{if(document.readyState==='loading')return 'loading';document.body.tabIndex=-1;document.body.focus();return document.hasFocus()?'focused':'not focused'})()";
+    for (const deadline = Date.now() + 30_000; ; ) {
+      const state = await frameOf()?.executeJavaScript(frameFocus).catch(String);
+      if (state === 'focused') break;
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for focus inside the interactive explanation's frame: ${String(state)}\n${await js<string>(page, pageDump)}`);
+      await new Promise((resolve) => setTimeout(resolve, 25)); // timing-ok: poll
+    }
+    assert.equal(await js(page, "document.activeElement?.localName"), 'iframe', "The page's focus is the iframe");
+    press(page, 'f', ['meta']);
+    await until(() => bar.visible() && !!bar.contents(), '⌘F in the iframe to show the find bar');
+    await waitBar("document.activeElement?.matches('[data-find-input]')", 'the field has focus');
+    await closeBar();
     console.log('Find in page browser checks passed.');
   } catch (error) {
     console.error(error);
