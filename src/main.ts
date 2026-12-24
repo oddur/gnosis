@@ -8,6 +8,7 @@ import { mark, markRenderer, note, noteRenderer, onMark, startupSummary, startup
 import { createStartup, gateHandlers, afterStartup } from './startup';
 import { attachWorkspaceShortcuts } from './window-workspace-navigation';
 import { attachTerminalZoom } from './terminal-zoom';
+import { attachFindBar } from './find-bar';
 import { terminalFontSettings } from '../lib/terminal-font';
 import { attachWindowChrome, registerWindowChromeIpc, windowChromeOptions } from './window-chrome';
 import {
@@ -379,6 +380,8 @@ declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string;
 declare const MAIN_WINDOW_VITE_NAME: string;
 declare const MENUBAR_WINDOW_VITE_DEV_SERVER_URL: string;
 declare const MENUBAR_WINDOW_VITE_NAME: string;
+declare const FIND_BAR_VITE_DEV_SERVER_URL: string;
+declare const FIND_BAR_VITE_NAME: string;
 
 // Injected by Vite define
 declare const __GH_CLIENT_SECRET__: string;
@@ -599,6 +602,13 @@ function createWindow() {
   protectExplainerFrames(mainWindow);
   attachWorkspaceShortcuts(mainWindow);
   attachTerminalZoom(mainWindow);
+  attachFindBar(mainWindow, {
+    preload: path.join(__dirname, 'find-bar-preload.js'),
+    load: view => FIND_BAR_VITE_DEV_SERVER_URL
+      ? view.webContents.loadURL(`${FIND_BAR_VITE_DEV_SERVER_URL}/find-bar.html`)
+      : view.webContents.loadFile(path.join(__dirname, `../renderer/${FIND_BAR_VITE_NAME}/find-bar.html`)),
+    devTools: !app.isPackaged,
+  });
   attachWindowChrome(mainWindow);
   attachWindowHistoryNavigation(mainWindow, direction => mainWindow.webContents.send('history-navigate', direction));
   const ownerId = mainWindow.webContents.id;

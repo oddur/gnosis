@@ -1,4 +1,5 @@
 import { useListScrollAnchor } from '../lib/use-list-order';
+import { useFindNote } from '../lib/use-find-note';
 import { useVirtualizerSettled } from '../lib/test-settled';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { defaultRangeExtractor, useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
@@ -145,6 +146,12 @@ export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, dens
       ])].sort((a, b) => a - b);
     },
   });
+  // Rows away from the view are not in the DOM, so find on this screen cannot reach them.
+  useFindNote(() =>
+    virtual && container.current?.checkVisibility() && virtualizer.getVirtualItems().length < lines.length
+      ? 'The queue searches only the PRs near its view. Scroll it to search the rest.'
+      : undefined
+  );
   // Both controls change offscreen heights. Rebuild estimates now, before the next sync
   // changes the item keys callback and unexpectedly shifts the visible range.
   const previousLayout = useRef({ dense, showSummaries });

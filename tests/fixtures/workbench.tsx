@@ -16,6 +16,7 @@ import { dependencyContents, dependencyFiles, dependencyGraphFixture, hubGraphFi
 import { prBadgePreview } from '../../lib/pr-badge-preview';
 import { fileFilterMocks, filterFixtureFiles } from './file-filters';
 import { diffGapContents, diffGapFiles, staleDiffFiles } from './diff-gaps';
+import { findContents, findFiles } from './find-in-page';
 import { scopeAfter, syntaxLazyFiles, syntaxScopeContents, syntaxScopeFiles, syntaxSpanFiles } from './syntax-scope';
 import { syntaxLargeContents, syntaxLargeFiles } from './syntax-large';
 import { NOISE_FILES, noiseFilterContents, noiseFilterFiles } from './noise-filter';
@@ -1257,6 +1258,7 @@ const mocks = {
       ...(schemaScenario ? schemaDiffFiles : []),
       ...(dependencyScenario ? dependencyFiles : []),
       ...(new URLSearchParams(location.search).has('diff-gaps') ? diffGapFiles : []),
+      ...(new URLSearchParams(location.search).has('find-in-page') ? findFiles : []),
       ...(new URLSearchParams(location.search).has('stale-diff') ? staleDiffFiles : []),
       // klanggames/seed#35392: the PR changes two GitHub Actions workflows.
       ...(new URLSearchParams(location.search).has('workflow-files') && url.endsWith('/150') ? [
@@ -1295,7 +1297,7 @@ const mocks = {
     return {...snapshot, comparison:selection,comparisonBase:parent,metadata:{...snapshot.metadata,baseSha:parent,headSha:selection.lastSha}};
   },
   getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest) => {
-    const gapFile = (schemaScenario ? schemaDiffContents(request.path) : undefined) ?? (dependencyScenario ? dependencyContents(request.path) : undefined) ?? diffGapContents(request.path) ?? syntaxScopeContents(request.path) ?? syntaxLargeContents(request.path) ?? breadcrumbNavContents(request.path) ?? noiseFilterContents(request.path) ?? movedSymbolsContents(request.path) ?? movedSymbolsLargeContents(request.path) ?? treeSymbolsContents(request.path) ?? symbolLinksContents(request.path) ?? publicApiFixtureContents(request.path);
+    const gapFile = (schemaScenario ? schemaDiffContents(request.path) : undefined) ?? (dependencyScenario ? dependencyContents(request.path) : undefined) ?? diffGapContents(request.path) ?? findContents(request.path) ?? syntaxScopeContents(request.path) ?? syntaxLargeContents(request.path) ?? breadcrumbNavContents(request.path) ?? noiseFilterContents(request.path) ?? movedSymbolsContents(request.path) ?? movedSymbolsLargeContents(request.path) ?? treeSymbolsContents(request.path) ?? symbolLinksContents(request.path) ?? publicApiFixtureContents(request.path);
     if (gapFile) return Promise.resolve(gapFile);
     if (new URLSearchParams(location.search).has('markdown-review')) return Promise.resolve({ before: request.path.endsWith('/new.md') ? { kind: 'absent' as const } : { kind: 'text' as const, content: markdownBefore }, after: request.path.endsWith('/removed.md') ? { kind: 'absent' as const } : { kind: 'text' as const, content: markdownAfter } });
     if(request.path.endsWith('.svg')) {const image={kind:'image' as const,dataUrl:'data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="140"><rect width="300" height="140" fill="#5076b8"/><text x="30" y="75" fill="white">Queue flow</text></svg>')};return Promise.resolve({before:image,after:image});}
@@ -2581,6 +2583,9 @@ if (worktreeFixture) {
       request.url.startsWith(`local:${root}`) ? file(request as never) : getPrChangeFile(request, ...rest),
   });
 }
+// tests/find-in-page-browser.ts: the app's find bar and Chromium's find in page, through that suite's preload
+// (src/find-page-api.ts) and main (src/find-bar.ts). Elsewhere there is none, and ⌘F does nothing.
+Object.assign(mocks, { find: (window as unknown as { findFixture?: import('../../lib/find-in-page').FindPageApi }).findFixture });
 const fixtureFileContents = mocks.getPrChangeFile;
 Object.defineProperty(window, 'electronAPI', {
   value: new Proxy(mocks, {

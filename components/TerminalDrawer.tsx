@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useFindNote } from '../lib/use-find-note';
 import { Maximize2, Minimize2, PanelBottomClose, PanelBottom, PanelRight, Plus, X } from 'lucide-react';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import { Button } from './ui/button';
@@ -171,6 +172,8 @@ export default function TerminalDrawer({
     return () => observer.disconnect();
   }, []);
 
+  // xterm draws to a canvas, which find on this screen cannot read.
+  useFindNote(() => (drawer.current?.checkVisibility() ? 'The terminal is not searched.' : undefined));
   const atLimit = (terminals?.length ?? 0) >= TERMINALS_PER_WORKTREE;
   return (
     <section

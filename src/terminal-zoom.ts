@@ -5,6 +5,11 @@ import { terminalZoomShortcut } from '../lib/terminal-font';
 const focused = new Set<number>();
 let listening = false;
 
+/** Whether the page `id` (a window's web contents) has a worktree terminal focused, as its renderer reports it. */
+export function terminalHasFocus(id: number) {
+  return focused.has(id);
+}
+
 /**
  * ⌘+ / ⌘− / ⌘0 (Control elsewhere) in a focused worktree terminal change its font size (lib/terminal-font-store.ts).
  * The app menu's page zoom has the same keys and takes them before the page sees them, so main takes them first, only
