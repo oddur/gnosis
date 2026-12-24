@@ -22,5 +22,12 @@ const api: FindBarApi = {
       ipcRenderer.removeListener('find-bar:open', listener);
     };
   },
+  onReset: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('find-bar:reset', listener);
+    return () => {
+      ipcRenderer.removeListener('find-bar:reset', listener);
+    };
+  },
 };
 contextBridge.exposeInMainWorld('gnosisFindBar', api);

@@ -29,6 +29,16 @@ function FindBar({ api }: { api: FindBarApi }) {
       }),
     [api]
   );
+  // The page loaded again: its query is gone, so the field and the count are too.
+  useEffect(
+    () =>
+      api.onReset(() => {
+        setText('');
+        setMatchCase(false);
+        setState((old) => ({ label: '', notes: [], dark: old.dark }));
+      }),
+    [api]
+  );
   useEffect(
     () =>
       api.onOpen((dark) => {

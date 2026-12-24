@@ -190,6 +190,18 @@ void app.whenReady().then(async () => {
     await waitSettled(page, 'find');
     await capture('find-bar-diff');
 
+    // The query typed on another tab, with the stream hidden: back on Changes, the stream plans for it and mounts the
+    // far file, and Enter reaches it.
+    await clickControl(page, 'conversation');
+    await wait("!document.querySelector('.commit-diff-stream')?.checkVisibility()", 'Changes hidden');
+    await search('farAwayNeedle', /^No matches$/);
+    assert.equal(await js(page, `!!document.querySelector('.commit-stream-row[data-file=${JSON.stringify(TARGET)}]')`), false, 'The hidden stream mounted nothing');
+    await clickControl(page, 'changes');
+    await wait(`!!document.querySelector('.commit-stream-row[data-file=${JSON.stringify(TARGET)}]')`, 'the shown stream mounts the far file for the query');
+    press(barContents(), 'Return');
+    await waitSettled(page, 'find', 30_000);
+    await waitBar(`${label}==='1 of 1'`, 'Enter reached the far match');
+
     // A match in a file the stream has not mounted: the find mounts it, counts it and scrolls it into view.
     await search('farAwayNeedle', /^1 of 1$/);
     await waitSettled(page, 'diff-stream');
@@ -241,6 +253,14 @@ void app.whenReady().then(async () => {
     await until(() => bar.visible() && !!bar.contents(), '⌘F in the iframe to show the find bar');
     await waitBar("document.activeElement?.matches('[data-find-input]')", 'the field has focus');
     await closeBar();
+
+    // A reload with a query in the bar: the bar hides, its field and count go empty, and focus goes back to the page.
+    await openBar();
+    await search('transport', /\d+ of \d+|No matches/);
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&find-in-page`);
+    await until(() => !bar.visible(), 'the reload to hide the find bar');
+    await waitBar(`document.querySelector('[data-find-input]')?.value==='' && !${label}`, 'the field and the count are empty');
+    await until(() => !barContents().isFocused() && page.isFocused(), 'focus to leave the hidden bar for the page');
     console.log('Find in page browser checks passed.');
   } catch (error) {
     console.error(error);

@@ -135,6 +135,9 @@ export function createFindController(
    */
   let late: { frame?: unknown; limit?: unknown; watching: boolean } | undefined;
 
+  /** Every source has its text for the query in effect in the DOM. */
+  const ready = () => store.sources().every((source) => source.ready?.() ?? true);
+
   function stopWaiting() {
     if (waiting?.frame !== undefined) clock.cancelFrame(waiting.frame);
     if (waiting?.limit !== undefined) clock.clearTimeout(waiting.limit);
@@ -170,7 +173,8 @@ export function createFindController(
     const text = query.text;
     if (!text) return;
     if (!correcting) target = undefined;
-    store.step();
+    // Only a step moves on from a match the reader is at; a query's first search leaves held scroll positions alone.
+    if (!newSession) store.step();
     const mine = ++searches;
     request = undefined;
     void api.search(text, { forward, newSession, matchCase: query.matchCase }).then(
@@ -210,7 +214,6 @@ export function createFindController(
     const version = store.set(query);
     if (version === undefined) return;
     const text = query.text;
-    const ready = () => store.sources().every((source) => source.ready?.() ?? true);
     const current = () => store.get()?.version === version && query.text === text;
     const go = (atLimit: boolean) => {
       stopWaiting();
@@ -271,8 +274,10 @@ export function createFindController(
 
   function step(forward: boolean) {
     if (!open || !query.text) return;
-    // A query still waiting to run: run it now. Its first match is where the step goes.
-    if (debounce !== undefined || waiting || !store.get()) {
+    // A query still waiting to run: run it now. Its first match is where the step goes. So too when the screen has text
+    // to mount for it (a stream shown since the search; not one already found late), or when the search found nothing.
+    const stale = (!late && !ready()) || (result?.final === true && result.total === 0);
+    if (debounce !== undefined || waiting || !store.get() || stale) {
       apply();
       return;
     }

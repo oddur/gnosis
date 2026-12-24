@@ -75,6 +75,8 @@ export interface FindBarApi {
   onState: (callback: (state: FindBarState) => void) => () => void;
   /** The bar was opened or ⌘F was pressed again: focus the field and select its text. */
   onOpen: (callback: (dark: boolean) => void) => () => void;
+  /** The page loaded again, with no query: empty the field and the count. */
+  onReset: (callback: () => void) => () => void;
 }
 
 /** The longest query sent to Chromium; main refuses longer ones. */

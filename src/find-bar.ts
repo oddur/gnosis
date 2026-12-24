@@ -98,11 +98,21 @@ async function show(bar: FindBar, dark: boolean) {
   if (bar.state) view.webContents.send('find-bar:state', bar.state);
 }
 
+/** Hides the bar. Focus inside it goes back to the page, so keys never go to a hidden bar. */
 function hide(bar: FindBar, refocus: boolean) {
   if (!bar.visible) return;
   bar.visible = false;
+  const contents = bar.view?.webContents;
+  const focused = !!contents && !contents.isDestroyed() && contents.isFocused();
   bar.view?.setVisible(false);
-  if (refocus && !bar.page.isDestroyed()) bar.page.focus();
+  if ((refocus || focused) && !bar.page.isDestroyed()) bar.page.focus();
+}
+
+/** The page loaded again: its query is gone, so the bar's field and count go empty too. */
+function reset(bar: FindBar) {
+  bar.state = undefined;
+  const view = bar.view;
+  if (view) void bar.loaded?.then(() => view.webContents.isDestroyed() || view.webContents.send('find-bar:reset'));
 }
 
 function pageOf(event: IpcMainEvent | IpcMainInvokeEvent) {
@@ -187,9 +197,11 @@ export function attachFindBar(window: BrowserWindow, deps: FindBarDeps) {
       finalUpdate: result.finalUpdate,
     } satisfies FindResult);
   });
-  // A reload starts the page over: its find state is gone, so the bar goes too.
+  // A reload starts the page over: its find state is gone, so the bar goes too, with its query.
   page.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) hide(bar, false);
+    if (!details.isMainFrame || details.isSameDocument) return;
+    hide(bar, false);
+    reset(bar);
   });
   window.on('resize', () => place(bar));
   window.once('closed', () => {

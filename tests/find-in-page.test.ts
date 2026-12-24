@@ -390,6 +390,51 @@ void test('A search the time limit ran before the stream was ready shows "+" and
   assert.deepEqual(h.states.at(-1)?.notes, [FIND_PARTIAL_NOTE]);
 });
 
+void test("A query's first search leaves held scroll positions alone; only steps give them up", async () => {
+  const h = harness();
+  let steps = 0;
+  h.store.onStep(() => steps++);
+  h.controller.open();
+  h.controller.command({ type: 'query', text: 'x', matchCase: false });
+  h.time.advance(FIND_DEBOUNCE_MS);
+  assert.equal(h.searches.length, 1);
+  assert.equal(steps, 0, 'The first search is not a step');
+  h.searches[0].resolve(1);
+  await h.settle();
+  h.controller.result({ requestId: 1, activeMatchOrdinal: 1, matches: 3, finalUpdate: true });
+  h.controller.step(true);
+  assert.equal(steps, 1);
+});
+
+void test('Enter after a stream showed with the query in effect, or after no matches, runs the query again', async () => {
+  const h = harness();
+  let ready = true;
+  h.store.register({ ready: () => ready, notes: () => [] });
+  h.controller.open();
+  h.controller.command({ type: 'query', text: 'far', matchCase: false });
+  h.time.advance(FIND_DEBOUNCE_MS);
+  h.searches[0].resolve(1);
+  await h.settle();
+  h.controller.result({ requestId: 1, activeMatchOrdinal: 1, matches: 2, finalUpdate: true });
+  const version = h.store.get()?.version;
+  // A stream showed and has files to mount for the query: Enter waits for them and searches anew.
+  ready = false;
+  h.controller.command({ type: 'step', forward: true });
+  assert.notEqual(h.store.get()?.version, version, 'The query is put in effect again, so the stream plans for it');
+  assert.equal(h.searches.length, 1, 'It waits for the stream');
+  ready = true;
+  h.time.frame();
+  assert.equal(h.searches.length, 2);
+  assert.equal(h.searches[1].options.newSession, true);
+  h.searches[1].resolve(2);
+  await h.settle();
+  h.controller.result({ requestId: 2, activeMatchOrdinal: 0, matches: 0, finalUpdate: true });
+  // Nothing to step from: Enter searches anew.
+  h.controller.command({ type: 'step', forward: true });
+  assert.equal(h.searches.length, 3);
+  assert.equal(h.searches[2].options.newSession, true);
+});
+
 void test('Esc closes: the search stops, the query leaves the stream, and an empty field clears', () => {
   const h = harness();
   h.controller.open();

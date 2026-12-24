@@ -101,11 +101,21 @@ export function CommitDiffStream({
   }
   // Find on this screen (lib/find-in-page.ts): while the bar has a query, the files whose data matches it mount too, so
   // Chromium's find reaches their lines. Planned when the query changes, from the file in view, and only while the
-  // stream shows: a hidden tab mounts nothing for it.
+  // stream shows: a hidden tab mounts nothing for it, and plans when it shows again (a tab switch with the bar open).
   const find = useSyncExternalStore(findStore.subscribe, findStore.get);
   const [findPlan, setFindPlan] = useState<{ query: ActiveFindQuery; plan: FindStreamPlan }>();
   const findPlanRef = useRef(findPlan);
   findPlanRef.current = findPlan;
+  const [shown, setShown] = useState(false);
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    setShown(el.checkVisibility());
+    // A hidden tab panel is display: none, so the viewport's size changes as it hides and shows.
+    const observer = new ResizeObserver(() => setShown(el.checkVisibility()));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   useLayoutEffect(() => {
     const el = viewport.current;
     if (!find || !el?.checkVisibility()) {
@@ -118,7 +128,7 @@ export function CommitDiffStream({
     // Viewed files the reader opened show their lines, so they are searched like the others.
     const open = new Set(rows.filter((row) => files[row.index]?.viewed && findRowOpen(el, files[row.index].key)).map((row) => row.index));
     setFindPlan({ query: find, plan: streamFindPlan(files, find, start, new Set(rows.map((row) => row.index)), undefined, open) });
-  }, [find, files]);
+  }, [find, files, shown]);
   const keyAt = useCallback((i: number) => current.current.files[i].key, [only]);
   const virtual = useVirtualizer({
     count: files.length,
@@ -249,6 +259,8 @@ export function CommitDiffStream({
   useEffect(
     () =>
       findStore.onStep(() => {
+        // A hidden stream's held position is not the find's to give up: the match is on the screen that shows.
+        if (!viewport.current?.checkVisibility()) return;
         pending.current = undefined;
         stopFollow();
       }),
