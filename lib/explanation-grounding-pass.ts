@@ -1,3 +1,4 @@
+import { anchorDropsText } from './explanation-verification';
 import {
   buildGroundingMaterial,
   checkGrounding,
@@ -60,6 +61,11 @@ export interface GroundingStats {
   ungrounded: number;
   /** Rewrites kept that the meaning checks flagged as a possible meaning change, by reason. Absent when none was. */
   meaningFlagged?: MeaningCounts;
+  /**
+   * Items that pointed at code and failed an exact check (lib/anchor-checks.ts): review-check anchors outside the
+   * section's hunks, terms and symbol notes quoting code their sources lack. Absent when none was, and before the count.
+   */
+  dropped?: number;
 }
 export const emptyGroundingStats = (): GroundingStats => ({
   checked: 0,
@@ -70,6 +76,7 @@ export const emptyGroundingStats = (): GroundingStats => ({
 });
 export function addGroundingStats(a: GroundingStats, b: GroundingStats): GroundingStats {
   const meaningFlagged = addMeaningCounts(a.meaningFlagged, b.meaningFlagged);
+  const dropped = (a.dropped ?? 0) + (b.dropped ?? 0);
   return {
     checked: a.checked + b.checked,
     grounded: a.grounded + b.grounded,
@@ -77,8 +84,13 @@ export function addGroundingStats(a: GroundingStats, b: GroundingStats): Groundi
     removed: a.removed + b.removed,
     ungrounded: a.ungrounded + b.ungrounded,
     ...(meaningFlagged ? { meaningFlagged } : {}),
+    ...(dropped ? { dropped } : {}),
   };
 }
+
+/** The stats with `count` more items dropped by the exact anchor checks (lib/anchor-checks.ts). */
+export const withAnchorDrops = (stats: GroundingStats, count: number): GroundingStats =>
+  count > 0 ? { ...stats, dropped: (stats.dropped ?? 0) + count } : stats;
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 /** The Activity note for the check step: what the pass removed or corrected, or nothing when all was traced. */
@@ -89,6 +101,7 @@ export function groundingActivityNote(stats: GroundingStats): string | undefined
     stats.rewritten > 0 && `${plural(stats.rewritten, 'section')} corrected from the code`,
     meaningTotal(stats.meaningFlagged) > 0 &&
       `${plural(meaningTotal(stats.meaningFlagged), 'rewrite')} flagged for a possible meaning change`,
+    anchorDropsText(stats.dropped),
   ].filter(Boolean);
   return parts.length ? parts.join(' · ') : 'All named code traced';
 }

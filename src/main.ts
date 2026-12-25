@@ -229,8 +229,9 @@ import { normalizeFileSummaries } from '../lib/file-summaries';
 import { normalizeInlineExplanations } from '../lib/inline-explanations';
 import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, type SymbolNoteFile } from '../lib/symbol-notes';
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
+import { checkReviewCheckAnchors, checkTermCode, type AnchorDrop } from '../lib/anchor-checks';
 import { excerptTally as createExcerptTally, normalizeSectionExcerpts } from '../lib/explanation-excerpts';
-import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
+import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote, withAnchorDrops } from '../lib/explanation-grounding-pass';
 import { excerptsText, writerAccess, type ResearchSummary } from '../lib/explanation-verification';
 import { crossFileResearchEnabled, findingMaterial, onlyDocsConfigOrTests, openPoints, TINY_CHANGE_LINES, sectionFindingMaterial, registerResearchDeps, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, topicRisk, type ResearchDeps, type ResearchOutcome } from '../lib/research-pipeline';
 import { collectImpact, impactPromptSection, memoryImpactLookups, topicImpactSignals, writerImpactSection, type ImpactLookups, type ImpactMap } from '../lib/impact-map';
@@ -263,7 +264,6 @@ import { upToDateMessage } from '../lib/update-channel';
 import { createUpdateChecks, type UpdateChecks } from './update-checks';
 import type { UpdateChannelInfo, UpdateCheckResult } from '../lib/types';
 import { applyCodeTheme } from '../lib/highlight';
-import { parseDiffLines } from '../lib/diff-lines';
 import { setBinaryOverride, detectBinaryPath, checkCliInstalled, refuseCliRuns, cancelCliRuns } from '../lib/providers/shared';
 import { providerFor, providerWithin, type GenerateOptions } from '../lib/provider';
 import { validateModelRequest } from '../lib/conflict-model';
@@ -4013,6 +4013,8 @@ async function writeSymbolNotes(options: {
   signal: AbortSignal;
   /** Stops early without failing: the notes finished by then are kept (generateSymbolNotes). */
   stop: AbortSignal;
+  /** Collects the notes left out because they quote code their symbol's source lacks (lib/anchor-checks.ts). */
+  dropped?: AnchorDrop[];
 }): Promise<SymbolNote[]> {
   const { signal, stop: early } = options;
   const byFile = new Map<string, (typeof options.hunks)[number][]>();
@@ -4045,6 +4047,7 @@ async function writeSymbolNotes(options: {
     instructions: options.instructions,
     signal,
     stop: early,
+    dropped: options.dropped,
     generate: (generateOptions) => providerFor(options.provider, 'symbol-notes').generate(generateOptions),
   });
 }
@@ -4346,6 +4349,8 @@ async function runExplanationGeneration(
     // Each changed file's definitions on both sides, read once (lib/explanation-outlines.ts): public API changes (#397)
     // for the planner, whole functions for the writers (#399), and symbol notes.
     const outlinesWork = readOutlines({ hunks: indexedHunks, before: fileContents, after: headFileContents, kinds: fileKinds, signal });
+    // Symbol notes that quote code their symbol lacks are left out (lib/anchor-checks.ts), and counted with the check step.
+    const symbolNoteDrops: AnchorDrop[] = [];
     const symbolNotesWork = writeSymbolNotes({
       hunks: indexedHunks.filter((hunk) => !ruleCuts.has(hunk.id)),
       allHunks: indexedHunks,
@@ -4358,6 +4363,7 @@ async function runExplanationGeneration(
       instructions,
       signal,
       stop: symbolNotesStop.signal,
+      dropped: symbolNoteDrops,
     }).catch((error: unknown) => {
       if (!signal.aborted && !symbolNotesStop.signal.aborted) console.warn('[main] Symbol notes failed; the explanation has none:', error);
       return [] as SymbolNote[];
@@ -4937,7 +4943,8 @@ async function runExplanationGeneration(
             explanationBuilds.topicWritten(
               reviewId,
               groundedDraft(
-                { ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks, {}, {}) },
+                // Its review checks' anchors are checked as the saved section's are (lib/anchor-checks.ts).
+                { ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks, {}, {}), reviewChecks: checkReviewCheckAnchors(slide.reviewChecks, slide.diffHunks).checks },
                 { diff: slide.diffHunks, context: [topicCtx, explanationSource], findings: sectionFindingMaterial(allFindingIds(), research?.sources.get(slide.id)) },
                 { fallbackTitle: topic.title, position: slideNum }
               )
@@ -5096,10 +5103,11 @@ async function runExplanationGeneration(
     // Grounding (lib/explanation-grounding-pass.ts): named code must be in the section's sources (its writer's context,
     // and the source the text edit read). One rewrite for a section that fails, then its unsupported sentences go.
     const groundingOptions = { model, effort, instructions, signal, generate: (options: GenerateOptions) => providerWithin(provider, 'explanation').generate(options) };
+    const sectionSources = (slide: Slide) => ({ diff: slide.diffHunks, context: [writerSources.get(slide.id), explanationSource], findings: sectionFindingMaterial(allFindingIds(), research?.sources.get(slide.id)) });
     const groundedSections = await groundExplanationSections(
       resolvedSlides.map((slide, index) => ({
         draft: slide,
-        sources: { diff: slide.diffHunks, context: [writerSources.get(slide.id), explanationSource], findings: sectionFindingMaterial(allFindingIds(), research?.sources.get(slide.id)) },
+        sources: sectionSources(slide),
         fallbackTitle: plannerTitles.get(slide.id),
         // Its number once kept sections join (numberSections).
         position: (update?.kept.length ?? 0) + index + 1,
@@ -5117,6 +5125,16 @@ async function runExplanationGeneration(
       slide.narrative = text.narrative;
       if (text.details) slide.details = text.details;
       else delete slide.details;
+    }
+    // Exact anchor checks (lib/anchor-checks.ts): a term whose name or definition quotes code its section's sources
+    // lack is left out; its marker then reads as plain text. Counted as dropped with the grounding stats.
+    const anchorDrops: AnchorDrop[] = [];
+    for (const slide of resolvedSlides) {
+      const checked = checkTermCode(sectionTerms.get(slide.id), sectionSources(slide));
+      if (!checked.dropped.length) continue;
+      anchorDrops.push(...checked.dropped);
+      if (checked.terms) sectionTerms.set(slide.id, checked.terms);
+      else sectionTerms.delete(slide.id);
     }
     let groundingStats = groundedSections.stats;
     // The overview's own removals, apart from the sections': its "Can't tell" item shows only where its text does.
@@ -5225,33 +5243,17 @@ async function runExplanationGeneration(
 
     const generationDurationMs = Date.now() - generationStart;
 
-    // Sanitize reviewChecks — clear invalid file/line refs so they render as non-clickable
+    // Review checks' anchors must land on a line of their section's hunks; one that does not is removed, and the check
+    // shows with no line (lib/anchor-checks.ts). Kept sections are checked again: their lines moved with their hunks.
     for (const slide of resolvedSlides) {
       if (!Array.isArray(slide.reviewChecks)) continue;
-      const slideFilePaths = new Set(slide.diffHunks.map((h) => h.filePath));
-
-      for (const check of slide.reviewChecks) {
-        if (!check.filePath || !slideFilePaths.has(check.filePath)) {
-          delete check.filePath;
-          delete check.startLine;
-          continue;
-        }
-        if (check.startLine == null || check.startLine <= 0) {
-          delete check.filePath;
-          delete check.startLine;
-          continue;
-        }
-        // Verify startLine falls within one of the file's hunk ranges
-        const fileHunks = slide.diffHunks.filter((h) => h.filePath === check.filePath);
-        const lineExists = fileHunks.some((hunk) => {
-          const lines = parseDiffLines(hunk.hunkHeader, hunk.content);
-          return lines.some((l) => l.lineNumber === check.startLine);
-        });
-        if (!lineExists) {
-          delete check.filePath;
-          delete check.startLine;
-        }
-      }
+      const checked = checkReviewCheckAnchors(slide.reviewChecks, slide.diffHunks);
+      slide.reviewChecks = checked.checks;
+      anchorDrops.push(...checked.dropped);
+    }
+    if (anchorDrops.length) {
+      console.log(`[anchors] ${reviewId}: dropped ${anchorDrops.length}: ${anchorDrops.slice(0, 8).map((drop) => `${drop.kind} (${drop.reason})`).join('; ')}`);
+      groundingStats = withAnchorDrops(groundingStats, anchorDrops.length);
     }
 
     // Catch-all slide for unassigned hunks: every changed hunk no section shows and no noise rule cut, kept sections'
@@ -5292,7 +5294,7 @@ async function runExplanationGeneration(
     // Activity shows what the excerpt check trimmed or dropped beside the grounding note, on the check step.
     const excerptCounts = excerptTally.counts();
     const excerptNote = excerptCounts.trimmed + excerptCounts.dropped ? excerptsText(excerptCounts) : undefined;
-    if (excerptNote)
+    if (excerptNote || anchorDrops.length)
       explanationBuilds.event(reviewId, { type: 'grounding', note: checkStepNote(groundingActivityNote(groundingStats), excerptNote) });
 
     // Diagrams (docs/diagrams.md): the ones still drawing get a grace after the writers (DIAGRAM_GRACE_MS), then stop
@@ -5319,6 +5321,11 @@ async function runExplanationGeneration(
     const notesDeadline = setTimeout(() => symbolNotesStop.abort(), SYMBOL_NOTES_GRACE_MS);
     const symbolNotes = await symbolNotesWork.finally(() => clearTimeout(notesDeadline));
     signal.throwIfAborted();
+    if (symbolNoteDrops.length) {
+      console.log(`[anchors] ${reviewId}: ${symbolNoteDrops.length} symbol notes dropped: ${symbolNoteDrops.slice(0, 8).map((drop) => drop.reason).join('; ')}`);
+      groundingStats = withAnchorDrops(groundingStats, symbolNoteDrops.length);
+      explanationBuilds.event(reviewId, { type: 'grounding', note: checkStepNote(groundingActivityNote(groundingStats), excerptNote) });
+    }
     const local: LocalExplanationInfo | undefined = worktree && {
       ...localExplanationInfo(worktree),
       leftOut: excluded.map((file) => ({

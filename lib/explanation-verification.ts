@@ -122,7 +122,15 @@ function groundingText(grounding: GroundingStats, removedIn?: string): string {
   if (grounding.rewritten) parts.push(`${plural(grounding.rewritten, 'section')} corrected from the code`);
   const flagged = meaningTotal(grounding.meaningFlagged);
   if (flagged) parts.push(`${plural(flagged, 'rewrite')} flagged for a possible meaning change`);
+  const dropped = anchorDropsText(grounding.dropped);
+  if (dropped) parts.push(dropped);
   return parts.length ? `Named code checked against it: ${parts.join(', ')}` : 'All named code traced to the source';
+}
+
+/** What the exact anchor checks dropped (lib/anchor-checks.ts), for Activity and the note; nothing when none was. */
+export function anchorDropsText(count: number | undefined): string | undefined {
+  if (!count) return undefined;
+  return `${count} code ${count === 1 ? 'reference' : 'references'} dropped that didn't match the change`;
 }
 
 /** "Code excerpts: 2 kept, 1 trimmed, 1 dropped", or nothing when the explanation met none. */
@@ -246,7 +254,12 @@ export function readVerification(value: unknown): ExplanationVerification | unde
       fileContents: v.context.fileContents === true,
       importedFiles: count(v.context.importedFiles) ?? 0,
     },
-    grounding: { ...(grounding as GroundingStats), ...(meaningTotal(meaningFlagged) ? { meaningFlagged } : {}) },
+    grounding: {
+      ...(grounding as GroundingStats),
+      ...(meaningTotal(meaningFlagged) ? { meaningFlagged } : {}),
+      // Items the exact anchor checks dropped (lib/anchor-checks.ts); absent before.
+      ...(count(g.dropped) ? { dropped: count(g.dropped) } : {}),
+    },
     ...(excerpts && Object.values(excerpts).every((n) => n !== undefined)
       ? { excerpts: excerpts as ExcerptCounts }
       : {}),

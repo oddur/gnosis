@@ -1,3 +1,4 @@
+import type { AnchorDrop } from './anchor-checks';
 import { parseModelJson } from './json-repair';
 import { unsupportedSchemaFlag, type GenerateOptions } from './provider';
 import {
@@ -29,6 +30,8 @@ export interface SymbolNotesRequest {
   stop?: AbortSignal;
   generate: (options: GenerateOptions) => Promise<string>;
   onProgress?: (done: number, total: number) => void;
+  /** Collects the notes left out because they quote code their symbol's source lacks (lib/anchor-checks.ts). */
+  dropped?: AnchorDrop[];
 }
 
 /**
@@ -67,7 +70,7 @@ export async function generateSymbolNotes(request: SymbolNotesRequest): Promise<
       content: symbolNotesPrompt(batch),
       ...(structured ? { jsonSchema: SYMBOL_NOTES_SCHEMA } : {}),
     });
-    return parseSymbolNotes(parseModelJson(text), batch);
+    return parseSymbolNotes(parseModelJson(text), batch, request.dropped);
   };
   const run = async (batch: readonly SymbolCandidate[]): Promise<SymbolNote[]> => {
     try {

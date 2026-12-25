@@ -1,5 +1,6 @@
 import { createPatch } from 'diff';
 import { PROSE_STYLE_RULES } from './prose-style';
+import { symbolNoteCodeProblem, type AnchorDrop } from './anchor-checks';
 import { parseDiffLines } from './diff-lines';
 import type { GapPart } from './diff-gaps';
 import type { MoveNoteAt } from './moved-symbols-view';
@@ -465,10 +466,15 @@ const words = (text: string) => (text ? text.split(/\s+/).length : 0);
 const clean = (value: unknown) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
 
 /**
- * The batch's notes from the model's answer. An entry for an unknown id, a repeated id, or text over the limits is
- * dropped: that symbol has no note this time and is asked about again on the next update. A skip is kept.
+ * The batch's notes from the model's answer. An entry for an unknown id, a repeated id, text over the limits, or a
+ * code span its symbol's source does not hold is dropped: that symbol has no note this time and is asked about again on the next update. A skip is kept.
  */
-export function parseSymbolNotes(value: unknown, batch: readonly SymbolCandidate[]): SymbolNote[] {
+export function parseSymbolNotes(
+  value: unknown,
+  batch: readonly SymbolCandidate[],
+  /** Collects the notes left out because a code span names code the symbol's source lacks (lib/anchor-checks.ts). */
+  dropped?: AnchorDrop[]
+): SymbolNote[] {
   const list =
     value && typeof value === 'object' && Array.isArray((value as { notes?: unknown }).notes)
       ? (value as { notes: unknown[] }).notes
@@ -494,6 +500,12 @@ export function parseSymbolNotes(value: unknown, batch: readonly SymbolCandidate
       words(doesText) + words(changedText) > NOTE_MAX_WORDS
     )
       continue;
+    // Fail closed: a code span the symbol's own source does not hold leaves the symbol without a note.
+    const problem = symbolNoteCodeProblem({ does: doesText, changed: changedText }, symbol);
+    if (problem) {
+      dropped?.push({ kind: 'symbol-note', reason: problem });
+      continue;
+    }
     notes.push({ ...toNote(symbol), does: doesText, ...(changedText ? { changed: changedText } : {}) });
   }
   return notes;
