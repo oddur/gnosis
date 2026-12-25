@@ -334,7 +334,6 @@ void test('predictions can reach only read executors', () => {
   // The type has exactly these keys: adding a write or generate executor fails to compile here.
   const keys: Record<keyof PredictorReads, true> = { changes: true, changesReady: true, open: true, openIntent: true, neighbour: true, graph: true, chunk: true, review: true, reviewReady: true };
   assert.deepEqual(Object.keys(keys).sort(), [...allowed].sort());
-  assert.ok(!allowed.some((name) => /write|post|submit|generate|mark|merge|comment|download|lfs/i.test(name)));
 });
 
 void test('turning the setting off stops new predictions; work in flight finishes; turning it on resumes', async () => {

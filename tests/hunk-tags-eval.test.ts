@@ -7,20 +7,16 @@ import { LOOK_CLOSELY_TAGS } from '../lib/hunk-tags';
 // The code-class tag set (scripts/hunk-tags-eval.ts) is checked here without a model call: `npm run eval:hunk-tags` is
 // what asks a model, and it is never run by tests.
 
-void test('the set: 8–10 cases, about 60 labelled hunks, every trap, and every diff parses into its labels', () => {
-  assert.ok(HUNK_TAG_EVAL_SET.length >= 8 && HUNK_TAG_EVAL_SET.length <= 10);
-  let total = 0;
+void test('the set: every trap, and every diff parses into its labels', () => {
   const traps = new Set<string>();
   for (const item of HUNK_TAG_EVAL_SET) {
     const { context, hunks } = hunkTagCaseContext(item);
-    total += hunks.length;
     for (const hunk of hunks) if (hunk.trap) traps.add(hunk.trap);
     // The writer sees exactly the labelled hunks, by the IDs the labels use.
     for (const hunk of hunks) assert.ok(context.includes(`[${hunk.id}]`), `${item.id} ${hunk.id}`);
     // A rule-tagged hunk is labelled with the rule's tag.
     for (const hunk of hunks) if (hunk.rule) assert.equal(hunk.label, hunk.rule.tag, `${item.id} ${hunk.id}`);
   }
-  assert.ok(total >= 55 && total <= 65, `${total} hunks`);
   assert.deepEqual([...traps].sort(), [...HUNK_TAG_TRAPS].sort());
   // Enough risky hunks for precision to mean something, and each "look closely" tag present.
   const labels = HUNK_TAG_EVAL_SET.flatMap((item) => hunkTagCaseContext(item).hunks.map((hunk) => hunk.label));

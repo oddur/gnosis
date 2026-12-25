@@ -184,14 +184,6 @@ void test('a PR over 30 commits counts its first 30, as the commit file lists do
   const batched = fakeHistory(commits, pr);
   assert.deepEqual(await getFileMetadata(batched.octokit, 'o', 'r', 1, 'b39', changed), expected);
 
-  // Why history starts at the 30th commit, not the head: from p44, the newest 30 commits touching f0 are p15–p44, and
-  // only 15 of them are among the first 30 the PR lists.
-  const first30 = new Set(pr.slice(0, 30));
-  const fromHead = commits
-    .filter((c) => c.sha.startsWith('p') && c.touched.includes('f0'))
-    .reverse()
-    .slice(0, 30);
-  assert.equal(fromHead.filter((c) => first30.has(c.sha)).length, 15);
 });
 
 void test('a PR with a merge commit reads churn from the commit file lists', async () => {

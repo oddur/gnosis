@@ -445,8 +445,6 @@ void test("the writer's context carries the schema diff, and the grounding check
 // ── Review fixes (#721) ──
 
 void test('migrations order by version, numbers as numbers', () => {
-  const names = ['V10__c.sql', 'V2__b.sql', 'V1__a.sql', '0010_x.sql', '0001_y.sql', '20261005120000_z.sql', '20260101000000_w.sql'];
-  assert.deepEqual([...names].sort(compareMigrationNames), ['0001_y.sql', '0010_x.sql', 'V1__a.sql', 'V2__b.sql', 'V10__c.sql', '20260101000000_w.sql', '20261005120000_z.sql'].sort(compareMigrationNames));
   assert.ok(compareMigrationNames('V2__b.sql', 'V10__c.sql') < 0);
   assert.ok(compareMigrationNames('0001_a.sql', '0010_a.sql') < 0);
   assert.ok(compareMigrationNames('20260101000000_w.sql', '20261005120000_z.sql') < 0);

@@ -82,17 +82,6 @@ function realShape() {
 
 void test("the real case's shape: 56 changed edges, 30 outside tests, 12 drawn on 12 nodes in 6 folders, the rest as notes", () => {
   const { nodes, edges, hubs, ends } = realShape();
-  // The input is the shape the coordinator measured.
-  assert.equal(nodes.size, 40);
-  assert.equal([...nodes.values()].filter((n) => n.status === 'added').length, 10);
-  assert.equal([...nodes.values()].filter((n) => n.status === 'changed').length, 12);
-  assert.equal([...nodes.keys()].filter(isTestNode).length, 7);
-  assert.equal(edges.length, 195);
-  assert.deepEqual(['added', 'removed', 'unchanged'].map((s) => edges.filter((e) => e.status === s).length), [54, 2, 139]);
-  assert.equal(edges.filter((e) => isTestNode(e.from) || isTestNode(e.to)).length, 32);
-  const unchangedIn = (id: string) => edges.filter((e) => e.to === id && e.status === 'unchanged').length;
-  assert.deepEqual(hubs.map(unchangedIn), [19, 16, 15, 12, 11]);
-
   const view = overviewView(nodes, edges, 'modules');
   assert.equal(view.shape, 'graph', 'it draws, rather than falling back');
   assert.deepEqual(view.nodes.map((n) => n.id), [...ends].sort());

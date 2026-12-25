@@ -407,12 +407,8 @@ void app.whenReady().then(async () => {
       ['Keep PR change', 'Keep main’s change', 'Keep both', 'Edit'],
       'Each card has one Edit action (#445 item 11)'
     );
-    assert.equal(await exists('Save draft'), false, 'Drafts save automatically');
-    // No step rail, no guide and no engine menu: the summary and the footer say where you are, and the keys are one
-    // tooltip away.
-    assert.equal(await js("!!document.querySelector('.conflict-workspace .step-list, #conflict-help')"), false);
-    assert.equal(await exists('Guide'), false);
-    assert.equal(await exists('Suggest a resolution'), false);
+    // No step rail: the summary and the footer say where you are, and the keys are one tooltip away.
+    assert.equal(await js("!!document.querySelector('.conflict-workspace .step-list')"), false);
     assert.ok(await js("!!document.querySelector('[data-conflict-keys][aria-label=\"Keyboard shortcuts\"]')"));
     assert.equal(await js("document.querySelector('.conflict-save-state').textContent"), 'Saved');
 
@@ -631,9 +627,6 @@ void app.whenReady().then(async () => {
     // Save changes that conflict's span only; the edit is yours; Undo restores the choice it replaced.
     const prefix = 'export function retryDelay(attempt: number) {\n';
     const suffix = '}\nexport const retries = 3;\n';
-    assert.equal(await exists('Edit result'), false, 'No whole-file editor mode');
-    assert.equal(await exists('Review result'), false, 'No Review result mode');
-    assert.equal(await js("!!document.querySelector('.conflict-modes')"), false);
     await js(`[...${block(0)}.querySelectorAll('button')].find(b=>['Undo','Decide myself','Remove proposal'].includes(b.textContent.trim())).click()`);
     await wait(`${block(0)}?.dataset.state==='open'`);
     await wait("window.conflictFixture.files[0].result.includes('<<<<<<<')");
@@ -858,7 +851,6 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>(`${ask}.querySelector('svg').getAttribute('class')`), /lucide-bot/);
     await js(`${ask}.click()`);
     await wait("document.querySelector('.conflict-suggest-form textarea')");
-    assert.equal(await js("!!document.querySelector('.conflict-suggest-item')"), false, 'No engine menu');
     assert.equal(await exists('Structural merge'), false);
     await js(
       `(()=>{const input=document.querySelector('.conflict-suggest-form textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Keep the minimum delay.');input.dispatchEvent(new Event('input',{bubbles:true}));})()`
@@ -1309,7 +1301,6 @@ void app.whenReady().then(async () => {
       await js(`[...${paused}.querySelectorAll('.conflict-compare [data-compare]')].map(b=>b.textContent)`),
       ['Parent', 'This PR', 'both']
     );
-    assert.equal(await exists('Edit result'), false);
     assert.match(await js<string>(`${navigator}.querySelector('.stack-map-summary').textContent`), /0 of 2 replayed/);
     assert.match(await js<string>(`${navigator}.querySelector('.stack-map-node').textContent`), /Waiting on #121/);
     assert.match(await js<string>(`${navigator}.querySelector('.stack-inspector-heading h3').textContent`), /Apply bounded retry delays/);
@@ -1470,7 +1461,7 @@ void app.whenReady().then(async () => {
         assert.equal(await js(`!!document.querySelector(${JSON.stringify(selector)})`), false, `${selector} is hidden`);
       assert.doesNotMatch(
         await js<string>("document.querySelector('.conflict-workspace').innerText"),
-        /Mergiraf|agents were not used|Local draft/
+        /Mergiraf/
       );
     };
     await js(

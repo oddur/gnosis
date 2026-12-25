@@ -187,7 +187,8 @@ void test('summary copy never calls Actions jobs outside GitHub Actions', () => 
   const raw = supersededChecks();
   const unlisted = externalCheckGroups({ url, headSha: sha, checkedAt: 0, checks: raw }, supersededWorkflowRuns(sha));
   const attention = unlisted[0].counts.attention;
-  assert.equal(attentionSourceSummary(unlisted, attention), 'All are in workflow runs not listed here');
+  assert.match(attentionSourceSummary(unlisted, attention), /not listed here/);
+  assert.doesNotMatch(attentionSourceSummary(unlisted, attention), /outside GitHub Actions/);
   assert.doesNotMatch(hiddenFailureNotice(unlisted), /outside GitHub Actions/);
   const depot = check(90, 'Server check', 'failure', {
     provider: 'Depot Checks',
@@ -197,13 +198,11 @@ void test('summary copy never calls Actions jobs outside GitHub Actions', () => 
     { url, headSha: sha, checkedAt: 0, checks: [...raw, depot] },
     supersededWorkflowRuns(sha)
   );
-  assert.equal(
-    attentionSourceSummary(mixed, attention + 1),
-    `1 is outside GitHub Actions · ${attention} are in workflow runs not listed here`
-  );
+  assert.match(attentionSourceSummary(mixed, attention + 1), /1 is outside GitHub Actions/);
+  assert.match(attentionSourceSummary(mixed, attention + 1), new RegExp(`${attention} are .*not listed here`));
   assert.match(hiddenFailureNotice(mixed), /1 failed in Depot Checks, outside GitHub Actions/);
   const external = externalCheckGroups({ url, headSha: sha, checkedAt: 0, checks: [depot] }, []);
-  assert.equal(attentionSourceSummary(external, 1), 'It is outside GitHub Actions');
+  assert.match(attentionSourceSummary(external, 1), /outside GitHub Actions/);
 });
 
 void test('queue signals, attention and merge readiness ignore superseded runs', async () => {

@@ -29,7 +29,7 @@ void test('a locator this version cannot follow opens the tab with a note, never
   assert.ok(support.supported);
   assert.deepEqual(support.target, { kind: 'pr', pr, tab: 'changes' }, 'The locator is not passed on');
   assert.equal(support.note?.title, 'Opened oddur/gnosis#160');
-  assert.match(support.note.description ?? '', /Links to a file or line are not supported yet, so Gnosis opened the Changes tab/);
+  assert.match(support.note.description ?? '', /Changes tab/);
   const comment = linkSupport(link('gnosis://open?url=https%3A%2F%2Fgithub.com%2Foddur%2Fgnosis%2Fpull%2F160%23issuecomment-5'), 'os');
   assert.ok(comment.supported);
   assert.deepEqual(comment.target, { kind: 'pr', pr, tab: 'feedback' });
@@ -89,8 +89,12 @@ void test('signed out and muted PRs are blocked before any GitHub read; a link n
 });
 
 void test('refusals become a short reason and never echo the link', () => {
-  assert.deepEqual(linkErrorNotice({ code: 'bad-parameter', route: 'pr' }), { title: 'Could not open link', description: 'The link has a value Gnosis cannot use. (pr link)' });
-  assert.deepEqual(linkErrorNotice({ code: 'unsupported-version' }), { title: 'Could not open link', description: 'This link needs a newer version of Gnosis.' });
+  const badParameter = linkErrorNotice({ code: 'bad-parameter', route: 'pr' });
+  assert.equal(badParameter.title, 'Could not open link');
+  assert.match(badParameter.description ?? '', /pr link/);
+  const newer = linkErrorNotice({ code: 'unsupported-version' });
+  assert.equal(newer.title, 'Could not open link');
+  assert.match(newer.description ?? '', /newer version/);
   assert.equal(linkErrorNotice({ code: 'rate-limited', count: 195 }).title, 'Ignored 195 links');
   assert.equal(linkErrorNotice({ code: 'rate-limited', count: 1 }).title, 'Ignored 1 link');
 });

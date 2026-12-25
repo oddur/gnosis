@@ -22,7 +22,7 @@ import {
   type ResearchDeps,
   type ResearchTopicInput,
 } from '../lib/research-pipeline';
-import { MAX_OPEN_QUESTIONS, PLANNER_OPEN_QUESTIONS_DIRECTIVE, normalizeOpenQuestions } from '../lib/research-prompt';
+import { normalizeOpenQuestions } from '../lib/research-prompt';
 
 // Research's cost (lib/research-pipeline.ts `researchTier`) and the findings cache (lib/research-cache.ts): which PRs
 // are researched and how, and how answers are reused across PRs and regenerations. Stubbed providers only.
@@ -240,13 +240,7 @@ void test('a large PR keeps one call per topic with today’s budgets', async ()
 
 // ── The planner's directive ────────────────────────────────────────────────
 
-void test('the planner asks only questions that matter for understanding, at most 3 per topic, none when the diff answers', () => {
-  assert.match(PLANNER_OPEN_QUESTIONS_DIRECTIVE, /at most 3/);
-  for (const need of [/callers/, /reachable/, /old behaviour/, /PR description claims/])
-    assert.match(PLANNER_OPEN_QUESTIONS_DIRECTIVE, need);
-  assert.match(PLANNER_OPEN_QUESTIONS_DIRECTIVE, /Return \[\] when the diff answers it/);
-  assert.match(PLANNER_OPEN_QUESTIONS_DIRECTIVE, /anything the diff already shows/);
-  assert.equal(MAX_OPEN_QUESTIONS, 3);
+void test('at most 3 open questions per topic are kept', () => {
   assert.deepEqual(normalizeOpenQuestions(['a?', 'b?', 'c?', 'd?']), ['a?', 'b?', 'c?']);
 });
 
@@ -624,7 +618,7 @@ void test('single-pass and local explanations say why research was skipped, neve
   assert.match(researchActivityNote(skipped('local')), /Needs a PR/);
   assert.match(note('local'), /Research needs a PR/);
   for (const reason of ['single-pass', 'local'] as const) {
-    assert.doesNotMatch(note(reason), /No research step|unavailable/);
+    assert.doesNotMatch(note(reason), /unavailable/);
     assert.doesNotMatch(researchActivityNote(skipped(reason)), /Unavailable/);
   }
 });

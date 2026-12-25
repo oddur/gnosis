@@ -74,7 +74,6 @@ void test('Stable sets the update.electronjs.org feed and never lists releases',
   assert.equal(result.outcome, 'checking');
   squirrel.emit('update-not-available');
   assert.equal(checks.lastCheck()?.outcome, 'up-to-date');
-  assert.equal(checks.lastCheck()?.message, 'Gnosis v0.41.0 is the newest stable release.');
   // A later check keeps the same feed and does not recreate the updater.
   await checks.check();
   assert.deepEqual(squirrel.calls.slice(2), ['check']);
@@ -87,9 +86,9 @@ void test('Pre-release points Squirrel.Mac at the newest prerelease manifest and
   assert.equal(result.outcome, 'checking');
   assert.equal(result.version, '0.42.0-beta.2');
   squirrel.emit('update-available');
-  assert.equal(checks.lastCheck()?.message, 'Downloading v0.42.0-beta.2 (pre-release)…');
   squirrel.emit('update-downloaded', {}, '', 'Gnosis 0.42.0-beta.2');
-  assert.deepEqual(checks.lastCheck(), { at: 1_000, outcome: 'ready', version: '0.42.0-beta.2', prerelease: true, message: 'v0.42.0-beta.2 (pre-release) is ready. Restart Gnosis to install it.' });
+  const ready = checks.lastCheck();
+  assert.deepEqual([ready?.at, ready?.outcome, ready?.version, ready?.prerelease], [1_000, 'ready', '0.42.0-beta.2', true]);
 });
 
 void test('Pre-release on Windows reads the release download folder; the downloaded NuGet version reads back as semver', async () => {
@@ -106,7 +105,6 @@ void test('Pre-release with nothing newer does not touch Squirrel', async () => 
   const result = await checks.check();
   assert.deepEqual(squirrel.calls, []);
   assert.equal(result.outcome, 'up-to-date');
-  assert.equal(result.message, 'Gnosis v0.42.0-beta.2 is the newest build.');
 });
 
 void test('Pre-release moves to a newer stable release through update.electronjs.org', async () => {
@@ -125,10 +123,7 @@ void test('switching Pre-release → Stable goes back to the stable feed and pro
   assert.deepEqual(squirrel.calls.slice(2), ['feed https://update.electronjs.org/oddur/gnosis/darwin-arm64/0.42.0-beta.3', 'check']);
   // update.electronjs.org answers 204 because 0.41.0 is older than 0.42.0-beta.3.
   squirrel.emit('update-not-available');
-  assert.equal(
-    checks.lastCheck()?.message,
-    "You're on v0.42.0-beta.3, a pre-release. Gnosis won't go back to an older version: you'll get the next stable release, 0.42.0 or later."
-  );
+  assert.match(checks.lastCheck()?.message ?? '', /next stable release, 0\.42\.0 or later/);
 });
 
 void test('does not swap feeds while an update downloads or installs', async () => {

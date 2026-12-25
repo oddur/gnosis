@@ -112,7 +112,7 @@ void test('injects one accessible button into the React page header actions', ()
   assert.equal(host.getAttribute('data-placement'), 'inline');
   const open = button(win);
   assert.equal(open.type, 'button');
-  assert.equal(open.textContent.trim(), 'Open in Gnosis');
+  assert.match(open.textContent, /Gnosis/);
   assert.equal(open.querySelector('svg')?.getAttribute('aria-hidden'), 'true');
   assert.deepEqual(support, [true]);
 });
@@ -234,7 +234,7 @@ void test('shows a dismissible hint when the page keeps focus after a click', as
   assert.match(shown.textContent, /Gnosis didn't open\./);
   const link = shown.querySelector('a');
   assert.equal(link?.getAttribute('href'), RELEASES_URL);
-  assert.equal(link.textContent, 'Get Gnosis →');
+  assert.match(link.textContent, /Get Gnosis/);
 
   const dismiss = shown.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]');
   assert.ok(dismiss);

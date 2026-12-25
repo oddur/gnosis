@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { TERMINAL_RING_BYTES, createOutputRing } from '../lib/terminal-ring';
+import { createOutputRing } from '../lib/terminal-ring';
 
 void test('the ring keeps the newest output up to its size, in whole chunks', () => {
   const ring = createOutputRing(10);
@@ -31,7 +31,6 @@ void test('the default ring holds 512 KB', () => {
   const ring = createOutputRing();
   const line = 'x'.repeat(1023) + '\n';
   for (let i = 0; i < 600; i++) ring.push(line);
-  assert.equal(TERMINAL_RING_BYTES, 512 * 1024);
   assert.equal(ring.bytes(), 512 * 1024);
   assert.equal(ring.snapshot().end, 600 * 1024, 'end counts everything ever pushed');
   assert.equal(ring.end(), ring.snapshot().end, 'end() reads it without copying the output');

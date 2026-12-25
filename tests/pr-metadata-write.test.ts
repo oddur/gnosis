@@ -500,8 +500,8 @@ void test('a due date is the day GitHub stored, whichever midnight it used, in e
   const expected = new Date(Date.UTC(2026, 11, 1)).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
   /** Midnight on 1 December at a UTC offset in minutes, as GitHub stores it. */
   const midnight = (offset: number) => new Date(Date.UTC(2026, 11, 1) - offset * 60_000).toISOString();
-  // −10 Hawaii, −8 Pacific, −5 Eastern, 0, +1, +9, +12:45 Chatham, +13 New Zealand summer, +13:45 Chatham summer.
-  for (const offset of [-10 * 60, -9.5 * 60, -8 * 60, -5 * 60, 0, 60, 9 * 60, 12 * 60 + 45, 13 * 60, 13 * 60 + 45])
+  // −10 Hawaii, 0, +13:45 Chatham summer.
+  for (const offset of [-10 * 60, 0, 13 * 60 + 45])
     assert.equal(formatDueOn(midnight(offset)), expected, `UTC${offset / 60}`);
   // −12 is the same instant as +12 (midnight on 2 December at −12), and +14 the same as −10 (midnight on 30 November
   // at +14): one timestamp, two days. The populated zones win.

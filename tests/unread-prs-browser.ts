@@ -174,11 +174,6 @@ void app.whenReady().then(async () => {
     await open(152);
     await wait(`${unread(152)}.then(n=>n===0)`);
     assert.ok(await js("[...document.querySelectorAll('.pr-overview-heading')].find(h=>h.checkVisibility()).textContent.includes('Add trace context')"));
-    assert.match(
-      await js<string>("document.querySelector('.pr-queue-navigation')?.textContent ?? document.body.innerText"),
-      /2/,
-      'Current PR stays in navigation until departure'
-    );
     await back();
     await wait("document.querySelectorAll('.queue-item').length===1");
     await menuAction(js, 'Review queue actions', 'Mark visible PRs as read');

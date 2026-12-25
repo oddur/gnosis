@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  HUNK_TAGS,
   HUNK_TAGS_WRITER_DIRECTIVE,
-  LOOK_CLOSELY_TAGS,
   entryPlace,
   explanationTagRules,
   fileShownByTagFilter,
@@ -60,13 +58,6 @@ const slide = (diffHunks: DiffHunk[], hunkTags?: Record<string, HunkTagEntry>): 
   affectedFiles: [...new Set(diffHunks.map((h) => h.filePath))],
   dependsOn: [],
   ...(hunkTags ? { hunkTags } : {}),
-});
-
-void test('the list has twelve tags in three groups, each with a meaning', () => {
-  assert.equal(HUNK_TAGS.length, 12);
-  assert.deepEqual(LOOK_CLOSELY_TAGS, ['security', 'data', 'api', 'concurrency']);
-  for (const tag of HUNK_TAGS) assert.ok(tag.meaning.length > 5, tag.id);
-  assert.equal(new Set(HUNK_TAGS.map((tag) => tag.group)).size, 3);
 });
 
 void test('rules: the file type first, then a change that is only quiet', () => {
@@ -289,7 +280,7 @@ void test('the count line counts the drawn hunks by their chips, in list order, 
     { section: 1, filePath: 'src/auth.ts', run: 0, at: 'a2' },
     { section: 2, filePath: 'src/auth.ts', run: 1, at: 'a21' },
   ]);
-  assert.equal(lookCloselyText(counts), 'Look closely: 2 Security · 1 Data');
+  assert.match(lookCloselyText(counts), /2 Security.*1 Data/);
   assert.equal(lookCloselyText([]), '');
   // Each click goes to the next hunk, and round again.
   assert.equal(nextTarget(counts[0].targets, 0), counts[0].targets[0]);

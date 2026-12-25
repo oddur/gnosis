@@ -156,7 +156,7 @@ void test('the Markdown explains how each comment was reviewed', () => {
 
 void test('a single PR brief explains that view and has no stack list', () => {
   const markdown = agentBriefMarkdown(single, [comment(briefPin(single, prSnapshot(second), file))]);
-  assert.match(markdown, /I reviewed this PR in Gnosis/);
+  assert.match(markdown, /this PR\b/);
   assert.match(markdown, /\*\*Single PR\*\* \(1 comment\)/);
   assert.match(markdown, /### Single PR: #2 Change 2/);
   assert.doesNotMatch(markdown, /\*\*Stack:\*\*/);

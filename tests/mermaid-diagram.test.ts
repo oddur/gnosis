@@ -281,7 +281,8 @@ void test('context nodes read in normal ink with a thin neutral border; only rem
     const tokens = DIAGRAM_TOKENS[theme];
     const defs = roleClassDefs(tokens).split('\n');
     const context = defs.find((line) => line.startsWith('classDef context')) ?? '';
-    assert.match(context, new RegExp(`fill:transparent,stroke:${tokens.input},stroke-width:1px,color:${tokens.foreground}$`));
+    assert.match(context, new RegExp(`stroke:${tokens.input},stroke-width:1px`));
+    assert.match(context, new RegExp(`color:${tokens.foreground}`));
     assert.doesNotMatch(context, new RegExp(tokens.mutedForeground));
     assert.match(defs.find((line) => line.startsWith('classDef removed')) ?? '', new RegExp(`color:${tokens.mutedForeground}`));
     assert.match(defs.find((line) => line.startsWith('classDef external')) ?? '', /stroke-dasharray:6 4/);

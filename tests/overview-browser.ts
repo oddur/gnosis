@@ -184,7 +184,6 @@ void app.whenReady().then(async () => {
       softOk(entry.title.trim() && entry.prs, `${entry.id}: every chain line is a full line with a title, or the base of a stack its title names`);
       if (entry.also) softOk(entry.listed.length === 1, `${entry.id}: its "${entry.also}" link points at the row that lists it there`);
     }
-    softOk(!(await js<boolean>(`!!document.querySelector('${P} [data-overview-chain-ref], ${P} .morning-chain-where') || [...document.querySelectorAll('${P} .morning-chain')].some(c=>/\bin (Next up|To decide|Waiting on you|another section)\b/.test(c.textContent))`)), 'no "in Next up" placeholders in chains');
   };
   // Every PR line shows a check state, and says it in its description.
   const checksEverywhere = async () => {
@@ -227,11 +226,10 @@ void app.whenReady().then(async () => {
     return items;
   };
   // No time estimates anywhere on the page: no "~5 min" or "1 h+" on a row, no total in a heading, none in a tooltip,
-  // label or description, and no effort column.
+  // label or description.
   const noEffort = async (label: string) => {
     const found = await js<string[]>(`(()=>{const o=document.querySelector('${P} .overview');const texts=[o.textContent,...[...o.querySelectorAll('[title],[aria-label],[aria-description]')].flatMap(e=>[e.getAttribute('title'),e.getAttribute('aria-label'),e.getAttribute('aria-description')])].filter(Boolean);return texts.filter(t=>/\\bmin\\b|\\d h\\+|estimated time|about \\d+ minutes?|an hour or more/i.test(t)).map(t=>t.slice(0,120))})()`);
     soft(found, [], `${label}: no effort text on the page`);
-    softOk(!(await js<boolean>(`!!document.querySelector('${P} .morning-effort, ${P} .morning-section-summary, ${P} [data-overview-effort]')`)), `${label}: no effort column or total`);
   };
   // Ages line up: one right edge per section.
   const agesAligned = async (label: string) => {
@@ -514,7 +512,6 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`document.activeElement?.dataset.overviewPointer ?? null`), 'next', 'the pointer is a link in the tab order');
     await key('Tab');
     assert.equal(await focusedRow(), 'others|person:lena');
-    await wait(`!${tooltip}`, 40).catch(() => undefined);
     await both('keyboard-focus');
 
     step = 'nudge-failure';

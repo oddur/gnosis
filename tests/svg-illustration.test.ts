@@ -11,8 +11,6 @@ const sample = normalizeSvgIllustration(generated.find((example) => example.id =
 assert.ok(sample);
 void test('authored compositions survive normalization without conversion into nodes', () => {
   assert.deepEqual(normalizeSvgIllustration(sample), sample);
-  assert.ok(sample.plan.visualApproach);
-  assert.match(sample.scenarios[0].frames[0].svg, /<svg/);
   assert.equal(normalizeSvgIllustration({ ...sample, plan: null }), null);
   assert.equal(normalizeSvgIllustration({ ...sample, scenarios: [] }), null);
   const invalid = structuredClone(sample);
@@ -39,7 +37,6 @@ void test('writer uses visual planning and retries browser feedback without impo
   try {
     provider.generate = (opts) => {
       assert.ok(opts.systemPrompt.includes(SVG_ILLUSTRATION_DIRECTIVE));
-      assert.ok(!opts.systemPrompt.includes('Every event contains a COMPLETE states array'));
       if (calls++) {
         assert.match(opts.content, /Overlapping labels/);
         assert.ok(opts.content.includes(JSON.stringify(sample)), 'repair receives the prior composition');

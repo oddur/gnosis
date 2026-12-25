@@ -111,21 +111,16 @@ void test('a personal access token gets token instructions instead of Sign in ag
   assert.equal(githubTokenKind('github_pat_abc'), 'fine-grained');
   assert.equal(githubTokenKind('ghu_abc'), 'app');
   assert.equal(githubTokenKind('0123456789abcdef0123456789abcdef01234567'), 'unknown');
-  assert.equal(GITHUB_TOKEN_URL, 'https://github.com/settings/tokens/new?scopes=repo,read:org,workflow&description=Gnosis');
-  assert.deepEqual(scopePromptCopy({ scopes: ['repo'], tokenKind: 'classic' }), {
-    kind: 'token',
-    text: 'Your personal access token is missing: read:org, workflow. Create a token with repo, read:org and workflow, then sign in with it.',
-    url: GITHUB_TOKEN_URL,
-  });
-  assert.equal(
-    scopePromptCopy({ scopes: ['repo', 'read:org'], tokenKind: 'classic' }).text,
-    'Your personal access token is missing: workflow. Create a token with repo, read:org and workflow, then sign in with it.'
-  );
+  assert.match(GITHUB_TOKEN_URL, /[?&]scopes=repo,read:org,workflow&/);
+  const classic = scopePromptCopy({ scopes: ['repo'], tokenKind: 'classic' });
+  assert.equal(classic.kind, 'token');
+  assert.equal('url' in classic ? classic.url : undefined, GITHUB_TOKEN_URL);
+  assert.match(classic.text, /missing: read:org, workflow\./);
+  assert.match(scopePromptCopy({ scopes: ['repo', 'read:org'], tokenKind: 'classic' }).text, /missing: workflow\./);
   // A refused write names what needs the permission first.
-  assert.equal(
-    scopePromptCopy({ scopes: ['repo', 'read:org'], tokenKind: 'classic' }, NEEDS).text,
-    `${NEEDS} Your personal access token is missing: workflow. Create a token with repo, read:org and workflow, then sign in with it.`
-  );
+  const refused = scopePromptCopy({ scopes: ['repo', 'read:org'], tokenKind: 'classic' }, NEEDS).text;
+  assert.ok(refused.startsWith(NEEDS), refused);
+  assert.match(refused, /missing: workflow\./);
   // Gnosis's own sign-in, older main processes and fine-grained tokens keep Sign in again.
   assert.deepEqual(scopePromptCopy({ scopes: ['repo'], tokenKind: 'oauth' }), { kind: 'sign-in', text: GITHUB_SCOPE_PROMPT });
   assert.deepEqual(scopePromptCopy({ scopes: ['repo'] }), { kind: 'sign-in', text: GITHUB_SCOPE_PROMPT });

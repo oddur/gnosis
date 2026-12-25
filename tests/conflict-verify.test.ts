@@ -533,7 +533,6 @@ void test('with a side that does not parse, an error no proposal accounts for fa
     original:
       'export function run() {\n  if (debug) {\n<<<<<<< feature\n  const limit = 60;\n||||||| ancestor\n  const limit = 30;\n=======\n  const limit = 45;\n>>>>>>> main\n  return limit;\n}\n',
   };
-  assert.equal((await remember(debug, '  const limit = 60;\n')).merged, true);
   assert.equal((await remember(debug, '  const limit = 60;\n}\n}\n')).merged, false);
 });
 

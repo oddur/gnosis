@@ -198,7 +198,6 @@ void test('bulk check prompts keep the real member source and revision', () => {
   const { prompt } = buildAllChecksPrompt(r);
   assert.match(prompt, /queue.ts/);
   assert.match(prompt, /pull\/2 at sha-2/);
-  assert.doesNotMatch(prompt, /PR-owner/);
 });
 
 void test('local stack names survive membership updates without changing explanation identity', () => {

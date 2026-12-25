@@ -4,8 +4,8 @@
 // minutes, and a failure there costs a whole round. The suites open real Electron windows that take focus.
 //
 //   npm run test:native-local                       # every suite (about an hour)
-//   npm run test:native-local -- --shard 1/4        # the suites of CI's "Browser (macos-latest 1/4)"
-//   npm run test:native-local -- --list --shard 1/4
+//   npm run test:native-local -- --shard 1/3        # the suites of CI's "Browser (macos-latest 1/3)"
+//   npm run test:native-local -- --list --shard 1/3
 //   npm run test:native-local -- --os-sensitive --shard 1/2   # a pull request's "Browser (macos-latest 1/2, OS-sensitive)"
 //   npm run test:native-local -- --work-area 1280x800
 //

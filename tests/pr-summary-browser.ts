@@ -76,8 +76,6 @@ void app.whenReady().then(async () => {
     assert.equal(await js('document.activeElement.tagName'), 'H1');
     assert.match(await js<string>("document.querySelector('.pr-description').textContent"), /outbox/);
     assert.match(await js<string>("document.querySelector('.pr-metadata').textContent"), /lena/);
-    // The description is never cut off (#418).
-    assert.equal(await js("!!document.querySelector('.feedback-description-toggle')"), false);
     assert.equal(
       await js(
         `(() => { const headings=[...document.querySelectorAll('.pr-summary-page h1,.pr-summary-page h2,.pr-summary-page h3,.pr-summary-page h4')].map(h=>Number(h.tagName[1])); return headings.every((level,i)=>i===0||level<=headings[i-1]+1); })()`

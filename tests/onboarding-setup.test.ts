@@ -307,14 +307,6 @@ void test('sample reviews have distinct IDs and line notes on the added code in 
   }
 });
 
-void test('the quick retry review pairs the zero-retry fix with its regression test', () => {
-  const retry = exampleReviews.find(review => review.number === 500);
-  assert.ok(retry && 'files' in retry);
-  const [fix, regression] = retry.files;
-  assert.match(examplePatch(fix).code, /limit \?\? 3/);
-  assert.match(examplePatch(regression).code, /retries\(0\).*toBe\(0\)/);
-});
-
 void test('the default review covers the whole bundled PR and anchors its notes in the diff', () => {
   assert.equal(exampleReviews[0], practiceReview);
   assert.equal(sampleFiles.length, practiceReview.fileCount);

@@ -621,7 +621,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelectorAll('.explanation-section').length"), 3);
     assert.equal(
       await js(
-        '!!document.querySelector(\'.review-bottom-nav,.explanation-inspect,.explanation-code-scroll,[aria-label="Review pane"]\')'
+        '!!document.querySelector(\'.review-bottom-nav,[aria-label="Review pane"]\')'
       ),
       false
     );
@@ -1216,7 +1216,6 @@ void app.whenReady().then(async () => {
     await openSavedExplanation('brief');
     await waitBrief(`!!${intro}?.querySelector('[data-explanation-brief]')`);
     assert.equal(await js(`${intro}.hasAttribute('data-brief')`), true);
-    assert.equal(await js("!!document.querySelector('[data-explanation-view-toggle], .explanation-view-switch')"), false, 'no Brief · Full toggle');
     assert.equal(await js(`[...${intro}.querySelectorAll('h2')].map(h=>h.textContent).join('|')`), 'Commands now wait for a free queue slot before they run', 'the headline is the heading; no Change overview');
     assert.deepEqual(await js(`[...${intro}.querySelectorAll('.explanation-brief-part > h3, .explanation-brief-takeaways > h3')].map(h=>h.textContent)`), ['What changed', 'Why', 'What it means', 'Key takeaways']);
     assert.equal(await js(`${intro}.querySelectorAll('.explanation-brief-ideas > li').length`), 2);

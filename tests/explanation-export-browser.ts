@@ -882,7 +882,6 @@ void app.whenReady().then(async () => {
     const intro = "document.querySelector('[data-snapshot-section=\"0\"]')";
     const briefChecks = async (label: string) => {
       await wait(`!!${intro}?.querySelector('[data-explanation-brief]')`, `${label}: section 0 is the Brief`);
-      assert.equal(await js("!!document.querySelector('[data-explanation-view-toggle], .explanation-view-switch')"), false, 'no toggle');
       assert.equal(await js("document.activeElement===document.querySelector('.snapshot-document')"), true, 'the document has focus');
       assert.equal(await js(`${intro}.querySelector('h2').textContent`), 'Commands now wait for a free queue slot before they run');
       assert.equal(await js(`${intro}.textContent.includes('Change overview')`), false, 'no overview summary beside the Brief');

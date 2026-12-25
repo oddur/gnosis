@@ -152,12 +152,9 @@ void test('normalizes the channel preference', () => {
 });
 
 void test('explains the no-downgrade rule when a pre-release build is on Stable', () => {
-  assert.equal(
-    stableChannelNote('0.42.0-beta.3'),
-    "You're on v0.42.0-beta.3, a pre-release. Gnosis won't go back to an older version: you'll get the next stable release, 0.42.0 or later."
-  );
+  assert.match(stableChannelNote('0.42.0-beta.3') ?? '', /0\.42\.0-beta\.3, a pre-release/);
   assert.equal(stableChannelNote('0.42.0'), null);
   assert.equal(upToDateMessage('stable', '0.42.0-beta.3'), stableChannelNote('0.42.0-beta.3'));
-  assert.equal(upToDateMessage('stable', '0.42.0'), 'Gnosis v0.42.0 is the newest stable release.');
-  assert.equal(upToDateMessage('prerelease', '0.42.0-beta.3'), 'Gnosis v0.42.0-beta.3 is the newest build.');
+  assert.match(upToDateMessage('stable', '0.42.0'), /0\.42\.0 is the newest stable/);
+  assert.match(upToDateMessage('prerelease', '0.42.0-beta.3'), /0\.42\.0-beta\.3 is the newest build/);
 });

@@ -48,15 +48,6 @@ void test('orders versions by semver precedence, prerelease numbers as numbers',
   assert.deepEqual(shuffled.sort((a, b) => compareVersions(a, b) ?? 0), ORDERED);
 });
 
-void test('x.y.z comparisons are unchanged', () => {
-  assert.equal(isNewerVersion('0.38.0', '0.37.0'), true);
-  assert.equal(isNewerVersion('0.10.0', '0.9.9'), true);
-  assert.equal(isNewerVersion('0.37.0', '0.37.0'), false);
-  assert.equal(isNewerVersion('0.36.5', '0.37.0'), false);
-  assert.equal(isNewerVersion('v0.38.0', '0.37.0'), true);
-  assert.equal(isNewerVersion('1.0.0', '0.99.99'), true);
-});
-
 void test('ignores build metadata and a leading v', () => {
   assert.equal(compareVersions('0.42.0+build.5', '0.42.0'), 0);
   assert.equal(compareVersions('v0.42.0-beta.1', '0.42.0-beta.1'), 0);

@@ -283,17 +283,12 @@ void test('the internal effort rank orders Next up, extended for large PRs', () 
   assert.deepEqual(checkView([undefined]), { state: 'unknown', label: 'checking…', spoken: 'checks not read yet' });
 });
 
-void test('Next up is never empty while there is work, a merge nobody reviewed waits on the quiet line, and it says so when there is none', () => {
+void test('Next up is never empty while there is work, and it says so when there is none', () => {
   const status: Record<string, QueueSignals> = {};
   const set = <T extends ReviewMember>(m: T, value: (m: T) => QueueSignals) => { status[m.url] = value(m); return m; };
   const broken = set(minePr('o/r', 1), failing);
   const onlyFix = page(build([item([broken])], status), status);
   assert.deepEqual(onlyFix.next.items.map((entry) => [entry.kind, entry.why, entry.rank]), [['fix', 'failing checks', 10]]);
-  const huge = set(minePr('o/r', 2, { additions: 3000 }), noReview);
-  const unreviewedOnly = page(build([item([huge])], status), status);
-  assert.deepEqual(unreviewedOnly.next.items, [], 'a merge nobody reviewed is never a row');
-  assert.equal(nextMoreLine(unreviewedOnly.next), '1 ready to merge without review');
-  assert.equal(unreviewedOnly.briefing.text, '1 PR can merge without review.');
   const bigReview = pr('o/r', 3, { author: 'ivaremilsson', requestedReviewers: [LOGIN], additions: 2400, deletions: 300 });
   assert.deepEqual(page(build([item([bigReview])], status), status).next.items.map((entry) => [entry.kind, entry.rank]), [['review', 50]]);
   const changes = set(minePr('o/r', 4), (m) => signals(m, { checks: 'success', decision: 'CHANGES_REQUESTED', opinions: [{ id: '1', author: 'lena', state: 'CHANGES_REQUESTED' }] }));

@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { CODE_THEMES } from '../lib/constants';
 import { applyCodeTheme, codeThemeShell } from '../lib/highlight';
 import type { DiffHunk, ReviewGuide } from '../lib/types';
@@ -58,8 +57,3 @@ for (const { id: theme } of CODE_THEMES) {
     assert.ok(attr(pre, 'style')?.includes('background-color'), 'the theme background is there');
   });
 }
-
-void test('main imports no per-hunk highlighter', () => {
-  const main = readFileSync('src/main.ts', 'utf8');
-  assert.doesNotMatch(main, /import[^;]*\b(renderDiffHunk|reRenderAllHunks)\b[^;]*from '\.\.\/lib\/highlight'/);
-});

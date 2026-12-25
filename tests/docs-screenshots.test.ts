@@ -140,7 +140,7 @@ void test('the provenance says what a scene substitutes, and nothing when it sub
   assert.doesNotMatch(plain.prompt, /substitutes/);
   assert.equal('substitutes' in plain, false);
   const swapped = provenance({ recipe: { ...recipe, substitutes: 'the showcase Brief' }, ...input });
-  assert.match(swapped.prompt, /The scene substitutes the showcase Brief\. Synthetic fixture data/);
+  assert.match(swapped.prompt, /substitutes the showcase Brief/);
   assert.equal(swapped.substitutes, 'the showcase Brief');
   assert.throws(() => validateRecipes([{ ...recipe, substitutes: ' ' }]), /"substitutes" must be a non-empty string/);
 });

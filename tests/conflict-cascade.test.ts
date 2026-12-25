@@ -15,17 +15,16 @@ const pr = (n: number, outcome: CascadePr['outcome'], extra: Partial<CascadePr> 
 const preview = (prs: CascadePr[], version = 1): CascadePreview => ({ version, url: 'https://github.com/o/r/pull/101', prs });
 
 void test('the cascade sentence names what the push settles, where it stops, and what waits (#445 item 22)', () => {
-  assert.equal(
-    cascadeSentence(preview([pr(102, 'clean'), pr(103, 'merged'), pr(104, 'conflicts', { conflicts: 1 })])),
-    'Resolving #101 also settles #102 and #103. #104 has 1 new conflict.'
-  );
-  assert.equal(
-    cascadeSentence(preview([pr(102, 'conflicts', { conflicts: 3 }), pr(103, 'waiting'), pr(104, 'waiting')])),
-    '#102 has 3 new conflicts. #103 and #104 wait for #102.'
-  );
-  assert.equal(
+  const settled = cascadeSentence(preview([pr(102, 'clean'), pr(103, 'merged'), pr(104, 'conflicts', { conflicts: 1 })]));
+  assert.match(settled, /#101 also settles #102 and #103\./);
+  assert.match(settled, /#104 has 1 new conflict\b/);
+  const stopped = cascadeSentence(preview([pr(102, 'conflicts', { conflicts: 3 }), pr(103, 'waiting'), pr(104, 'waiting')]));
+  assert.match(stopped, /#102 has 3 new conflicts/);
+  assert.match(stopped, /#103 and #104 wait for #102/);
+  assert.doesNotMatch(stopped, /settles/);
+  assert.match(
     cascadeSentence(preview([pr(102, 'carried'), pr(103, 'clean', { merges: 2, review: true }), pr(104, 'merged')])),
-    'Resolving #101 also settles #102, #103 and #104.'
+    /settles #102, #103 and #104/
   );
   // Each PR line names the PR and says whether it needs your review, never the other way round; the wording is free.
   const needsReview = /Needs your review/;
@@ -37,11 +36,10 @@ void test('the cascade sentence names what the push settles, where it stops, and
   assert.match(line(pr(105, 'conflicts', { conflicts: 2 })), /2 new conflicts[\s\S]*Needs your review/);
   assert.doesNotMatch(line(pr(106, 'waiting')), needsReview);
   // The decisive counts stay beside the sentence while the per-PR lines wait under a disclosure (#445 distill).
-  assert.equal(
-    cascadeReviewLine(preview([pr(102, 'carried'), pr(103, 'clean', { merges: 2, review: true }), pr(104, 'merged')])),
-    '2 PRs need your review. 1 PR recreates its merge commits.'
-  );
-  assert.equal(cascadeReviewLine(preview([pr(102, 'merged'), pr(103, 'waiting', { review: true })])), 'No PR needs your review.');
+  const counted = cascadeReviewLine(preview([pr(102, 'carried'), pr(103, 'clean', { merges: 2, review: true }), pr(104, 'merged')]));
+  assert.match(counted, /2 PRs need your review/);
+  assert.match(counted, /1 PR recreates its merge commits/);
+  assert.match(cascadeReviewLine(preview([pr(102, 'merged'), pr(103, 'waiting', { review: true })])), /No PR needs your review/);
 });
 
 const ID = 'a'.repeat(64);

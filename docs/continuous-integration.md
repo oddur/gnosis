@@ -4,7 +4,8 @@ Pull requests run a light set of checks. The heavy suites run on every push to `
 
 | Check                                                 | Pull request (light set) | `main`, nightly, manual run, or PR with `full-ci` (full set) |
 | ----------------------------------------------------- | ------------------------ | --------------------------------------------------- |
-| `Check (ubuntu-latest)`: TypeScript and unit tests    | Yes                      | Yes                                                 |
+| `Check (ubuntu-latest)`: lint and TypeScript         | Yes                      | Yes                                                 |
+| Linux unit tests, `Unit tests (ubuntu-latest n/2)`    | Yes                      | Yes                                                 |
 | Startup bundle, shard verification, Electron smoke    | Linux                    | Linux; Electron smoke on all platforms (on a PR, macOS's runs in `Package (macos-latest)`) |
 | `Package`: unsigned app and installers, all platforms | No                       | Yes                                                 |
 | Website, Browser extension                            | When they change         | When they change (Website on PRs only)              |
@@ -19,7 +20,7 @@ The table is for a change to the app; see [What each change runs](#what-each-cha
 
 ### macOS runners
 
-macOS runners are the scarce ones. The account runs at most 5 macOS jobs at once, and in 14 runs before 2026-12-09 a macOS job waited 155 s for a runner on average and up to 10 minutes (Linux 17 s, Windows 5 s); some were cancelled after about 15 minutes without one. So on a pull request, also with `full-ci`, macOS runs only what is likely to differ there: the OS-sensitive browser suites (`Browser (macos-latest n/2, OS-sensitive)`) and `Package (macos-latest)`. `Check (macos-latest)` (unit tests on macOS) runs on a push to `main`, the nightly run and a manual run; on a PR, `Package (macos-latest)` runs the macOS Electron smoke after its build instead. Linux and Windows run on a PR what they ran before. The macOS browser shards run at most 2 at a time (`max-parallel: 2` on `native-browser-macos`), so one run doesn't take every macOS runner. They are a job of their own, apart from `native-browser-windows` with the same steps, because `max-parallel` limits a whole matrix, not one OS. A push to `main` then runs at most 4 macOS jobs at once, and a `full-ci` PR at most 3.
+macOS runners are the scarce ones. The account runs at most 5 macOS jobs at once, and in 14 runs before 2026-12-09 a macOS job waited 155 s for a runner on average and up to 10 minutes (Linux 17 s, Windows 5 s); some were cancelled after about 15 minutes without one. So on a pull request, also with `full-ci`, macOS runs only what is likely to differ there: the OS-sensitive browser suites (`Browser (macos-latest n/2, OS-sensitive)`) and `Package (macos-latest)`. `Check (macos-latest)` (unit tests on macOS) runs on a push to `main`, the nightly run and a manual run; on a PR, `Package (macos-latest)` runs the macOS Electron smoke after its build instead. Linux and Windows run on a PR what they ran before. On `main`, the macOS browser suites run in 3 shards at once (`max-parallel: 3` on `native-browser-macos`). They were 4 shards run 2 at a time: two rounds of about 22 minutes, which made them the longest path of 202 of the 227 full runs in December 2026. They are a job of their own, apart from `native-browser-windows` with the same steps, because `max-parallel` limits a whole matrix, not one OS. A push to `main` then takes all 5 macOS runners for the few minutes `Package (macos-latest)` runs, then 4, and a `full-ci` PR takes at most 3.
 
 ### Labels
 
@@ -40,7 +41,7 @@ The `Which checks run` job (`changes`) decides two things. Its `heavy` output pi
 
 | Part      | Jobs                                                                                                   | Changed by                                                                                                              |
 | --------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| App       | Check, Browser (Linux shards), Unit tests (Windows), Package, and the macOS and Windows browser suites | any file that is not documentation, the website or the extension; also the extension (its unit tests run in `npm test`) |
+| App       | Check, Unit tests (Linux, Windows), Browser (Linux shards), Package, and the macOS and Windows browser suites | any file that is not documentation, the website or the extension; also the extension (its unit tests run in `npm test`) |
 | Website   | Website (the site build with its docs check, PRs only; `site.yml` builds `main`)                       | `site/`                                                                                                                 |
 | Extension | Browser extension                                                                                      | `extensions/`                                                                                                           |
 | Worker    | Share Worker (every push to `main` that changes the app too: its content page inlines the reader)      | `share/`, and the reader's files its content page inlines (`vite.reader.config.ts`, `src/explanation-reader.*`, …)       |
@@ -54,7 +55,7 @@ Every part runs when a change touches `package.json`, `package-lock.json`, `tsco
 CI runs these suites, so you don't need to run them locally. These runs take over the machine. If you choose to run them on your own Mac or Windows machine:
 
 ```sh
-npm run test:native-local -- --list --shard 1/4   # the suites of Browser (macos-latest 1/4)
+npm run test:native-local -- --list --shard 1/3   # the suites of Browser (macos-latest 1/3)
 npm run test:native-local -- --shard 1/4          # run them, natively
 npm run test:native-local -- --os-sensitive --shard 1/2   # a PR's Browser (macos-latest 1/2, OS-sensitive)
 ```
@@ -150,9 +151,9 @@ node scripts/check-test-timing.mjs --list      # every counted line
 node scripts/check-test-timing.mjs --update    # lower the baseline after removing waits; it never raises a count
 ```
 
-## Windows unit tests
+## Unit tests in their own jobs
 
-In the full set, `npm test` on Windows runs in two `Unit tests (windows-latest n/2)` jobs instead of in `Check (windows-latest)`. Spawning git is several times slower there, and the conflict-resolution tests, which run twice (full history and shallow), took about 16 minutes in one file. `scripts/run-unit-tests.mjs --shard i/n` gives each job a share of the files. A file that takes `test` from `tests/support/test-part.ts` runs in every job, in a separate `tsx --test` process that alone gets `GNOSIS_TEST_PART`, and each job runs every n-th of its tests. Every other file runs in a process without that variable, so it always runs in full. In a split file, `test.only`, `it`, `describe` and `suite` throw: they would register outside the part count. Use it for any other unit test file that grows that long.
+`npm test` on Linux runs in two `Unit tests (ubuntu-latest n/2)` jobs beside `Check (ubuntu-latest)`, in the light set too: the unit tests were 3 of Check's 4.7 minutes, so a PR now waits for the slower of the two jobs instead of their sum. In the full set, `npm test` on Windows runs in two `Unit tests (windows-latest n/2)` jobs instead of in `Check (windows-latest)`. Spawning git is several times slower there, and the conflict-resolution tests, which run twice (full history and shallow), took about 16 minutes in one file. `scripts/run-unit-tests.mjs --shard i/n` gives each job a share of the files. A file that takes `test` from `tests/support/test-part.ts` runs in every job, in a separate `tsx --test` process that alone gets `GNOSIS_TEST_PART`, and each job runs every n-th of its tests. Every other file runs in a process without that variable, so it always runs in full. In a split file, `test.only`, `it`, `describe` and `suite` throw: they would register outside the part count. Use it for any other unit test file that grows that long.
 
 ```sh
 node scripts/run-browser-suites.mjs --list --shard 2/8    # suites in one shard, with weights

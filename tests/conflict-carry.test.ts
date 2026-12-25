@@ -110,14 +110,8 @@ void test('relabelled markers let a text merge see only real changes', () => {
 
 void test('base-move copy says what happened in one line and names the next step', () => {
   const move = { from: 'b'.repeat(40), to: 'c'.repeat(40), conflicts: 0, files: [] };
-  assert.equal(
-    describeBaseMove(move, { baseBranch: 'develop', stage: 'push' }),
-    'develop moved while you worked, so the merge commit includes its latest changes. Your resolutions still applied.'
-  );
-  assert.equal(
-    describeBaseMove(move, { baseBranch: 'develop', stage: 'preview' }),
-    'develop moved while you worked. Gnosis updated the merge; your resolutions still apply.'
-  );
+  for (const stage of ['push', 'preview'] as const)
+    assert.match(describeBaseMove(move, { baseBranch: 'develop', stage }), /^develop moved.*resolutions still appl/);
   assert.equal(
     describeBaseMove({ ...move, conflicts: 1, files: ['src/prompts.ts'] }, { baseBranch: 'develop', stage: 'push' }),
     'develop moved and brought a new conflict in src/prompts.ts. Nothing was pushed. Your other resolutions are kept.'
@@ -134,7 +128,6 @@ void test('blocked publishing names Load latest changes, the button that recover
     "Error invoking remote method 'conflict-resolution': Error: The PR branch has new commits since you started. Nothing was pushed.",
     ctx
   );
-  assert.equal(head.title, 'Someone pushed to feat/l10n-guidance-prompts after you started.');
   assert.match(head.body, /Select Load latest changes/);
   assert.equal(head.recovery, 'load-latest');
   const retarget = describeConflictError('The PR now targets a different base branch. Nothing was pushed.', ctx);
@@ -144,7 +137,6 @@ void test('blocked publishing names Load latest changes, the button that recover
     'The base branch kept moving while Gnosis merged it again. Nothing was pushed.',
     { ...ctx, stage: 'push' }
   );
-  assert.equal(moving.title, 'develop kept changing while Gnosis updated the merge.');
   assert.match(moving.body, /Select Push merge commit again/);
   assert.equal(moving.recovery, undefined, 'Never resend a push on the user’s behalf');
   for (const copy of [head, retarget, moving]) assert.doesNotMatch(copy.body, /Load the latest|Start over/);

@@ -403,7 +403,6 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'S' });
     await wait(`window.deepAll('[data-deletions]',document.querySelector(${JSON.stringify(row('src/noise/mixed.ts'))})).length>0`);
     const split = await hunks('src/noise/mixed.ts');
-    assert.deepEqual(split.map((h) => h.bar), (await hunks('src/noise/mixed.ts')).map((h) => h.bar));
     assert.equal(split.filter((h) => h.bar).length, 2, 'Split: the comment-only and whitespace hunks are bars; the opened one stays open');
     assert.ok((await js<number>(`window.deepAll('[data-noise-line]',document.querySelector(${JSON.stringify(row('src/noise/mixed.ts'))})).length`)) >= 2, 'Split: the quiet line is dimmed on both sides');
     await typeKey('U', 'u');

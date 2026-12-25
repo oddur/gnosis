@@ -116,7 +116,6 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.review-evidence-details')?.textContent.includes('1 passed')");
     await wait("document.querySelector('.review-evidence-details')?.textContent.includes('No code discussions')");
     await capture('updated');
-    assert.equal(await js("document.querySelector('.review-evidence-details').textContent.includes('Saved:')"), false);
     win.setContentSize(1280, 1200);
     win.webContents.setZoomFactor(2);
     await wait('innerWidth===640 && innerHeight===600');
@@ -176,7 +175,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.review-evidence-details > section').length===3");
     assert.equal(await js("document.querySelectorAll('.review-evidence-row').length"), 9);
     await wait(
-      "[...document.querySelectorAll('.review-evidence-row')].filter(row=>row.textContent.includes('No code discussions')&&!row.textContent.includes('Saved:')).length===3"
+      "[...document.querySelectorAll('.review-evidence-row')].filter(row=>row.textContent.includes('No code discussions')).length===3"
     );
     await js(`(()=>{
       const scroller=document.querySelector('.pr-summary-content[data-state=active]');

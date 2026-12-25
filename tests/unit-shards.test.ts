@@ -160,6 +160,11 @@ void test('checks.yml gates the heavy jobs on the one `heavy` output, and the na
     `\${{ fromJSON(needs.changes.outputs.heavy == 'false' && '["ubuntu-latest"]' || github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}`
   );
   assert.doesNotMatch(jobs.check.if ?? '', /heavy/, 'Check runs its Linux row in the light set');
+  // The Linux unit tests run beside Check in the light set; Check runs npm test only on macOS, which has no unit job.
+  assert.doesNotMatch(jobs['unit-linux'].if ?? '', /heavy/, 'the Linux unit tests run in the light set');
+  assert.match(jobs['unit-linux'].steps?.find((step) => step.name === 'Unit tests')?.run ?? '', /run-unit-tests\.mjs --shard/);
+  const checkUnit = jobs.check.steps?.find((step) => step.name === 'Unit tests') as { if?: string } | undefined;
+  assert.equal(checkUnit?.if, "runner.os == 'macOS'");
   for (const name of ['extension', 'site']) assert.doesNotMatch(jobs[name].if ?? '', /heavy|native/, name);
 });
 

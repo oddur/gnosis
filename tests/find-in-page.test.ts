@@ -95,7 +95,7 @@ void test('Stream plan: files match by their lines or path; folded viewed files 
   assert.deepEqual(plan.content, [0]);
   assert.equal(plan.more, 0);
   assert.equal(plan.foldedViewed, 1, 'The viewed file matches in its lines, which show folded');
-  assert.deepEqual(streamFindNotes(plan, 0), ['1 matching file in Changes is folded. Expand it to search the lines.']);
+  assert.match(streamFindNotes(plan, 0).join('\n'), /^1 matching file .*folded/);
   // The reader opened the viewed file: its lines show, so it is searched like the others.
   const open = streamFindPlan(files, { text: 'NEEDLE', matchCase: false }, 0, new Set([3]), undefined, new Set([3]));
   assert.deepEqual(open.mount, [0, 2, 3, 4]);
@@ -117,8 +117,8 @@ void test('Stream plan: text is matched as Chromium matches it, accents and case
 
 void test('Stream notes: files whose match is only in a collapsed section are named', () => {
   const plan = { mount: [0, 1], content: [0, 1], more: 0, unsearched: 0, foldedViewed: 0 };
-  assert.deepEqual(streamFindNotes(plan, 0, 1), ['1 file in Changes matches only in a collapsed section. Expand it to search the lines.']);
-  assert.deepEqual(streamFindNotes(plan, 0, 2), ['2 files in Changes match only in collapsed sections. Expand them to search the lines.']);
+  assert.match(streamFindNotes(plan, 0, 1).join('\n'), /^1 file .*collapsed/);
+  assert.match(streamFindNotes(plan, 0, 2).join('\n'), /^2 files .*collapsed/);
   assert.deepEqual(streamFindNotes(plan, 0, 0), []);
 });
 
@@ -140,11 +140,11 @@ void test('Stream plan: files without a loaded patch are named as not searched, 
   const plan = streamFindPlan(files, { text: 'needle', matchCase: false }, 0, new Set([1, 3, 4]), undefined, new Set([4]));
   assert.deepEqual(plan.mount, [2], 'Its path still matches');
   assert.equal(plan.unsearched, 3, 'a.ts, needle.ts and c.ts (viewed, folded); b.ts is mounted, d.ts is mounted and open');
-  assert.deepEqual(streamFindNotes(plan, 0), ['3 files in Changes are not loaded. Only their names are searched.']);
-  assert.deepEqual(streamFindNotes({ mount: [], content: [], more: 1, unsearched: 0, foldedViewed: 1 }, 1), [
-    '1 more file in Changes matches. Type more to narrow the search.',
-    '2 matching files in Changes are folded. Expand them to search the lines.',
-  ]);
+  assert.match(streamFindNotes(plan, 0).join('\n'), /^3 files .*not loaded/);
+  const notes = streamFindNotes({ mount: [], content: [], more: 1, unsearched: 0, foldedViewed: 1 }, 1);
+  assert.equal(notes.length, 2);
+  assert.match(notes[0], /^1 more file /);
+  assert.match(notes[1], /^2 matching files .*folded/);
 });
 
 void test('⌘W, ⌘T and ⌘1–9 in the find bar go to the page’s tabs, and the menu does not get them', () => {

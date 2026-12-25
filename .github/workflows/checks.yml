@@ -236,9 +236,10 @@ jobs:
       - run: npm run prepare:mergiraf
       - name: Type check (TypeScript 7)
         run: npm run typecheck
-      # Windows runs the unit tests in the two `Unit tests (windows-latest n/2)` jobs instead.
+      # Linux and Windows run the unit tests in their own `Unit tests (<os> n/2)` jobs, side by side with this one, so
+      # the light set takes as long as the slower of the two instead of their sum.
       - name: Unit tests
-        if: runner.os != 'Windows'
+        if: runner.os == 'macOS'
         run: npm test
       - name: Startup bundle
         if: runner.os == 'Linux'
@@ -258,7 +259,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           node scripts/run-browser-suites.mjs --verify 8
-          node scripts/run-browser-suites.mjs --verify 4 --weights scripts/browser-suite-durations-macos.json
+          node scripts/run-browser-suites.mjs --verify 3 --weights scripts/browser-suite-durations-macos.json
           node scripts/run-browser-suites.mjs --verify 2 --os-sensitive --weights scripts/browser-suite-durations-macos.json
           node scripts/run-browser-suites.mjs --verify 5 --weights scripts/browser-suite-durations-windows.json
           node scripts/run-browser-suites.mjs --verify 3 --os-sensitive --weights scripts/browser-suite-durations-windows.json
@@ -323,6 +324,43 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  unit-linux:
+    # npm test on Linux, in two halves beside Check (ubuntu-latest), in the light set too: the unit tests were most of
+    # Check's time (3 of its 4.7 minutes in December 2026), so splitting them out halves the light set's wall time.
+    # scripts/run-unit-tests.mjs splits the files as for Windows (see unit-windows).
+    name: Unit tests (ubuntu-latest ${{ matrix.shard }}/2)
+    needs: changes
+    # Only an explicit `false` skips it: a failed or cancelled gate leaves no output, and it runs.
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Cache Electron
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      # Mergiraf's host (codeberg.org) is not reliable enough to download from on every job.
+      # prepare:mergiraf skips the download when this folder already holds the manifest's version.
+      - name: Cache Mergiraf
+        uses: actions/cache@v4
+        with:
+          path: resources/mergiraf/runtime
+          key: mergiraf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/mergiraf/manifest.json') }}
+      - run: npm ci
+      - run: npm run prepare:mergiraf
+      - name: Unit tests
+        run: node scripts/run-unit-tests.mjs --shard ${{ matrix.shard }}/2
+
   unit-windows:
     # npm test on Windows, in two halves. Spawning git is slow there: the conflict-resolution tests alone ran for 16
     # minutes when Check ran npm test. scripts/run-unit-tests.mjs gives each half half of the other files, and half of
@@ -368,9 +406,10 @@ jobs:
   # suite) and NATIVE_PR_SHARDS (pull requests) in scripts/run-browser-suites.mjs. macOS and Windows are two jobs with the
   # same steps (keep them in step), so the macOS job can have its own max-parallel: it limits a whole matrix, not one OS.
   native-browser-macos:
-    # At most 2 macOS shards run at once, so a run queues its own macOS shards instead of taking every macOS runner (the
-    # account runs at most 5 at once) and starving other runs. With Check (main only) and Package, a push to main runs at
-    # most 4 macOS jobs at once, and a full-ci PR at most 3.
+    # Every suite runs in 3 shards at once (about 29 minutes each). They used to be 4 shards at most 2 at a time: two
+    # rounds of about 22 minutes, the longest path of every run on main in December 2026 (202 of 227 full runs ended on a
+    # macOS shard). The account runs at most 5 macOS jobs at once: with Check (main only) and Package, a push to main
+    # takes all 5 for the few minutes Package runs, then 4; a full-ci PR takes at most 3.
     name: Browser (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}${{ matrix.suites == 'os-sensitive' && ', OS-sensitive' || '' }})
     needs: changes
     # Only an explicit `false` skips them: a failed or cancelled gate leaves no output, and the suites run.
@@ -379,11 +418,11 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 3
       matrix:
-        # Pull requests: the OS-sensitive suites in 2 shards (NATIVE_PR_SHARDS). Every other run: every suite in 4
+        # Pull requests: the OS-sensitive suites in 2 shards (NATIVE_PR_SHARDS). Every other run: every suite in 3
         # shards (NATIVE_SHARDS).
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","platform":"macos","shards":2,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"macos-latest","platform":"macos","shards":2,"shard":2,"timeout":35,"suites":"os-sensitive"}]' || '[{"os":"macos-latest","platform":"macos","shards":4,"shard":1,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":2,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":3,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":4,"timeout":35,"suites":"all"}]') }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","platform":"macos","shards":2,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"macos-latest","platform":"macos","shards":2,"shard":2,"timeout":35,"suites":"os-sensitive"}]' || '[{"os":"macos-latest","platform":"macos","shards":3,"shard":1,"timeout":45,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":3,"shard":2,"timeout":45,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":3,"shard":3,"timeout":45,"suites":"all"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

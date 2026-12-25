@@ -112,11 +112,10 @@ void test('a failed download surfaces with a GitHub link', () => {
   updater.emit('error', new Error('Code signature at URL did not pass validation'));
   const status = controller.status();
   assert.equal(status.state, 'failed');
-  assert.deepEqual(updateBannerView(status, 'darwin'), {
-    kind: 'failed',
-    message: 'Gnosis could not download the update: Code signature at URL did not pass validation',
-    releaseUrl: 'https://github.com/oddur/gnosis/releases/latest',
-  });
+  const view = updateBannerView(status, 'darwin');
+  assert.ok(view?.kind === 'failed');
+  assert.match(view.message, /download.*Code signature at URL did not pass validation/);
+  assert.equal(view.releaseUrl, 'https://github.com/oddur/gnosis/releases/latest');
 });
 
 void test('a failed install surfaces and is reported to main', async () => {
@@ -124,12 +123,11 @@ void test('a failed install surfaces and is reported to main', async () => {
   updater.emit('update-downloaded', {}, '', 'v0.38.0');
   await controller.restartNow();
   updater.emit('error', new Error("No update available, can't quit and install"));
-  assert.deepEqual(controller.status(), {
-    state: 'failed',
-    version: '0.38.0',
-    message: "Gnosis could not install v0.38.0: No update available, can't quit and install",
-    releaseUrl: 'https://github.com/oddur/gnosis/releases/tag/v0.38.0',
-  });
+  const status = controller.status();
+  assert.ok(status.state === 'failed');
+  assert.equal(status.version, '0.38.0');
+  assert.match(status.message, /install v0\.38\.0.*No update available/);
+  assert.equal(status.releaseUrl, 'https://github.com/oddur/gnosis/releases/tag/v0.38.0');
   assert.equal(installFailures.length, 1);
 });
 

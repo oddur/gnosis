@@ -282,13 +282,10 @@ const event = (type: NotificationEventType, n = 1, extra: Partial<NotificationEv
 });
 
 void test('priority order: review requested, changes requested and mention first; comments and approvals last', () => {
-  assert.equal(URGENCY['review-requested'], 1);
-  assert.equal(URGENCY['changes-requested'], 1);
-  assert.equal(URGENCY.mention, 1);
-  assert.equal(URGENCY['checks-failed'], 2);
-  assert.equal(URGENCY.reply, 2);
-  assert.equal(URGENCY['ready-to-merge'], 3);
-  assert.equal(URGENCY.approved, 4);
+  const urgent = Math.max(URGENCY['review-requested'], URGENCY['changes-requested'], URGENCY.mention);
+  const next = [URGENCY['checks-failed'], URGENCY.reply];
+  assert.ok(urgent < Math.min(...next) && Math.max(...next) < URGENCY['ready-to-merge']);
+  assert.ok(URGENCY['ready-to-merge'] < URGENCY.approved);
 });
 
 void test('a more urgent event closes the PR\'s notification and banners again', () => {

@@ -52,10 +52,9 @@ void test('the notice names the provider and when automatic briefings resume', (
   const pause = providerPause('codex', new Error(codexToday), now);
   assert.ok(pause);
   const time = new Date(at(10, 15, 13, 25)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  assert.equal(
-    providerPauseNotice(pause, now),
-    `Codex usage limit reached. Automatic briefings resume at ${time}. You can still generate one manually.`
-  );
+  const notice = providerPauseNotice(pause, now);
+  assert.match(notice, /Codex usage limit/);
+  assert.ok(notice.includes(`resume at ${time}`), notice);
   assert.match(providerPauseNotice({ ...pause, until: at(10, 16, 9) }, now), /resume at .+ tomorrow\./);
   const auth = providerPause('claude', new Error(claudeAuth), now);
   assert.ok(auth);
