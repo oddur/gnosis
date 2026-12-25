@@ -4228,9 +4228,8 @@ async function runExplanationGeneration(
     reportReviewPhase( { reviewId, phase: 'Resolving imports' });
 
     const allFileContents = { ...fileContents, ...headFileContents };
-    // Fire the Claude-context probe in parallel with the neighbour
-    // fetch — it hits `.claude/` and `CLAUDE.md` at head, which is
-    // independent of the import graph we're walking in neighbours.
+    // Fire the Claude-context probe in parallel with the neighbour fetch. A PR's guidelines (CLAUDE.md, AGENTS.md,
+    // `.claude/rules`, Copilot instructions) come from its merge base, never its head; local work reads the working tree.
     const [neighborFiles, projectClaudeContext] = await Promise.all([
       source.getNeighborFiles(
         textFiles.map((f) => f.filename),
@@ -4239,7 +4238,7 @@ async function runExplanationGeneration(
         smartImports ? provider : undefined,
       ),
       claudeContext
-        ? source.getProjectClaudeContext({ unfiltered: !!request.localTools })
+        ? source.getProjectClaudeContext({ unfiltered: !!request.localTools, changedPaths: allChangedFiles.flatMap((f) => [f.filename, ...(f.previous_filename ? [f.previous_filename] : [])]).filter((p) => !withheld.has(p)) })
         : Promise.resolve(null),
     ]);
     if (projectClaudeContext) {

@@ -55,7 +55,7 @@ export function researcherSystem(
 You research one topic of a pull request so its explanation can state facts beyond the diff. You read code only through the research tools, pinned to the PR's base and head commits. You have no shell and no editor${options.web ? '; the web only for external questions (WEB LOOKUPS below)' : ' and no web'}.
 
 ORDER OF WORK
-1. First read the repository's AGENTS.md and CLAUDE.md at the head commit, when they exist: they say how the code is organized.
+1. First read the repository's AGENTS.md and CLAUDE.md at the base commit, when they exist: they say how the code is organized.
 2. Answer the topic's OPEN QUESTIONS with the tools. Code at the PR's commits: ${RESEARCH_CODE_TOOLS.join(', ')}. GitHub reads: ${RESEARCH_GITHUB_TOOLS.join(', ')}.
 ${stop}${recipes}${web}
 

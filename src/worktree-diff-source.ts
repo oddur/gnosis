@@ -178,7 +178,8 @@ export class WorktreeDiffSource implements DiffSource {
     return result;
   }
 
-  getProjectClaudeContext(opts?: { unfiltered?: boolean }): Promise<ProjectClaudeContext | null> {
+  /** Local work: the guidelines as they are in the working tree, uncommitted edits included. */
+  getProjectClaudeContext(opts?: { unfiltered?: boolean; changedPaths?: readonly string[] }): Promise<ProjectClaudeContext | null> {
     return probeClaudeContext(makeFsClaudeIO(this.cwd), opts);
   }
 

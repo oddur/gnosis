@@ -910,7 +910,7 @@ export async function getFileMetadata(
 // Shared probe lives in `lib/claude-context.ts` — this function only
 // wires up the GitHub-backed IO.
 
-import { probeClaudeContext, type ClaudeContextIO } from './claude-context';
+import { probeClaudeContext, type ClaudeContextIO, type ProbeOptions as ClaudeProbeOptions } from './claude-context';
 
 export function makeGithubClaudeIO(octokit: Octokit, owner: string, repo: string, ref: string): ClaudeContextIO {
   return {
@@ -975,21 +975,35 @@ async function githubClaudeSnapshotIO(octokit: Octokit, owner: string, repo: str
   // CLAUDE.md's mode comes from the root listing above, so the texts take one more query, not two.
   const reads: BlobRequest[] = [];
   const top = answer.data.repository.top?.entries;
-  const md = top?.find((e) => e.name === 'CLAUDE.md');
-  if (!top) reads.push({ owner, repo, ref, path: 'CLAUDE.md' });
-  else if (md?.type === 'blob') reads.push({ owner, repo, ref, path: 'CLAUDE.md', mode: md.mode });
-  // Absent, or a directory: the contents API gives no text.
-  else texts.set('CLAUDE.md', null);
+  for (const name of ['CLAUDE.md', 'AGENTS.md']) {
+    const md = top?.find((e) => e.name === name);
+    if (!top) reads.push({ owner, repo, ref, path: name });
+    else if (md?.type === 'blob') reads.push({ owner, repo, ref, path: name, mode: md.mode });
+    // Absent, or a directory: the contents API gives no text.
+    else texts.set(name, null);
+  }
+  // No `.github/` directory: no Copilot instructions to read.
+  if (top && !top.some((e) => e.name === '.github' && e.type === 'tree')) {
+    texts.set('.github/copilot-instructions.md', null);
+    listings.set('.github/instructions', { file: [], dir: [] });
+  }
   const root = answer.data.repository.root;
   if (root === null || (root && root.__typename !== 'Tree')) listings.set('.claude', { file: [], dir: [] });
   else if (root?.entries) {
     listings.set('.claude', listing(root.entries));
     for (const dir of root.entries) {
       const name = dir.path.slice('.claude/'.length);
-      if (dir.type !== 'tree' || !dir.object?.entries || !['commands', 'agents', 'skills'].includes(name)) continue;
+      if (dir.type !== 'tree' || !dir.object?.entries || !['commands', 'agents', 'skills', 'rules'].includes(name)) continue;
       listings.set(dir.path, listing(dir.object.entries));
       for (const child of dir.object.entries) {
-        // Only the texts the probe reads: `*.md` in commands and agents, and each skill's SKILL.md.
+        // Only the texts the probe reads: `*.md` in commands, agents and rules, and each skill's SKILL.md.
+        if (name === 'rules' && child.type === 'tree' && child.object?.entries) {
+          // Rules may sit in subdirectories; deeper ones go through REST.
+          listings.set(child.path, listing(child.object.entries));
+          for (const rule of child.object.entries)
+            if (rule.type === 'blob' && rule.path.endsWith('.md')) reads.push({ owner, repo, ref, path: rule.path, mode: rule.mode });
+          continue;
+        }
         if (name !== 'skills') {
           if (child.type === 'blob' && child.path.endsWith('.md')) reads.push({ owner, repo, ref, path: child.path, mode: child.mode });
           continue;
@@ -1015,6 +1029,20 @@ async function githubClaudeSnapshotIO(octokit: Octokit, owner: string, repo: str
       const known = texts.get(path);
       return known !== undefined ? Promise.resolve(known) : rest.readFile(path);
     },
+    // The guideline files of the changed paths' directories: one batch of blob queries, REST for what it cannot settle.
+    readFiles: async (paths) => {
+      const unknown = [...new Set(paths.filter((path) => !texts.has(path)))];
+      if (unknown.length) {
+        const blobs = await readBlobs(octokit, unknown.map((path) => ({ owner, repo, ref, path })));
+        await Promise.all(
+          unknown.map(async (path, i) => {
+            const value = restEquivalent(blobs[i]);
+            texts.set(path, value !== undefined ? value : await rest.readFile(path));
+          })
+        );
+      }
+      return paths.map((path) => texts.get(path) ?? null);
+    },
     listDir: (path, kind) => {
       const known = listings.get(path);
       return known ? Promise.resolve(known[kind]) : rest.listDir(path, kind);
@@ -1027,7 +1055,7 @@ export async function getProjectClaudeContext(
   owner: string,
   repo: string,
   ref: string,
-  opts?: { unfiltered?: boolean },
+  opts?: ClaudeProbeOptions,
 ): Promise<ProjectClaudeContext | null> {
   return probeClaudeContext(await githubClaudeSnapshotIO(octokit, owner, repo, ref), opts);
 }
@@ -1196,14 +1224,25 @@ export class GitHubDiffSource implements DiffSource {
       localClones.has(`${this.owner}/${this.repo}`) ? (filePath) => this.readAt(this.owner, this.repo, filePath, gitRef) : undefined);
   }
 
-  async getProjectClaudeContext(opts?: { unfiltered?: boolean }): Promise<ProjectClaudeContext | null> {
-    const meta = await this.getMetadata();
-    if (!localClones.has(`${this.owner}/${this.repo}`))
-      return getProjectClaudeContext(this.octokit, this.owner, this.repo, meta.headSha, opts);
-    const github = makeGithubClaudeIO(this.octokit, this.owner, this.repo, meta.headSha);
-    return probeClaudeContext({
-      readFile: (p) => this.readAt(this.owner, this.repo, p, meta.headSha),
-      listDir: async (p, kind) => (await this.fromClone((clone) => clone.listDirectory(meta.headSha, p, kind))) ?? github.listDir(p, kind),
-    }, opts);
+  /**
+   * The repository's guidelines at the PR's merge base, never its head: a PR cannot change the rules it is explained
+   * by. Its own edits to them are listed in `changedGuidelines`. Fails closed: when the base cannot be read, no
+   * guidelines rather than the head's.
+   */
+  async getProjectClaudeContext(opts?: ClaudeProbeOptions): Promise<ProjectClaudeContext | null> {
+    const probe = { ...opts, side: 'base' as const };
+    try {
+      const base = await this.getComparisonBase();
+      if (!localClones.has(`${this.owner}/${this.repo}`))
+        return await getProjectClaudeContext(this.octokit, this.owner, this.repo, base, probe);
+      const github = makeGithubClaudeIO(this.octokit, this.owner, this.repo, base);
+      return await probeClaudeContext({
+        readFile: (p) => this.readAt(this.owner, this.repo, p, base),
+        listDir: async (p, kind) => (await this.fromClone((clone) => clone.listDirectory(base, p, kind))) ?? github.listDir(p, kind),
+      }, probe);
+    } catch (error) {
+      console.warn('[claude-context] The base guidelines could not be read; none are sent:', error instanceof Error ? error.message : error);
+      return null;
+    }
   }
 }

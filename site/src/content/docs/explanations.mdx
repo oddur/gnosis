@@ -52,7 +52,7 @@ Claude Code and Codex run on your computer, but the models run at Anthropic or O
 - the PR's title and description, and the diff
 - the changed files, or the whole functions around each change
 - the files that the changed files import
-- the repository's CLAUDE.md and .claude files
+- the repository's guidelines: CLAUDE.md and the files it imports, AGENTS.md, the .claude files, and Copilot instructions, from the root and from each folder of a changed file. For a PR, Gnosis reads them from the PR's base, never from the PR itself, so a PR can't change the rules its explanation follows. When the PR edits a guideline, the model is told so. For local work, Gnosis reads them from your working tree.
 - the [public API changes](/docs/code-intelligence/#see-public-api-changes) that Gnosis found
 
 **Research.** <Setting name="Research before writing" section="Review" /> is on by default (**Automatic**). With research, the model can also read:

@@ -113,7 +113,7 @@ export class StackDiffSource implements DiffSource {
     for (const files of members) for (const [p, c] of files) out[p] = c;
     return out;
   }
-  getProjectClaudeContext(opts?: { unfiltered?: boolean }) {
+  getProjectClaudeContext(opts?: { unfiltered?: boolean; changedPaths?: readonly string[] }) {
     return [...this.sources.values()][0].getProjectClaudeContext(opts);
   }
   async assertCurrent() {

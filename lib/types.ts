@@ -217,6 +217,10 @@ export interface ProjectClaudeContext {
   projectInstructions: string | null;
   /** CLAUDE.md size in bytes before any truncation — shown in the UI. */
   projectInstructionsBytes?: number;
+  /** The guideline files in `projectInstructions`, in order (lib/claude-context.ts `collectGuidelines`). */
+  guidelineSources?: string[];
+  /** A PR's changed guideline files: `projectInstructions` holds their base version, never the PR's. */
+  changedGuidelines?: string[];
   commands: { name: string; summary: string }[];
   agents: { name: string; summary: string }[];
   skills: { name: string; summary: string }[];

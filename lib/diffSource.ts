@@ -37,7 +37,11 @@ export interface DiffSource {
     ref: 'base' | 'head',
     smartImportsProvider?: Provider,
   ): Promise<Record<string, string>>;
-  getProjectClaudeContext(opts?: { unfiltered?: boolean }): Promise<ProjectClaudeContext | null>;
+  /**
+   * The repository's guidelines and Claude Code conventions for the changed paths. A PR reads them at its merge base,
+   * never its head; local work reads the working tree as it is.
+   */
+  getProjectClaudeContext(opts?: { unfiltered?: boolean; changedPaths?: readonly string[] }): Promise<ProjectClaudeContext | null>;
 
   /** Optional pre-flight check for non-fatal issues (e.g. dirty working tree
    *  on a local source). Returned strings are surfaced as review-phase

@@ -397,7 +397,8 @@ export class LocalGitDiffSource implements DiffSource {
     return result;
   }
 
-  async getProjectClaudeContext(opts?: { unfiltered?: boolean }): Promise<ProjectClaudeContext | null> {
+  /** Local work: the guidelines as they are in the working tree, as before PRs read theirs at the merge base. */
+  async getProjectClaudeContext(opts?: { unfiltered?: boolean; changedPaths?: readonly string[] }): Promise<ProjectClaudeContext | null> {
     return probeClaudeContext(makeFsClaudeIO(this.repoPath), opts);
   }
 
