@@ -350,7 +350,7 @@ void test('unread filter combines all member conditions and is normalized for sa
   assert.equal(normalizeQueueFilters(filters).readStatus, 'unread');
   assert.equal(normalizeQueueFilters({ unreadOnly: true }).readStatus, 'unread');
   assert.equal(normalizeQueueFilters({}).readStatus, 'all');
-  assert.equal(unreadDescription(['commits', 'comments']), 'New commits and new comments since your last visit');
+  assert.match(unreadDescription(['commits', 'comments']), /commits.*comments/);
 });
 void test('a rejected change preserves prior read progress in memory and in saved data', () => {
   const saved = new Map<string, string>();

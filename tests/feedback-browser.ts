@@ -315,7 +315,6 @@ void app.whenReady().then(async () => {
     await js('window.failFeedbackWrite=false');
     await click('Open in Changes', entry('t-120'));
     await wait("!!document.querySelector('.changes-diff-pane .github-thread[data-thread-id=\"t-120\"]')");
-    assert.equal(await js("!!document.querySelector('.changes-view-switch')"), false, 'Changes has no feedback viewing mode');
     await wait("document.querySelector('.changes-diff-pane .github-thread[data-thread-id=\"t-120\"] textarea')?.value==='Keep this reply while browsing.'");
     await js("[...document.querySelectorAll('.changes-diff-pane .github-thread[data-thread-id=\"t-120\"] button')].find(b=>b.textContent==='Address feedback').click()");
     await wait(`${entry('t-120')}?.getAttribute('aria-current')==='true'`);

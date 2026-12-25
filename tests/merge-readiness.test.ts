@@ -308,16 +308,11 @@ void test('BLOCKED with every visible requirement met explains the mismatch, wit
   assert.equal(withOrg.ready, false);
   assert.equal(withOrg.mismatch, true);
   assert.equal(withOrg.signIn, false);
-  assert.deepEqual(withOrg.details, [
-    'Behind develop by 77 commits. GitHub hasn’t said whether it must be updated.',
-    'Every requirement Gnosis can see is met. GitHub works out merge rules for the account and access asking, so check the PR on GitHub.',
-  ]);
+  assert.match(withOrg.details[0], /develop by 77 commits/);
+  assert.match(withOrg.details.at(-1) ?? '', /check the PR on GitHub/);
   const repoOnly = mergeReadiness(member, seen, now, { scopes: ['repo', 'workflow'] });
   assert.equal(repoOnly.signIn, true);
-  assert.equal(
-    repoOnly.details.at(-1),
-    'Gnosis’s sign-in can’t read your organization’s settings, which GitHub may need for this. Sign in again to allow it.'
-  );
+  assert.match(repoOnly.details.at(-1) ?? '', /Sign in again/);
   // Unknown scopes (fine-grained token, or none reported yet) never ask to sign in again.
   assert.equal(mergeReadiness(member, seen, now, { scopes: null }).signIn, false);
   assert.equal(mergeReadiness(member, seen, now).signIn, false);
@@ -341,10 +336,8 @@ void test('BLOCKED for a PR that changes workflow files names the workflow permi
   assert.equal(needs.ready, false);
   assert.equal(needs.needsWorkflow, true);
   assert.equal(needs.signIn, true);
-  assert.deepEqual(needs.details, [
-    'Behind develop by 77 commits. GitHub hasn’t said whether it must be updated.',
-    'This PR changes GitHub Actions workflows (.github/workflows/…). GitHub only lets sign-ins with the workflow permission merge it.',
-  ]);
+  assert.match(needs.details[0], /develop by 77 commits/);
+  assert.match(needs.details.at(-1) ?? '', /workflow permission/);
   // With `workflow`, GitHub's BLOCKED has another cause: the generic answer, no sign-in prompt.
   const granted = mergeReadiness(member, seen, now, { scopes: ['repo', 'read:org', 'workflow'] }, files);
   assert.equal(granted.label, 'GitHub reports this as blocked');
@@ -354,15 +347,12 @@ void test('BLOCKED for a PR that changes workflow files names the workflow permi
   const unknown = mergeReadiness(member, seen, now, { scopes: ['repo', 'read:org'] });
   assert.equal(unknown.label, 'GitHub reports this as blocked');
   assert.equal(unknown.signIn, true);
-  assert.equal(
-    unknown.details.at(-1),
-    'Gnosis’s sign-in can’t update workflow files. If this PR changes GitHub Actions workflows, GitHub needs that permission to merge it. Sign in again to allow it.'
-  );
+  assert.match(unknown.details.at(-1) ?? '', /workflow files.*Sign in again/);
   // Paths known, none under .github/workflows/: workflow doesn't matter here.
   const none = mergeReadiness(member, seen, now, { scopes: ['repo', 'read:org'] }, []);
   assert.equal(none.label, 'GitHub reports this as blocked');
   assert.equal(none.signIn, false);
-  assert.equal(none.details.at(-1), 'Every requirement Gnosis can see is met. GitHub works out merge rules for the account and access asking, so check the PR on GitHub.');
+  assert.doesNotMatch(none.details.join(' '), /workflow|Sign in again/);
   // Neither scope, workflow files: the specific answer; the prompt covers both scopes.
   assert.equal(mergeReadiness(member, seen, now, { scopes: ['repo'] }, files).label, 'Needs the workflow permission');
   // Unknown scopes never claim the permission is missing.

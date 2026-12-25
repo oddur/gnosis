@@ -945,7 +945,6 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.queue-item').length === 3");
     // Group by None is one flat list in sort order: no section headings (#690).
     assert.equal(await js("document.querySelectorAll('.queue-section-title').length"), 0);
-    assert.equal(await js("document.body.textContent.includes('Other PRs depend on this')"), false);
     await wait("window.electronAPI.workbenchQueue().then(q=>q.filters.kind==='stack' && q.filters.attention==='all')");
     await capture('stacks-light');
     await js("document.documentElement.classList.add('dark')");

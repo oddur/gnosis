@@ -51,8 +51,11 @@ export const DURATION_FILES = {
 };
 /** How many shards the Linux browser job in .github/workflows/checks.yml uses. */
 export const LINUX_SHARDS = 8;
-/** How many shards the native browser jobs in .github/workflows/checks.yml use, per platform, for every suite. */
-export const NATIVE_SHARDS = { darwin: 4, win32: 5 };
+/**
+ * How many shards the native browser jobs in .github/workflows/checks.yml use, per platform, for every suite. macOS runs
+ * its 3 shards at once: 4 shards two at a time took two rounds of about 22 minutes, the longest path of a run on main.
+ */
+export const NATIVE_SHARDS = { darwin: 3, win32: 5 };
 /**
  * The same on pull requests, which run only the OS-sensitive suites there (--os-sensitive,
  * scripts/browser-suite-platforms.mjs): two macOS runners for about half the time they used to hold them.
@@ -198,11 +201,11 @@ export const TAIL_LINES = 40;
 export const PROGRESS_FILE_VARIABLE = 'GNOSIS_SUITE_PROGRESS_FILE';
 /**
  * Each browser job's `timeout-minutes` in .github/workflows/checks.yml, by platform and shard count. A step cannot
- * read its job's timeout, so this table must follow the workflow: Linux 8 shards 30, Windows 5 shards 35, macOS 4 shards
- * (main) 35, and on pull requests (the OS-sensitive suites) Windows 3 shards 35 and macOS 2 shards 35.
+ * read its job's timeout, so this table must follow the workflow: Linux 8 shards 30, Windows 5 shards 35, macOS 3 shards
+ * (main) 45, and on pull requests (the OS-sensitive suites) Windows 3 shards 35 and macOS 2 shards 35.
  * tests/browser-suite-watchdog.test.ts checks it against the workflow.
  */
-export const JOB_TIMEOUT_MINUTES = { 'linux 8': 30, 'win32 3': 35, 'win32 5': 35, 'darwin 2': 35, 'darwin 4': 35 };
+export const JOB_TIMEOUT_MINUTES = { 'linux 8': 30, 'win32 3': 35, 'win32 5': 35, 'darwin 2': 35, 'darwin 3': 45 };
 /** Minutes of a job that go to checkout, npm ci and setup before the suites start. */
 export const JOB_SETUP_MINUTES = 6;
 /** Seconds the scripts/test-workbench.mjs ceiling allows a suite from its process start. */

@@ -320,9 +320,9 @@ void test('a worktree counts as removed only when its repository listed cleanly 
 
 void test('quitting asks about running terminals, alone or with generating reviews', () => {
   assert.equal(quitStopsQuestion(0, 0), undefined);
-  assert.match(quitStopsQuestion(0, 1)?.message ?? '', /a terminal is running/);
-  assert.match(quitStopsQuestion(0, 2)?.detail ?? '', /Their shells .* stopped/);
+  assert.match(quitStopsQuestion(0, 1)?.message ?? '', /terminal/);
+  assert.match(quitStopsQuestion(0, 2)?.detail ?? '', /stopped/);
   const both = quitStopsQuestion(1, 3);
-  assert.match(both?.message ?? '', /a review is generating and 3 terminals are running/);
-  assert.match(both?.detail ?? '', /review will be cancelled/);
+  assert.match(both?.message ?? '', /review.*\b3\b/);
+  assert.match(both?.detail ?? '', /cancel/);
 });

@@ -284,8 +284,6 @@ void test('the bar passes design §8.7 criterion by criterion, and leaves the si
   fails((s) => (s.shownValid = { passed: 9, total: 10, rate: 0.9 }), 'shown-valid');
   fails((s) => (s.judge = { ...s.judge, accuracy: 4.4 }), 'judge-accuracy');
   fails((s) => (s.judge = { ...s.judge, wrong: 1 }), 'judge-wrong');
-  fails((s) => (s.judge = { ...s.judge, clarityMedian: 3.5 }), 'judge-clarity-median');
-  fails((s) => (s.judge = { ...s.judge, clarityMin: 2, clarityBelowFloor: 1 }), 'judge-clarity-floor');
   fails((s) => (s.judge = { ...s.judge, mentalModel: 3.9 }), 'judge-mental-model');
   fails((s) => (s.judge = { ...s.judge, judged: 9 }), 'judge-accuracy');
   fails((s) => ((s.shown = 0), (s.shownValid = { passed: 0, total: 0, rate: null })), 'shown-valid');

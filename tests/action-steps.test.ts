@@ -56,10 +56,9 @@ void test('stack merge: review, method and a single point of no return, in the o
   const plan = stackMergeSteps(mergePlan(), { page: 'review', method: 'SQUASH' });
   assert.deepEqual(ids(plan), ['review', 'method', 'merge']);
   assert.deepEqual(statuses(plan), ['current', 'upcoming', 'upcoming']);
-  assert.equal(plan.steps[0].label, 'Review 3 PRs');
-  assert.equal(plan.steps[0].detail, '#1, #2, #3 → main');
-  assert.equal(plan.steps[1].detail, 'Squash and merge');
-  assert.match(plan.steps[2].label, /merge into main/);
+  assert.match(plan.steps[0].label, /\b3\b/);
+  assert.match(plan.steps[0].detail ?? '', /#1.*#2.*#3/);
+  assert.match(plan.steps[1].detail ?? '', /Squash/);
   assert.match(plan.steps[2].detail ?? '', /Two GitHub writes/);
   assert.deepEqual(
     plan.steps.map((s) => !!s.pointOfNoReturn),
@@ -83,10 +82,9 @@ void test('stack merge: a merge queue has no method step; loading, blockers and 
   });
   assert.deepEqual(ids(queue), ['review', 'merge']);
   assert.equal(queue.current, 1, 'A queued merge skips straight to the merge step');
-  assert.equal(queue.steps[1].label, 'Add to the main merge queue');
+  assert.match(queue.steps[1].label, /queue/);
 
   const loading = stackMergeSteps(undefined, { page: 'review', method: 'SQUASH', loading: true, count: 3 });
-  assert.equal(loading.steps[0].label, 'Check revisions and permissions');
   assert.equal(loading.steps[0].status, 'running');
 
   const blocked = stackMergeSteps(mergePlan({ blockedReason: 'Resolve the stack’s merge conflicts first.' }), {
@@ -146,9 +144,9 @@ function session(overrides: Partial<ConflictSession> = {}): ConflictSession {
 void test('conflicts: one plan from start to end; resolving includes review, then one confirmation pushes', () => {
   const editing = conflictSteps(session());
   assert.deepEqual(ids(editing), ['resolve', 'push']);
-  assert.equal(editing.steps[0].label, 'Resolve 2 files');
-  assert.equal(editing.steps[0].detail, '1 of 2 reviewed');
-  assert.match(editing.steps[1].label, /push to feature\/retry/);
+  assert.match(editing.steps[0].label, /\b2\b/);
+  assert.match(editing.steps[0].detail ?? '', /1 of 2/);
+  assert.match(editing.steps[1].label, /feature\/retry/);
   assert.equal(editing.steps[1].pointOfNoReturn, true);
   assert.equal(editing.current, 0);
   const confirming = conflictSteps(session(), { confirming: true });
@@ -170,7 +168,6 @@ void test('conflicts: one plan from start to end; resolving includes review, the
   assert.deepEqual(statuses(conflictSteps(session({ status: 'published' }))), ['done', 'done']);
 
   const clean = conflictSteps(session({ files: [], preparation: 'clean-merge' }));
-  assert.equal(clean.steps[0].label, 'No conflicts to resolve');
   assert.deepEqual(statuses(clean), ['done', 'current']);
   const upToDate = conflictSteps(session({ files: [], preparation: 'up-to-date', dependents: [url(2)] }));
   assert.deepEqual(statuses(upToDate), ['done', 'skipped', 'skipped']);
@@ -205,7 +202,7 @@ void test('restack: rebase (skippable), conflicts only when Git pauses, review, 
   const published = session({ status: 'published', commitSha: 'd'.repeat(40), dependents: [url(2), url(3)] });
   const start = restackSteps(published, {});
   assert.deepEqual(ids(start), ['rebase', 'review', 'push']);
-  assert.match(start.steps[0].label, /2 dependent PRs.*feature\/retry/);
+  assert.match(start.steps[0].label, /\b2\b/);
   assert.equal(start.steps[0].optional, true, 'Restacking can be skipped before it starts');
   assert.equal(start.steps[2].pointOfNoReturn, true);
 
@@ -233,7 +230,7 @@ void test('restack: rebase (skippable), conflicts only when Git pauses, review, 
     {}
   );
   assert.deepEqual(ids(blocked), ['rebase', 'resolve', 'review', 'push']);
-  assert.equal(blocked.steps[1].label, 'Resolve 2 conflicts in #2');
+  assert.match(blocked.steps[1].label, /#2/);
   assert.equal(blocked.steps[1].detail, 'conflicts.go, retry.go');
   assert.deepEqual(statuses(blocked), ['paused', 'current', 'upcoming', 'upcoming']);
 

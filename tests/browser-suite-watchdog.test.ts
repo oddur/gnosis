@@ -118,7 +118,7 @@ void test('a rerun that might not finish inside the job budget, with the suites 
     'the pull-request macOS shards (the OS-sensitive suites) have 35 minutes'
   );
   assert.equal(jobBudgetSeconds({ platform: 'win32', shards: 3, env: ci }), 29 * 60);
-  assert.equal(jobBudgetSeconds({ platform: 'darwin', shards: 4, env: { GITHUB_ACTIONS: 'true' } }), 29 * 60);
+  assert.equal(jobBudgetSeconds({ platform: 'darwin', shards: 3, env: { GITHUB_ACTIONS: 'true' } }), 39 * 60);
   assert.equal(
     jobBudgetSeconds({ platform: 'aix', shards: 3, env: ci }),
     24 * 60,

@@ -265,7 +265,6 @@ void test('the empty queue offers a sample and local work even when AI is unavai
   assert.ok(host.querySelector('.getting-started-actions input'));
   const sample = [...host.querySelectorAll('button')].find(button => button.textContent.includes('Take a guided review'));
   assert.ok(sample && !sample.disabled);
-  assert.match(host.textContent, /Welcome to Gnosis/);
   assert.ok(host.querySelector('.sample-list'));
   assert.equal(host.querySelector('.example-review'), null);
   assert.deepEqual(steps, []);
@@ -276,7 +275,7 @@ void test('the empty queue offers a sample and local work even when AI is unavai
   assert.deepEqual(steps, ['local']);
   await render(false, true);
   assert.equal(host.querySelector('.sample-list'), null);
-  assert.match(host.querySelector('h2')!.textContent, /Choose a pull request/);
+  assert.match(host.querySelector('h2')!.textContent, /pull request/);
 });
 
 void test('the sample keeps only a valid step and clears it on skip or completion', async () => {

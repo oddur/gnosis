@@ -16,7 +16,7 @@
   - `npm run test:perf`;
   - the conflict lab or resolver audit;
   - any repeated or looped run.
-- **PR CI runs the light set:** `Check (ubuntu-latest)` (TypeScript, unit tests, startup bundle, Electron smoke), and the website and extension builds when they change. The browser suites, the Windows unit tests, Check on macOS and Windows, and Package on every platform run on `main` after the merge. Add the `full-ci` label to run them on the PR too, for a change to platform code, packaging, the browser suites or CI. On a PR, Linux then runs every browser suite, macOS and Windows run only the OS-sensitive ones, and macOS runs no `Check`; `main` and the nightly run keep everything on every platform ([details](docs/continuous-integration.md#labels)).
+- **PR CI runs the light set:** `Check (ubuntu-latest)` (lint, TypeScript, startup bundle, Electron smoke), `Unit tests (ubuntu-latest n/2)`, and the website and extension builds when they change. The browser suites, the Windows unit tests, Check on macOS and Windows, and Package on every platform run on `main` after the merge. Add the `full-ci` label to run them on the PR too, for a change to platform code, packaging, the browser suites or CI. On a PR, Linux then runs every browser suite, macOS and Windows run only the OS-sensitive ones, and macOS runs no `Check`; `main` and the nightly run keep everything on every platform ([details](docs/continuous-integration.md#labels)).
 - **Iterate on one failing suite with the Suite workflow,** not a full run or the `full-ci` label: `gh workflow run suite.yml -f ref=<branch or SHA> -f suite=<suite> -f os=<ubuntu|windows|macos|all>`, with `-f repeat=3` (up to 5) to tell a flake from a failure. `<suite>` is a key from `node scripts/run-browser-suites.mjs --list`, such as `diff-gaps`. Watch it with `gh run watch`; a failed run uploads its logs and dumps as an artifact, and `-f screenshots=true` adds screenshots ([details](docs/continuous-integration.md#run-one-suite)). Use `os=macos` only when the failure is macOS-only: macOS runners are scarce.
 - **A red `main` comes first:** fix it, or revert the PR that broke it, before you merge anything else.
 - **Push once per round:** batch the fixes from one review into a single push, and don't update a PR from `main` while its CI is running. Each push cancels the run in progress, and its runner time is lost.
@@ -29,7 +29,7 @@ The commands below stay available for a developer who chooses to run a suite loc
 
 ```bash
 npm run test:browser:docker -- --review-evidence        # one workbench check, in Docker
-npm run test:native-local -- --shard 1/4                # the suites of Browser (macos-latest 1/4), natively
+npm run test:native-local -- --shard 1/3                # the suites of Browser (macos-latest 1/3), natively
 npm run test:native-local -- --os-sensitive --shard 1/2 # a PR's Browser (macos-latest 1/2, OS-sensitive)
 ```
 

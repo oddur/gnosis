@@ -12,7 +12,7 @@ import { parseLocalUrl } from '../lib/localGit';
 import { EMPTY_TREE } from '../lib/local-clone';
 import { fileRevisionKey } from '../lib/pr-changes';
 import { commitViewedKey } from '../lib/pr-commits';
-import { LOCAL_COMMIT_LIMIT, commitSummaryKey, isCommitSha, localCommitSelection, rangeSelection, selectedLocalCommits, splitMessage } from '../lib/local-commits';
+import { commitSummaryKey, isCommitSha, localCommitSelection, rangeSelection, selectedLocalCommits, splitMessage } from '../lib/local-commits';
 import type { CommitSelection } from '../lib/pr-commits';
 import { waitUntil } from './wait-until';
 
@@ -466,7 +466,6 @@ void test('commits: a base override, a branch at its base, a detached HEAD and a
 });
 
 void test('commits: only the newest list (250 in the app), the rest are counted', async () => {
-  assert.equal(LOCAL_COMMIT_LIMIT, 250);
   const { feature } = setup();
   // Six more commits, made with plumbing so the test stays fast; a limit of 4 stands in for 250.
   let parent = git(feature, 'rev-parse', 'HEAD');

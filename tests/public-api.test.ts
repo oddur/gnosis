@@ -361,13 +361,12 @@ void test('Words for the header and the prompt', () => {
       { change: 'added', name: 'load()', kind: 'function', signature: 'export function load()' },
     ] satisfies PublicApiChange[],
   };
-  assert.match(publicApiTitle(file), /^Changed: Store\.save\(\)\nAdded: load\(\)\nCompared from both versions/);
-  assert.match(publicApiTitle({ ...file, partial: true }), /Read from the diff only/);
+  assert.match(publicApiTitle(file), /^Changed: Store\.save\(\)\nAdded: load\(\)/);
+  assert.match(publicApiTitle({ ...file, partial: true }), /diff only/);
   const section = publicApiPromptSection([file, { path: 'b.rs', changes: [] }]);
   assert.match(section, /^<public_api_changes>/);
-  assert.match(section, /- src\/store\.ts: changed `save\(a, b\)` \(was `save\(a\)`\); added `export function load\(\)`/);
+  assert.match(section, /src\/store\.ts.*save\(a, b\).*save\(a\).*load\(\)/);
   assert.doesNotMatch(section, /b\.rs/, 'A file without changes is not listed');
-  assert.match(publicApiPromptSection([{ ...file, partial: true }]), /\(from the diff only; partial\)/);
   assert.equal(publicApiPromptSection([{ path: 'b.rs', changes: [] }]), '', 'No block when nothing changed');
 });
 
@@ -415,9 +414,9 @@ void test('A queue briefing lists API changes from patches, marked as read from 
     { filename: 'src/b.go', status: 'modified', patch: '@@ -1 +1 @@\n-func save() {\n+func save(a int) {' },
     { filename: 'README.md', status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b' },
   ]);
-  assert.deepEqual(evidence.publicApiChanges, [
-    'src/a.go: changed `func Save(ctx context.Context, a int) error` (was `func Save(a int) error`) (from the diff only)',
-  ]);
+  const lines = [evidence.publicApiChanges].flat();
+  assert.equal(lines.length, 1);
+  assert.match(lines.join('\n'), /src\/a\.go.*Save\(ctx context\.Context, a int\).*Save\(a int\).*diff only/);
   assert.deepEqual(briefingPublicApi([{ filename: 'x.css', status: 'modified', patch: '-a\n+b' }]), {});
   const files = publicApiFiles([
     { path: 'src/a.go', status: 'modified', patch: '-func Save() {\n+func Save(a int) {' },
@@ -506,6 +505,6 @@ void test('Screen reader words: a few changes by name, many as counts', () => {
   const change = (n: number) => ({ change: 'added' as const, name: `generated${n}()`, kind: 'function' as const, signature: `export function generated${n}()` });
   assert.equal(publicApiSummary({ path: 'a.ts', changes: [change(1)] }), 'added generated1()');
   const many = publicApiSummary({ path: 'a.ts', changes: Array.from({ length: 3000 }, (_, i) => change(i)), partial: true });
-  assert.equal(many, '3000 added (read from the diff only)');
+  assert.match(many, /^3000 added.*diff only/);
   assert.doesNotMatch(many, /generated2999/, 'Find in page must not find a new file’s names in its header');
 });

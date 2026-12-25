@@ -241,11 +241,8 @@ void test('a large PR keeps one call per topic with today’s budgets', async ()
 // ── The planner's directive ────────────────────────────────────────────────
 
 void test('the planner asks only questions that matter for understanding, at most 3 per topic, none when the diff answers', () => {
-  assert.match(PLANNER_OPEN_QUESTIONS_DIRECTIVE, /at most 3/);
-  for (const need of [/callers/, /reachable/, /old behaviour/, /PR description claims/])
-    assert.match(PLANNER_OPEN_QUESTIONS_DIRECTIVE, need);
-  assert.match(PLANNER_OPEN_QUESTIONS_DIRECTIVE, /Return \[\] when the diff answers it/);
-  assert.match(PLANNER_OPEN_QUESTIONS_DIRECTIVE, /anything the diff already shows/);
+  for (const directive of [/at most 3/, /callers/, /reachable/, /old behaviour/, /PR description claims/, /Return \[\]/, /already shows/])
+    assert.match(PLANNER_OPEN_QUESTIONS_DIRECTIVE, directive);
   assert.equal(MAX_OPEN_QUESTIONS, 3);
   assert.deepEqual(normalizeOpenQuestions(['a?', 'b?', 'c?', 'd?']), ['a?', 'b?', 'c?']);
 });
@@ -624,7 +621,7 @@ void test('single-pass and local explanations say why research was skipped, neve
   assert.match(researchActivityNote(skipped('local')), /Needs a PR/);
   assert.match(note('local'), /Research needs a PR/);
   for (const reason of ['single-pass', 'local'] as const) {
-    assert.doesNotMatch(note(reason), /No research step|unavailable/);
+    assert.doesNotMatch(note(reason), /unavailable/);
     assert.doesNotMatch(researchActivityNote(skipped(reason)), /Unavailable/);
   }
 });

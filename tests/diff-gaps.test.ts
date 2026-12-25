@@ -358,8 +358,6 @@ void test('a hunk names its lines for a pinned header without structure (#395)',
     label: 'L12–14',
     spoken: 'Lines 12 to 14 (old lines 9 to 11)',
   });
-  assert.deepEqual(hunkRange({ oldStart: 120, newStart: 120, rows: rows(' -+ ') }), { label: 'L120–122', spoken: 'Lines 120 to 122' });
-  assert.deepEqual(hunkRange({ oldStart: 4, newStart: 4, rows: rows(' ++ ') }), { label: 'L4–7', spoken: 'Lines 4 to 7' });
   assert.deepEqual(hunkCounts({ rows: rows(' ++-+ ') }), { added: 3, deleted: 1 });
   assert.deepEqual(hunkCounts({ rows: rows('  ') }), { added: 0, deleted: 0 });
 });

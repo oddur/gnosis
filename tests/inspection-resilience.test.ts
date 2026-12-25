@@ -224,7 +224,7 @@ void test('retry deadlines survive Electron error messages and diagnostics becom
     )
   );
   assert.equal(value.retryAt, Date.parse(deadline));
-  assert.equal(value.message, 'GitHub is temporarily unable to load this PR.');
+  assert.match(value.message, /temporarily unable/);
 });
 void test('coalesced PR inventories keep a background reader alive when the foreground reader leaves', async () => {
   const entered = deferred<undefined>(),

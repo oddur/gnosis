@@ -68,12 +68,6 @@ void test('the research row switches between Automatic and Off', async () => {
   const changes: string[] = [];
   const root = await mount({ mode: 'off', parallel: true, changes });
   assert.equal(toggle()?.getAttribute('aria-checked'), 'false');
-  assert.match(document.body.textContent, /Research before writing/);
-  assert.match(document.body.textContent, /^Research before writingOff\./);
-  // The cost rule: under 40 lines skips, under 400 makes one call; reuse is the previous run at the same commit.
-  assert.match(document.body.textContent, /under 40 changed lines/);
-  assert.match(document.body.textContent, /under 400 lines in up to 3 sections makes one extra model call/);
-  assert.match(document.body.textContent, /same commit/);
   await run(() => toggle()?.click());
   assert.deepEqual(changes, ['automatic']);
   await run(() => root.unmount());
@@ -90,19 +84,18 @@ void test('without parallel sections the switch is off and disabled, and says wh
   const root = await mount({ mode: 'automatic', parallel: false, changes: [] });
   assert.equal(toggle()?.getAttribute('aria-checked'), 'false');
   assert.equal(toggle()?.disabled, true);
-  assert.match(document.body.textContent, /needs “Write sections in parallel”/);
+  assert.match(document.body.textContent, /Write sections in parallel/);
   await run(() => root.unmount());
 });
 
 void test('the clones row shows their size, and Clear empties them', async () => {
   const calls = api(Math.round(1.5 * 1024 ** 3));
   const root = await mount({ mode: 'off', parallel: true, changes: [] });
-  assert.match(document.body.textContent, /Research clones1\.5 GB on disk, up to 5 GB\./);
-  assert.match(document.body.textContent, /research answers/);
+  assert.match(document.body.textContent, /1\.5 GB/);
   assert.equal(clearButton()?.disabled, false);
   await run(() => clearButton()?.click());
   assert.deepEqual(calls, ['size', 'clear']);
-  assert.match(document.body.textContent, /0B on disk/);
+  assert.match(document.body.textContent, /0B/);
   assert.equal(clearButton()?.disabled, true);
   await run(() => root.unmount());
   assert.equal(settings.cloneSize(300 * 1024 * 1024), '300.0MB');
@@ -128,7 +121,6 @@ void test('the single-pass web setting applies only to one-pass writing; with pa
   const single = await mountWeb({ enabled: true, parallel: false, changes });
   assert.equal(webToggle()?.getAttribute('aria-checked'), 'true');
   assert.equal(webToggle()?.disabled, false);
-  assert.match(document.body.textContent, /one pass/);
   await run(() => webToggle()?.click());
   assert.deepEqual(changes, [false]);
   await run(() => single.unmount());

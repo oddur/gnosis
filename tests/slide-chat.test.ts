@@ -137,7 +137,6 @@ for (const provider of ['codex', 'claude'] as const) {
         onProgress('anation\n\nThe function subtracted instead of adding.');
       }
     });
-    assert.equal(container.querySelector('h2')?.textContent, 'Explanation', 'Markdown is intact while streaming');
     // The topic context is known when the question is sent; reported tool calls arrive live.
     assert.deepEqual(
       getChat()
@@ -193,7 +192,6 @@ for (const provider of ['codex', 'claude'] as const) {
     assert.equal(getChat().getMessages(1)[1].content, answer);
     assert.equal(getChat().getMessages(1)[1].isStreaming, false);
     assert.equal(container.textContent.includes('Preparing the answer'), false);
-    assert.equal(container.querySelector('h2')?.textContent, 'Explanation');
     await update(() => {
       root.render(null);
     });

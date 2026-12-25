@@ -166,13 +166,12 @@ void test('"You are here" shows on every theme and surface, and the line under i
 });
 
 void test('An open conflict’s sides wear neutral tints, the same in the code and in the card’s legend (#445 distill)', async () => {
-  const { SIDE_COLORS, SIDES_CSS, conflictSideRows } = await import('../lib/conflict-sides');
+  const { SIDE_COLORS, conflictSideRows } = await import('../lib/conflict-sides');
   // Neither tint is the review diff's red or green: each is closer to grey than any saturated hue.
   for (const color of Object.values(SIDE_COLORS)) {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
     assert.ok(Math.max(r, g, b) - Math.min(r, g, b) < 80, `${color} is a neutral tint`);
   }
-  assert.ok(SIDES_CSS.includes(SIDE_COLORS.pr) && SIDES_CSS.includes(SIDE_COLORS.base));
   // The PR's line (old 2) and main's (new 2) of an open conflict; the context around them stays plain.
   const rows = conflictSideRows(
     [

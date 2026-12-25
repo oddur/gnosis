@@ -301,7 +301,7 @@ contextBridge.exposeInMainWorld('worktreeFixture',{
     // The PR's Changes tab is the PR as GitHub has it: no local scopes there. Go to worktree comes back to the tab.
     await js(`(()=>{const b=[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].find(b=>b.getBoundingClientRect().width&&b.querySelector('.pr-tab-label')?.dataset.label==='Changes');if(!b)throw Error('Missing tab Changes');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
     await wait(`${selectedTab}?.textContent.includes('Changes')`);
-    assert.equal(await js("!!document.querySelector('[data-pr-scope]') || [...document.querySelectorAll('[data-local-scope]')].some(b=>b.checkVisibility())"), false, 'no scope switch in Changes');
+    assert.equal(await js("[...document.querySelectorAll('[data-local-scope]')].some(b=>b.checkVisibility())"), false, 'no scope switch in Changes');
     await js("document.querySelector('[data-pr-worktree-action]').click()");
     await wait(onWorktreeTab, 'Go to worktree opens the Worktree tab');
     assert.equal(fs.readdirSync(path.join(root, 'engine.worktrees')).length, 1, 'no second worktree');

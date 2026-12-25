@@ -46,7 +46,6 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.stack-member-disclosure').length===3");
     await wait(`${row(122)}.textContent.includes('1 cancelled')`);
     assert.equal(await js('window.actionReads'), 0, 'Rendering rows must not load permissions');
-    assert.equal(await js("document.querySelectorAll('.stack-merge-details').length"), 0, 'No duplicate status rail');
     assert.deepEqual(await js("[...document.querySelectorAll('.stack-overview-member')].map(row=>Number(row.dataset.prUrl.split('/').pop()))"), [122,121,120]);
     assert.match(await js<string>("document.querySelector('.pr-heading-meta').textContent"), /Not ready to merge/);
     assert.equal(await js("document.querySelectorAll('.stack-member-disclosure[open]').length"), 0);

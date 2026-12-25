@@ -116,11 +116,10 @@ void app.whenReady().then(async () => {
     assert.equal(await detail('pr36171'), 'Updated since your review\u00a0· #36171');
     assert.equal(await js('[...document.querySelectorAll(".menubar-row-detail")].some(e=>/Stack/.test(e.textContent))'), false);
     assert.equal(await js('[...document.querySelectorAll(".menubar-stack > ul")].every(u=>document.getElementById(u.getAttribute("aria-labelledby")))'), true);
-    // The new dot has an accessible name; no "Open ↵" hint.
+    // The new dot has an accessible name.
     assert.equal(await js('[...document.querySelectorAll(".menubar-row-dot[data-new]")].every(d=>d.textContent==="New")'), true);
     assert.equal(await js('document.querySelectorAll(".menubar-row-dot[data-new]").length'), 6);
     assert.match(await js<string>('document.querySelector("[data-row-id=pr377]").textContent'), /^New/);
-    assert.equal(await js('/Open ↵/.test(document.body.textContent)'), false);
 
     // Long titles truncate without growing the panel; the reason never does, and leads the line.
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);

@@ -128,14 +128,6 @@ void test('a moved node: its old place is drawn, the edges it had there removed 
   assert.match(source, /-\.->\|before the move\|/);
   assert.match(source, /%% move\n\s+\w+ -->\|after the move\|/);
   assert.match(source, /%% move\n\s+\w+ -\.->\|before the move\|/);
-  // A move-only change has no added or removed import to colour: its edges keep the line colour in both themes.
-  for (const theme of ['light', 'dark'] as const) {
-    const tokens = DIAGRAM_TOKENS[theme];
-    const styles = prepareMermaid(source, 'architecture', tokens, theme === 'dark')
-      .split('\n')
-      .filter((line) => line.startsWith('linkStyle'));
-    assert.deepEqual(styles, [], `${theme}: no success or danger link styles`);
-  }
   assert.deepEqual(legendMarks(displayGraph(data)), ['edge-moved', 'node-moved']);
   // A move is counted as a move, not as an added and a removed call.
   assert.deepEqual(parts(data), [

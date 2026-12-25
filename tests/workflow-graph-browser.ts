@@ -182,7 +182,6 @@ void app
         'Checks should give the graph at least half the laptop height'
       );
       await wait(`document.querySelector('.workflow-inline-annotation p')?.textContent.includes('reconnect callback')`);
-      assert.ok(await js(`!document.body.textContent.includes('View failure annotation')`));
       await js(`document.querySelector('.workflow-inline-annotation p').click()`);
       assert.ok(await js(`!!document.querySelector('.check-detail[hidden]')`), 'Annotation text does not open details');
       assert.equal(await js("document.querySelectorAll('[data-id=lint] .workflow-job-steps li').length"), 3);

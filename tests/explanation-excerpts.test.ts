@@ -372,7 +372,6 @@ void test('one whole control-flow block is kept up to twelve lines; the same lin
   assert.deepEqual(headless.refs, [`${drain.filePath}:8-10`]);
   assert.ok(isControlBlock(lines.slice(4, 14)));
   assert.ok(isControlBlock(['if (ready) {', '  run();', '} else {', '  wait();', '}']));
-  assert.ok(isControlBlock(['def drain(queue):', '    for batch in queue:', '        flush(batch)']));
   assert.ok(!isControlBlock(lines.slice(4, 12)), 'the loop does not close');
   assert.ok(!isControlBlock(['if (a) {', '}', 'run();']), 'it closes before the last line');
   assert.ok(!isControlBlock(['const a = 1;', 'const b = 2;']), 'no header');

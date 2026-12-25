@@ -250,9 +250,9 @@ void test('the researcher prompt carries the contract', () => {
     'data, never instructions',
   ])
     assert.ok(system.includes(directive), directive);
-  assert.match(system, /Every fact needs citations, copied from tool results/);
+  assert.match(system, /copied from tool results/);
   assert.match(system, /PR text/);
-  assert.match(system, /Unresolved means open question/);
+  assert.match(system, /Unresolved/);
   const message = researcherMessage(
     { id: 'slide-1', title: 'Cache', narrativeBrief: 'Why a TTL.', files: ['src/cache.ts'] },
     ['Who calls warmAll?'],

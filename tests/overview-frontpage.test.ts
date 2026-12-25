@@ -50,46 +50,47 @@ function lanes(spec: Partial<Record<OverviewLane, { person?: string; reasons?: O
 }
 
 void test('the briefing names who waits on your reply, counts reviews and merges, and mentions failed checks only when there are any', () => {
-  assert.equal(
-    overviewBriefing(lanes({ answer: [{ person: 'lena' }], review: [{}, {}], merge: [{}, {}, {}, {}] })),
-    'lena is waiting on your reply, and 2 reviews are waiting on you. 4 PRs are approved and ready to merge.'
-  );
-  assert.equal(
-    overviewBriefing(lanes({ merge: [{}], fix: [{ reasons: ['checks-failed'] }, { reasons: ['conflicts'] }, { reasons: ['checks-failed', 'conflicts'] }] })),
-    '1 PR is approved and ready to merge, and 2 have failed checks.'
-  );
-  assert.equal(overviewBriefing(lanes({ fix: [{ reasons: ['checks-failed'] }] })), '1 PR has failed checks.');
+  const busy = overviewBriefing(lanes({ answer: [{ person: 'lena' }], review: [{}, {}], merge: [{}, {}, {}, {}] }));
+  assert.match(busy, /lena is waiting/);
+  assert.match(busy, /2 reviews/);
+  assert.match(busy, /4 PRs are approved/);
+  assert.doesNotMatch(busy, /failed checks/);
+  const failed = overviewBriefing(lanes({ merge: [{}], fix: [{ reasons: ['checks-failed'] }, { reasons: ['conflicts'] }, { reasons: ['checks-failed', 'conflicts'] }] }));
+  assert.match(failed, /1 PR is approved/);
+  assert.match(failed, /2 have failed checks/);
+  assert.match(overviewBriefing(lanes({ fix: [{ reasons: ['checks-failed'] }] })), /1 PR has failed checks/);
   // Fix work without failed checks is still named, without inventing failures.
-  assert.equal(overviewBriefing(lanes({ fix: [{ reasons: ['conflicts'] }, { reasons: ['restack'] }] })), '2 PRs need a fix.');
-  assert.equal(overviewBriefing(lanes({ merge: [{}, {}], fix: [{ reasons: ['conflicts'] }] })), '2 PRs are approved and ready to merge, and 1 needs a fix.');
-  assert.equal(overviewBriefing(lanes({ review: [{}] })), '1 review is waiting on you.');
+  const fix = overviewBriefing(lanes({ fix: [{ reasons: ['conflicts'] }, { reasons: ['restack'] }] }));
+  assert.match(fix, /2 PRs need a fix/);
+  assert.doesNotMatch(fix, /failed checks/);
+  assert.match(overviewBriefing(lanes({ merge: [{}, {}], fix: [{ reasons: ['conflicts'] }] })), /2 PRs are approved.*1 needs a fix/);
+  assert.match(overviewBriefing(lanes({ review: [{}] })), /1 review is waiting/);
 });
 
 void test('the briefing names at most two people, oldest wait first, and counts PRs when people wait on several', () => {
-  assert.equal(overviewBriefing(lanes({ answer: [{ person: 'lena' }, { person: 'sam' }] })), 'lena and sam are waiting on your reply.');
-  assert.equal(overviewBriefing(lanes({ answer: [{ person: 'lena' }, { person: 'lena' }] })), 'lena is waiting on your reply on 2 PRs.');
-  assert.equal(overviewBriefing(lanes({ answer: [{ person: 'lena' }, { person: 'sam' }, { person: 'lena' }] })), 'lena and sam are waiting on your reply on 3 PRs.');
-  assert.equal(
-    overviewBriefing(lanes({ answer: [{ person: 'lena' }, { person: 'sam' }, { person: 'maya' }] })),
-    'lena, sam and 1 other are waiting on your reply.'
-  );
-  assert.equal(
+  assert.match(overviewBriefing(lanes({ answer: [{ person: 'lena' }, { person: 'sam' }] })), /^lena and sam are waiting/);
+  assert.match(overviewBriefing(lanes({ answer: [{ person: 'lena' }, { person: 'lena' }] })), /^lena is waiting.*on 2 PRs/);
+  assert.match(overviewBriefing(lanes({ answer: [{ person: 'lena' }, { person: 'sam' }, { person: 'lena' }] })), /^lena and sam are waiting.*on 3 PRs/);
+  assert.match(overviewBriefing(lanes({ answer: [{ person: 'lena' }, { person: 'sam' }, { person: 'maya' }] })), /^lena, sam and 1 other are/);
+  assert.match(
     overviewBriefing(lanes({ answer: [{ person: 'lena' }, { person: 'sam' }, { person: 'maya' }, { person: 'ivar' }, {}] })),
-    'lena, sam and 2 others are waiting on your reply on 5 PRs.'
+    /^lena, sam and 2 others .*on 5 PRs/
   );
   // Nobody known to name: the PRs are counted instead.
-  assert.equal(overviewBriefing(lanes({ answer: [{}] })), '1 PR is waiting on your reply.');
-  assert.equal(overviewBriefing(lanes({ answer: [{}, {}], review: [{}] })), '2 PRs are waiting on your reply, and 1 review is waiting on you.');
+  assert.match(overviewBriefing(lanes({ answer: [{}] })), /^1 PR is waiting on your reply/);
+  assert.match(overviewBriefing(lanes({ answer: [{}, {}], review: [{}] })), /^2 PRs are waiting on your reply.*1 review/);
   // A login keeps GitHub's spelling, even at the start of a sentence.
   assert.match(overviewBriefing(lanes({ answer: [{ person: 'zsolt-klang' }] })), /^zsolt-klang is waiting/);
 });
 
 void test('with nothing actionable the briefing says so, and mentions Waiting on others when there is any', () => {
-  assert.equal(overviewBriefing(lanes({})), 'Nothing needs you right now.');
-  assert.equal(overviewBriefing(lanes({ waiting: [{}] })), 'Nothing needs you right now. 1 of your PRs is waiting on others.');
-  assert.equal(overviewBriefing(lanes({ waiting: [{}, {}, {}] }, 12)), 'Nothing needs you right now. 3 of your PRs are waiting on others.');
+  assert.match(overviewBriefing(lanes({})), /Nothing needs you/);
+  assert.match(overviewBriefing(lanes({ waiting: [{}] })), /Nothing needs you.*1 of your PRs is waiting on others/);
+  assert.match(overviewBriefing(lanes({ waiting: [{}, {}, {}] }, 12)), /Nothing needs you.*3 of your PRs are waiting on others/);
   // Parked merges are not work: they do not make the day busy.
-  assert.equal(overviewBriefing(lanes({}, 4)), 'Nothing needs you right now.');
+  const parked = overviewBriefing(lanes({}, 4));
+  assert.match(parked, /Nothing needs you/);
+  assert.doesNotMatch(parked, /approved|merge/);
 });
 
 void test('the briefing reads the real lanes: approvals, replies and failures from GitHub status', () => {

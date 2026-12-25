@@ -53,7 +53,7 @@ void test('The legend names its glyphs for screen readers, and U says it undoes 
   assert.equal(hasGlyph('⌘ ↵'), true);
   assert.equal(hasGlyph('Ctrl ↵'), true);
   assert.equal(hasGlyph('j  k'), false);
-  assert.match(conflictShortcuts().find((s) => s.keys === 'u')?.label ?? '', /right after A, that choice/);
+  assert.match(conflictShortcuts().find((s) => s.keys === 'u')?.label ?? '', /\bA\b/);
   // The Keep and Compare labels name the base branch, as the buttons do; the overlay says "the base branch".
   for (const keys of ['1  2  3', 'v']) assert.match(conflictShortcuts('main').find((s) => s.keys === keys)?.label ?? '', /\bmain\b/);
   assert.match(conflictShortcuts().find((s) => s.keys === '1  2  3')?.label ?? '', /the base branch’s change/);

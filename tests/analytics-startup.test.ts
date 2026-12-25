@@ -187,32 +187,37 @@ async function launch(stored: string | undefined, packaged = true, platform: Nod
   return events;
 }
 
-for (const platform of ['darwin', 'linux', 'win32'] as const) {
-  for (const [name, stored] of [
-    ['first launch', undefined],
-    ['saved opt-in', '{"analytics":true}'],
-    ['invalid preferences', '{'],
-  ] as const) {
-    void test(`production analytics sends a launch event with ${name} on ${platform}`, async () => {
-      const events = await launch(stored, true, platform);
-      assert.equal(events.length, 1);
-      assert.equal(events[0].eventName, 'app_started');
-      assert.equal(events[0].systemProps.isDebug, false);
-      // The update channel (#404): Stable unless the saved preference says Pre-release.
-      assert.deepEqual(events[0].props, { channel: 'stable', prerelease: false });
-    });
-  }
-  void test(`the launch event carries the Pre-release channel and a pre-release build on ${platform}`, async () => {
-    const events = await launch('{"analytics":true,"updateChannel":"prerelease"}', true, platform, '0.42.0-beta.2');
+// The SDK reads OS details its own way on each platform, so the first launch runs on all three. The other cases
+// differ only in Gnosis's code, which has no platform branch, and run on Linux.
+for (const [name, stored, platform] of [
+  ['first launch', undefined, 'darwin'],
+  ['first launch', undefined, 'linux'],
+  ['first launch', undefined, 'win32'],
+  ['saved opt-in', '{"analytics":true}', 'linux'],
+  ['invalid preferences', '{', 'linux'],
+] as const) {
+  void test(`production analytics sends a launch event with ${name} on ${platform}`, async () => {
+    const events = await launch(stored, true, platform);
     assert.equal(events.length, 1);
-    assert.deepEqual(events[0].props, { channel: 'prerelease', prerelease: true });
-  });
-  void test(`opt-out sends no launch event on ${platform}`, async () => {
-    assert.deepEqual(await launch('{"analytics":false}', true, platform), []);
-  });
-  void test(`development launches are marked as debug on ${platform}`, async () => {
-    const events = await launch(undefined, false, platform);
-    assert.equal(events.length, 1);
-    assert.equal(events[0].systemProps.isDebug, true);
+    assert.equal(events[0].eventName, 'app_started');
+    assert.equal(events[0].systemProps.isDebug, false);
+    // The update channel (#404): Stable unless the saved preference says Pre-release.
+    assert.deepEqual(events[0].props, { channel: 'stable', prerelease: false });
   });
 }
+
+void test('the launch event carries the Pre-release channel and a pre-release build', async () => {
+  const events = await launch('{"analytics":true,"updateChannel":"prerelease"}', true, 'linux', '0.42.0-beta.2');
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].props, { channel: 'prerelease', prerelease: true });
+});
+
+void test('opt-out sends no launch event', async () => {
+  assert.deepEqual(await launch('{"analytics":false}'), []);
+});
+
+void test('development launches are marked as debug', async () => {
+  const events = await launch(undefined, false);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].systemProps.isDebug, true);
+});

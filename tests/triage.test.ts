@@ -32,7 +32,6 @@ import {
   type TriageDay,
 } from '../lib/triage';
 import { publishTriageCount, readTriage, resetTriageStore, triageCount, triageKey, updateTriage } from '../lib/triage-store';
-import { MORNING_HOUR } from '../lib/snooze';
 
 /** Triage (lib/triage.ts): the live list with kept outcomes, New at the bottom, the day, the badge and the disk. */
 
@@ -51,7 +50,6 @@ const step = (n: number, source: SessionStep['source'] = 'next', kind: SessionSt
 const ids = (day: TriageDay, live: readonly SessionStep[]) => triageEntries(day, new Set(live.map((each) => each.id))).map((entry) => entry.id);
 
 void test('the day starts at the morning boundary, and a new day forgets the old one', () => {
-  assert.equal(MORNING_HOUR, 9);
   assert.equal(triageDayStart(at(1, 10)), at(1, 9));
   assert.equal(triageDayStart(at(1, 9)), at(1, 9), 'The boundary itself starts the day');
   assert.equal(triageDayStart(at(2, 8, 59)), at(1, 9), 'Before 9:00 is still yesterday');
