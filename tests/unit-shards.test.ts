@@ -164,6 +164,9 @@ void test('checks.yml gates the heavy jobs on the one `heavy` output, and the na
   assert.doesNotMatch(jobs['unit-linux'].if ?? '', /heavy/, 'the Linux unit tests run in the light set');
   assert.match(jobs['unit-linux'].steps?.find((step) => step.name === 'Unit tests')?.run ?? '', /run-unit-tests\.mjs --shard/);
   const checkUnit = jobs.check.steps?.find((step) => step.name === 'Unit tests') as { if?: string } | undefined;
+  // Package waits for Check, so a push to main never holds Check, Package and the 3 macOS shards on 5 macOS runners at once.
+  assert.deepEqual((jobs.package as { needs?: string[] }).needs, ['changes', 'check']);
+  assert.match(jobs.package.if ?? '', /^\$\{\{ !cancelled\(\)/, 'Package still runs when Check fails');
   assert.equal(checkUnit?.if, "runner.os == 'macOS'");
   for (const name of ['extension', 'site']) assert.doesNotMatch(jobs[name].if ?? '', /heavy|native/, name);
 });

@@ -362,4 +362,6 @@ void test('writers state the old behaviour before the change; the planner and th
   assert.ok(SLIDE_NARRATIVE_DIRECTIVE.includes(OLD_BEHAVIOUR_DIRECTIVE));
   for (const prompt of [writer, whole]) assert.equal(prompt.split(OLD_BEHAVIOUR_DIRECTIVE).length, 2);
   for (const prompt of [planner, overview]) assert.ok(!prompt.includes(OLD_BEHAVIOUR_DIRECTIVE));
+  // What it asks: the old code first, from its removed lines or a base-side finding; skipped for new code.
+  for (const directive of [/old code did, before/, /removed lines/, /finding/, /no old behaviour skips/]) assert.match(OLD_BEHAVIOUR_DIRECTIVE, directive);
 });

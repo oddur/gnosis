@@ -22,7 +22,7 @@ import {
   type ResearchDeps,
   type ResearchTopicInput,
 } from '../lib/research-pipeline';
-import { normalizeOpenQuestions } from '../lib/research-prompt';
+import { MAX_OPEN_QUESTIONS, PLANNER_OPEN_QUESTIONS_DIRECTIVE, normalizeOpenQuestions } from '../lib/research-prompt';
 
 // Research's cost (lib/research-pipeline.ts `researchTier`) and the findings cache (lib/research-cache.ts): which PRs
 // are researched and how, and how answers are reused across PRs and regenerations. Stubbed providers only.
@@ -240,7 +240,10 @@ void test('a large PR keeps one call per topic with today’s budgets', async ()
 
 // ── The planner's directive ────────────────────────────────────────────────
 
-void test('at most 3 open questions per topic are kept', () => {
+void test('the planner asks only questions that matter for understanding, at most 3 per topic, none when the diff answers', () => {
+  for (const directive of [/at most 3/, /callers/, /reachable/, /old behaviour/, /PR description claims/, /Return \[\]/, /already shows/])
+    assert.match(PLANNER_OPEN_QUESTIONS_DIRECTIVE, directive);
+  assert.equal(MAX_OPEN_QUESTIONS, 3);
   assert.deepEqual(normalizeOpenQuestions(['a?', 'b?', 'c?', 'd?']), ['a?', 'b?', 'c?']);
 });
 

@@ -48,6 +48,10 @@ void test('eleven shapes, each with an entry test and a recipe of 3–5 lines', 
     assert.ok(SHAPES[shape].recipe.length >= 3 && SHAPES[shape].recipe.length <= 5, shape);
     assert.ok(SHAPE_DETECTION_DIRECTIVE.includes(`"${shape}": the change ${SHAPES[shape].entry}`), `${shape}'s entry test reaches the planner`);
   }
+  assert.match(SHAPES.bugfix.entry, /wrong outcome/);
+  assert.match(SHAPES.mechanical.entry, /same rule/);
+  assert.match(SHAPES.revert.entry, /undoes/);
+  assert.match(SHAPES.concurrency.entry, /protocol/);
   // Concurrency and API changes require guaranteed / not guaranteed and before vs after.
   for (const shape of ['concurrency', 'api'] as const)
     assert.ok(SHAPES[shape].recipe.some((line) => /^Required:.*guaranteed.*before vs after/.test(line)), shape);
@@ -69,7 +73,7 @@ void test('the baseline is always given, in order; a shape adds to it and Genera
   assert.match(BASELINE_RECIPE, /only where they are relevant/);
   assert.match(BASELINE_RECIPE, /Points 1 and 3 are always required/);
   assert.match(BASELINE_RECIPE, /never add filler/);
-  assert.match(BASELINE_RECIPE, /HEADINGS:/);
+  assert.match(BASELINE_RECIPE, /HEADINGS:.*never a topic label/s, 'headings state a claim, not a topic label');
   const general = shapeDirective();
   assert.ok(general.startsWith(BASELINE_RECIPE));
   assert.ok(!general.includes('SHAPE —'), 'General adds no recipe');
@@ -195,6 +199,8 @@ void test('one section is a single page for any shape, General included', () => 
   assert.equal(singleSection({ shape: 'api', slides: [{}] } as never), true);
   assert.equal(singleSection({ slides: [] }), false);
   assert.match(SINGLE_SECTION_DIRECTIVE, /write one section/);
+  assert.match(SINGLE_SECTION_DIRECTIVE, /80 changed lines/);
+  assert.match(SINGLE_SECTION_DIRECTIVE, /not a limit/);
 });
 
 void test('the planner detects in its own call, with the schema, and a stub answer is resolved in code', async (t) => {

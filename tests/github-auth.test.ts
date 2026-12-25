@@ -327,7 +327,9 @@ void test('"Not now" remembers the missing scopes and returns once a new one goe
 });
 
 void test('changed workflow files come from the revision’s Changes inventory', async () => {
-  const { changedWorkflowFiles } = await import('../lib/github-access');
+  const { changedWorkflowFiles, GITHUB_SCOPE_PROMPT } = await import('../lib/github-access');
+  // The prompt names both permissions it asks for, and why.
+  for (const need of [/organization membership/, /workflow files/]) assert.match(GITHUB_SCOPE_PROMPT, need);
   const revision = { headSha: 'head' };
   const inventory = (files: { path: string; previousPath?: string }[], extra = {}) => ({
     metadata: { headSha: 'head' },
@@ -363,7 +365,9 @@ void test('changed workflow files come from the revision’s Changes inventory',
 });
 
 void test('scopes come from the X-OAuth-Scopes header of each account’s responses', async () => {
-  const { parseOAuthScopes, lacksOrgRead, accessLabel } = await import('../lib/github-access');
+  const { parseOAuthScopes, lacksOrgRead, accessLabel, GITHUB_OAUTH_SCOPE } = await import('../lib/github-access');
+  // Sign-in asks for every scope the app relies on.
+  assert.deepEqual(GITHUB_OAUTH_SCOPE.split(' ').sort(), ['read:org', 'repo', 'workflow']);
   assert.deepEqual(parseOAuthScopes('repo, read:org, workflow'), ['repo', 'read:org', 'workflow']);
   assert.deepEqual(parseOAuthScopes('repo'), ['repo']);
   assert.deepEqual(parseOAuthScopes(''), []);

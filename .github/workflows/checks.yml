@@ -406,10 +406,11 @@ jobs:
   # suite) and NATIVE_PR_SHARDS (pull requests) in scripts/run-browser-suites.mjs. macOS and Windows are two jobs with the
   # same steps (keep them in step), so the macOS job can have its own max-parallel: it limits a whole matrix, not one OS.
   native-browser-macos:
-    # Every suite runs in 3 shards at once (about 29 minutes each). They used to be 4 shards at most 2 at a time: two
-    # rounds of about 22 minutes, the longest path of every run on main in December 2026 (202 of 227 full runs ended on a
-    # macOS shard). The account runs at most 5 macOS jobs at once: with Check (main only) and Package, a push to main
-    # takes all 5 for the few minutes Package runs, then 4; a full-ci PR takes at most 3.
+    # Every suite runs in 3 shards at once (about 30 minutes each). They used to be 4 shards at most 2 at a time: two
+    # rounds of about 21 minutes, the longest path of every run on main in December 2026 (202 of 227 full runs ended on a
+    # macOS shard). The account runs at most 5 macOS jobs at once, and a run leaves one free: Package waits for Check (see
+    # `package`), so a push to main holds 3 shards and one of Check (macos-latest) or Package (macos-latest), never both.
+    # A full-ci PR holds at most 3.
     name: Browser (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}${{ matrix.suites == 'os-sensitive' && ', OS-sensitive' || '' }})
     needs: changes
     # Only an explicit `false` skips them: a failed or cancelled gate leaves no output, and the suites run.
@@ -615,7 +616,12 @@ jobs:
   package:
     # In the full set only (`heavy`): a pull request runs only the fast checks.
     name: Package (${{ matrix.os }})
-    needs: changes
+    # After Check, so a push to main never holds Check (macos-latest), Package (macos-latest) and the 3 macOS browser
+    # shards at once: that was all 5 of the account's macOS runners, leaving none for other runs. Check (macos-latest)
+    # takes about 9 minutes and Package (macos-latest) about 4 (December 2026 medians), so Package still ends well before
+    # the macOS browser shards (about 30 minutes), and the run takes no longer. `!cancelled()` below keeps Package running
+    # when Check fails.
+    needs: [changes, check]
     # Only an explicit `false` skips it: a failed or cancelled gate leaves no output, and it runs.
     if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.heavy != 'false' }}
     runs-on: ${{ matrix.os }}

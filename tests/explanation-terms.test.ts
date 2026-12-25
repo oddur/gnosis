@@ -130,6 +130,8 @@ void test('every style defines terms; Educational allows more; writers return th
 void test('writers return optional details, and the prompt keeps essential qualifications in the narrative', async (t) => {
   const { DETAILS_DIRECTIVE } = await import('../lib/explanation-excerpts');
   assert.match(DETAILS_DIRECTIVE, /Essential qualifications stay in the narrative/);
+  assert.match(DETAILS_DIRECTIVE, /Never restate/);
+  assert.match(DETAILS_DIRECTIVE, /Return ""/);
   const calls: GenerateOptions[] = [];
   const outputs = [JSON.stringify({ narrative: 'N', details: '  - Also on retry.  ' }), JSON.stringify({ narrative: 'N', details: '' })];
   t.mock.method(getProvider('codex'), 'generate', (options: GenerateOptions) => {

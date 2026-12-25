@@ -87,7 +87,7 @@ void test('declared dependencies survive matrix collapse and expansion', () => {
 });
 void test('failed matrix jobs stay individually visible without manual expansion', () => {
   const defs = parseWorkflow(source);
-  for (const conclusion of ['failure', 'cancelled']) {
+  for (const conclusion of ['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure']) {
     const jobs = [job(1, 'Build'), job(2, 'Test Linux', conclusion), job(3, 'Test macOS'), job(4, 'Deploy')];
     const assembled = assembleWorkflow(defs, jobs, []);
     for (const grouping of ['adaptive', 'compact', 'off'] as const) {
