@@ -167,6 +167,7 @@ void app.whenReady().then(async () => {
       for (const [name, text] of lines) {
         await wait(`!!${rowOf(text)}`);
         await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const r=${rowOf(text)};s.scrollTop+=r.getBoundingClientRect().top-s.getBoundingClientRect().top-160})()`);
+        await waitDiffLayout(win.webContents, [...DIFF_LAYOUT_KEYS], 30_000);
         for (const dark of [false, true]) {
           await js(`document.documentElement.classList.toggle('dark',${dark})`);
           await settle();
