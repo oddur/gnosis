@@ -8,6 +8,7 @@ import { rowLabel, type SymbolProgress } from '../lib/tree-symbol-review';
 /** Items that changed since the reader viewed them (lib/symbol-carry.ts): the panel's info ink, apart from the diff's. */
 export const CHANGED_COLOR = 'var(--color-info)';
 import { prepareFileTreeInput, type GitStatusEntry } from '@pierre/trees';
+import { treeCompare } from '../lib/tree-file-order';
 // Lucide MessageSquare (ISC), used inside Pierre's shadow-DOM text decoration.
 const commentIcon = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>')}")`;
 export const decorationCSS = `
@@ -33,8 +34,12 @@ export const commentDecorationCSS = `
 export const QUIET_MEANS = 'quiet: every change is whitespace, formatting, comments or imports, so behaviour cannot change';
 /** The tree's short word for a quiet file's label (#396); a file of mixed kinds is "Quiet". */
 export const TREE_WORDS: Record<string, string> = {
-  'Whitespace only': 'Spaces',
-  'Formatting only': 'Format',
+  'Spaces only': 'Spaces',
+  'Line breaks only': 'Spaces',
+  'Spaces and line breaks': 'Spaces',
+  'Quote style only': 'Format',
+  'Trailing commas only': 'Format',
+  'Semicolons only': 'Format',
   Reformatted: 'Format',
   'Comments only': 'Comments',
   'Imports only': 'Imports',
@@ -134,13 +139,15 @@ export function ChangesFileTree({
   // path structure when paths change, not when metadata or selection changes.
   const paths = JSON.stringify(entries.map((e) => e.key));
   const prepared = useMemo(
-    () => prepareFileTreeInput(JSON.parse(paths) as string[], { flattenEmptyDirectories: true }),
+    // The tree's own order, with lockfiles and generated files set aside last (lib/tree-file-order.ts).
+    () => prepareFileTreeInput(JSON.parse(paths) as string[], { flattenEmptyDirectories: true, sort: treeCompare }),
     [paths]
   );
   const [contextMenuReplay] = useState(createContextMenuReplay);
   useEffect(() => () => contextMenuReplay.dispose(), [contextMenuReplay]);
   const { model } = useFileTree({
     preparedInput: prepared,
+    sort: treeCompare,
     initialExpansion: 'open',
     composition: { contextMenu: { triggerMode: 'right-click' } },
     search: false,

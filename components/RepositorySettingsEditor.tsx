@@ -15,6 +15,7 @@ import {
   type BriefingBudget,
 } from '../lib/repository-settings';
 import { SearchableSelect } from './SearchableSelect';
+import { NOISE_SWITCHES } from '../lib/noise-switches';
 import {
   notificationSettings,
   repositoryNotificationLevel,
@@ -32,6 +33,7 @@ export const REPOSITORY_SETTING_KEYS = [
   'color',
   'notifications',
   'allowConflictUndo',
+  'noiseSwitches',
 ] as const;
 type Key = keyof RepositorySettings;
 const settingNames = {
@@ -45,6 +47,7 @@ const settingNames = {
   notifications: 'notifications',
   showMergedConflicts: 'merged conflicts',
   allowConflictUndo: 'conflict undo',
+  noiseSwitches: 'noise switches',
 };
 export interface RepositoryPreview { repo: string; draft: RepositorySettings; dirty: boolean }
 export function RepositorySettingsEditor({
@@ -285,6 +288,41 @@ export function RepositorySettingsEditor({
                 Allow undoing a conflict update with a force push
               </label>
             </div>
+          </div>
+          <div className="repository-setting-row" data-setting="noise-switches">
+            <div>
+              <h4>Hide noise</h4>
+              <p>
+                What diffs of this repository hide. A switch set here comes before your own in Diff appearance.
+              </p>
+            </div>
+            <ul className="repository-noise-switches">
+              {NOISE_SWITCHES.map((info) => {
+                const value = draft.noiseSwitches?.[info.key];
+                return (
+                  <li key={info.id}>
+                    <label>
+                      <span title={info.description}>{info.label}</span>
+                      <select
+                        className="rounded border bg-background px-2 py-1"
+                        data-repository-noise={info.id}
+                        data-setting-key={info.key}
+                        value={value === undefined ? '' : value ? 'hide' : 'show'}
+                        onChange={(e) => {
+                          const next = Object.fromEntries(Object.entries(draft.noiseSwitches ?? {}).filter(([key]) => key !== info.key));
+                          if (e.target.value !== '') next[info.key] = e.target.value === 'hide';
+                          patch({ noiseSwitches: Object.keys(next).length ? next : undefined });
+                        }}
+                      >
+                        <option value="">Use my setting</option>
+                        <option value="hide">Hide</option>
+                        <option value="show">Show</option>
+                      </select>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
           {!bulk && <LocalCloneSettings key={repo.toLowerCase()} repo={repo} />}
           <div className="repository-appearance">

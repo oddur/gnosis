@@ -50,7 +50,8 @@ import { pinnedTopicLost } from '../lib/local-explanation';
 import { useSemanticNoise } from '../lib/use-semantic-noise';
 import { useFileMoves } from '../lib/use-moved-symbols';
 import type { MoveMark } from '../lib/moved-symbols-store';
-import { blockKey, fileNoise, noiseFilterOn, patchHunks, quietLines as quietNoiseLines, type FileNoise, type NoiseFilter, type NoiseKind } from '../lib/semantic-noise';
+import { blockKey, fileNoise, patchHunks, quietLines as quietNoiseLines, type FileNoise, type NoiseBlock, type NoiseFilter } from '../lib/semantic-noise';
+import { switchesSignature, type QuietClass } from '../lib/noise-switches';
 import { keepDiffLineInView } from '../lib/diff-layout';
 import { inspectionFiles } from '../lib/inspection-cache';
 import { traceStructure } from '../lib/structure-trace';
@@ -100,7 +101,9 @@ function keep(key: string, change: KeptDiff) {
  * the reader opened. `file` is set once the file is compared.
  */
 export interface DiffNoise {
-  kinds: ReadonlyMap<string, NoiseKind>;
+  kinds: ReadonlyMap<string, QuietClass>;
+  /** The diff's change blocks, once compared: the file's Hidden list reads them. */
+  blocks?: readonly NoiseBlock[];
   filter: NoiseFilter;
   /** Blocks the reader opened, by `blockKey`: they show whatever their kind. */
   shown: ReadonlySet<string>;
@@ -117,6 +120,8 @@ export interface DiffNoise {
  */
 export interface DiffMoves {
   marks: readonly MoveMark[];
+  /** Noise switches › Moved code: dim the lines a move carried over unchanged. */
+  dim: boolean;
 }
 /**
  * One file's diff as Changes and Explanation topics show it (#157 parity): hunks with the gaps between them, the
@@ -336,7 +341,8 @@ export function useDiffFileModel({
   });
   // Formatting-only, comment-only and import-only changes (#396): compared in the worker once the after side agrees with
   // the hunks, while the reader hides any. Added and deleted files have no other side to compare.
-  const noiseOn = noiseFilterOn(noiseFilter);
+  // Compared whatever the switches: each switch's count and the file's Hidden list say what a switch would hide.
+  const filterKey = switchesSignature(noiseFilter);
   const importsRequest = useMemo(() => {
     const groups = status === 'modified' ? patchHunks(patch) : undefined;
     return groups && { path, patch: groups, before: partial ? beforeAll : undefined };
@@ -347,7 +353,7 @@ export function useDiffFileModel({
     path,
     after: afterText,
     hunks: baseHunks,
-    enabled: noiseOn && structure && active && !wholeSide && afterMatches === true,
+    enabled: structure && active && !wholeSide && afterMatches === true,
     priority: tier,
     whole: !partial,
     // Imports read the patch as GitHub groups it, whatever this view's context; a topic's few hunks also need the old
@@ -363,17 +369,20 @@ export function useDiffFileModel({
   });
   // Moved and renamed symbols (#398): the PR's moves land for every view of the file revision at once.
   const fileMoves = useFileMoves(fileKey, structure || pathEnabled(codeSettings, previousPath ?? path));
-  const moves = useMemo((): DiffMoves | undefined => (fileMoves?.marks.length ? { marks: fileMoves.marks } : undefined), [fileMoves]);
+  const moves = useMemo(
+    (): DiffMoves | undefined => (fileMoves?.marks.length ? { marks: fileMoves.marks, dim: noiseFilter.moves } : undefined),
+    [fileMoves, noiseFilter.moves]
+  );
   // What the reader opened stays open for the session, though the file's diff unmounts as it scrolls away.
   const [shownNoise, setShownNoise] = useState<{ key: string; value: ReadonlySet<string> }>();
   const noiseShown = shownNoise?.key === revealKey ? shownNoise.value : (seed?.noise ?? NO_SHOWN_NOISE);
   // Changed lines the reader hides and has not opened: the outline leaves them out.
-  const quietLines = useMemo(() => (noiseOn && noise.blocks ? quietNoiseLines(noise.blocks, noiseFilter, noiseShown) : undefined), [noiseOn, noise.blocks, noiseFilter.whitespace, noiseFilter.formatting, noiseFilter.comments, noiseFilter.imports, noiseShown]);
+  const quietLines = useMemo(() => (noise.blocks ? quietNoiseLines(noise.blocks, noiseFilter, noiseShown) : undefined), [noise.blocks, filterKey, noiseShown]);
   const diffNoise = useMemo((): DiffNoise | undefined => {
-    if (!noiseOn) return undefined;
     const file = noise.blocks ? fileNoise(noise.blocks, noiseFilter) : undefined;
     return {
       kinds: noise.kinds,
+      blocks: noise.blocks,
       filter: noiseFilter,
       shown: noiseShown,
       show: (keys, anchor = true) => {
@@ -385,7 +394,7 @@ export function useDiffFileModel({
       file,
       fileHidden: !!file?.all && !noise.blocks?.some((block) => noiseShown.has(blockKey(block))),
     };
-  }, [noiseOn, noise.kinds, noise.blocks, noiseFilter.whitespace, noiseFilter.formatting, noiseFilter.comments, noiseFilter.imports, noiseShown, revealKey]);
+  }, [noise.kinds, noise.blocks, filterKey, noiseShown, revealKey]);
   // An added file has no old side, so every symbol in it is added; a deleted file has no new side, so every symbol in
   // it is removed.
   const fileDefinitions = useMemo(

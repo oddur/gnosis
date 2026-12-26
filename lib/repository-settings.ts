@@ -1,3 +1,4 @@
+import { NOISE_SWITCH_KEYS } from './noise-switches';
 import { modelChoice, normalizeExplanationPreferences, withoutModelChoice, type ExplanationPreferences } from './explanation-options';
 import lucideIconNames from './lucide-icon-names.json';
 import type { Preferences } from './types';
@@ -37,6 +38,11 @@ export interface RepositorySettings {
    * Off unless set to true; only true is saved.
    */
   allowConflictUndo?: boolean;
+  /**
+   * Noise switches for this repository's diffs, by setting key (lib/noise-switches.ts): each one set here comes before
+   * the reader's own. A switch not set follows the reader's.
+   */
+  noiseSwitches?: Record<string, boolean>;
 }
 export type RepositorySettingsMap = Record<string, RepositorySettings>;
 export type RepositoryDefaults = Pick<
@@ -91,6 +97,12 @@ export function normalizeRepositorySettings(input: unknown): RepositorySettingsM
       if (typeof v.showMergedConflicts === 'boolean') settings.showMergedConflicts = v.showMergedConflicts;
       if (v.allowConflictUndo === true) settings.allowConflictUndo = true;
       if (v.notifications === 'all' || v.notifications === 'on-me' || v.notifications === 'none') settings.notifications = v.notifications;
+      if (v.noiseSwitches && typeof v.noiseSwitches === 'object' && !Array.isArray(v.noiseSwitches)) {
+        const switches = Object.fromEntries(
+          Object.entries(v.noiseSwitches).filter(([key, value]) => NOISE_SWITCH_KEYS.has(key) && typeof value === 'boolean')
+        ) as Record<string, boolean>;
+        if (Object.keys(switches).length) settings.noiseSwitches = switches;
+      }
       return Object.keys(settings).length ? [[repositoryKey(name), settings]] : [];
     })
   );

@@ -9,6 +9,7 @@ import {
   hiddenByFileFilters,
   fileOverrideKey,
   fileSource,
+  minifiedText,
 } from '../lib/file-kinds';
 import { generatedAttribute } from '../lib/git-attributes';
 import { assertPerf, perfBudget } from './perf-budget';
@@ -163,10 +164,20 @@ void test('classification returns paths immediately, batches attributes in backg
   const later = await service.read(client, snapshot);
   assert.equal(later['src/a.ts'].generated.value, false);
   assert.match(later['src/a.ts'].generated.reason, /gitattributes/);
-  // Per repository: the blobs, then their directory's listing for the mode.
-  assert.equal(calls.length, 4, 'head and base repositories are queried separately');
-  assert.match(calls[0].query, /head:src\/\.gitattributes/);
-  assert.match(calls[2].query, /base:\.gitattributes/);
+  // The base branch's attributes only, for every file: a PR cannot mark its own files generated. The blobs, then their
+  // directory's listing for the mode.
+  assert.equal(calls.length, 2, 'only the base repository is queried');
+  assert.equal(calls[0].repo, 'r');
+  assert.match(calls[0].query, /base:src\/\.gitattributes/);
+  assert.doesNotMatch(calls.map((call) => call.query).join('\n'), /head:/);
+});
+
+void test('minified files read as generated, and the new lockfile names are known', () => {
+  assert.equal(minifiedText('a'.repeat(6000)), true, 'One line over 5,000 characters');
+  assert.equal(minifiedText(Array.from({ length: 10 }, () => 'x'.repeat(600)).join('\n')), true, 'Long lines on average');
+  assert.equal(minifiedText('const a = 1;\n'.repeat(500)), false);
+  for (const path of ['deno.lock', 'flake.lock', 'ios/Podfile.lock', 'mix.lock', '.terraform.lock.hcl'])
+    assert.equal(pathFileKinds(path).generated.value, true, path);
 });
 
 void test('header evidence ignores source strings; test config stays visible', () => {
@@ -269,7 +280,8 @@ void test('classification and negative attribute lookups are reused after restar
     });
     await service.read(pool.client('fixture'), snapshot);
     await done(1);
-    assert.equal(calls, 4);
+    // The base branch's attributes: its blobs, then their directory's listing.
+    assert.equal(calls, 2);
     await pool.closeStorage();
     pool = createGitHubClientPool({ ...clock, fetch: fetcher });
     await pool.setStorage(path.join(dir, 'budget.json'));
@@ -277,17 +289,22 @@ void test('classification and negative attribute lookups are reused after restar
       updates++;
     });
     assert.equal((await service.read(pool.client('fixture'), snapshot))['src/a.ts'].generated.value, true);
-    assert.equal(calls, 4);
+    assert.equal(calls, 2);
     // Another comparison at the same revision reuses both present and absent attribute files.
     await service.read(pool.client('fixture'), { ...snapshot, url: 'https://github.com/o/r/pull/2' });
     await done(2);
-    assert.equal(calls, 4);
+    assert.equal(calls, 2);
+    // A new head on the same base reads the same base attributes.
     await service.read(pool.client('fixture'), {
       ...snapshot,
       metadata: { ...snapshot.metadata, headSha: 'new-head' },
     });
     await done(3);
-    assert.equal(calls, 6);
+    assert.equal(calls, 2);
+    // A new base gets fresh rules.
+    await service.read(pool.client('fixture'), { ...snapshot, comparisonBase: 'new-base' });
+    await done(4);
+    assert.equal(calls, 4);
   } finally {
     await pool.closeStorage();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -353,7 +370,7 @@ void test('file classification edits a private copy', async () => {
   const client = createGitHubClientPool().client('private-copy');
   const cache = githubCacheFor(client);
   assert.ok(cache);
-  const key = 'file-kinds:v1:' + classificationKey(snapshot);
+  const key = 'file-kinds:v2:' + classificationKey(snapshot);
   const valid = (v: unknown): v is { headers: Record<string, boolean> } => !!v && typeof v === 'object';
   // A complete saved record, so reading starts no attribute lookup.
   cache.set(key, { version: 1, kinds: {}, headers: {}, declared: {}, complete: true });

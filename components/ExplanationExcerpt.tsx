@@ -6,7 +6,7 @@ import { DiffStats } from './DiffStats';
 import { resolveExcerptFence, type ExcerptScope } from '../lib/explanation-excerpts';
 import { threadSource } from '../lib/review-threads';
 import { sourceForPath } from '../lib/workbench';
-import { DEFAULT_DIFF_APPEARANCE, type DiffAppearance } from '../lib/review-diff';
+import { DEFAULT_DIFF_APPEARANCE, SHOW_EVERY_CHANGE, type DiffAppearance } from '../lib/review-diff';
 import type { DiffHunk, DiffSide, FileMetadata, ReviewGuide } from '../lib/types';
 
 /**
@@ -73,10 +73,7 @@ export function ExplanationExcerpt({
     () => ({
       ...(appearance ?? DEFAULT_DIFF_APPEARANCE),
       wrap: true,
-      hideWhitespace: false,
-      hideFormatting: false,
-      hideComments: false,
-      hideImports: false,
+      hide: SHOW_EVERY_CHANGE,
     }),
     [appearance]
   );

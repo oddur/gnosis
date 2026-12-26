@@ -6,6 +6,7 @@ import { structuredPatch } from 'diff';
 import * as TreeSitter from 'web-tree-sitter';
 import { createSyntaxEngine, type SyntaxLanguage } from '../lib/syntax-scope';
 import { DEFAULT_DIFF_APPEARANCE, noiseFilterOf, toggledQuietChanges } from '../lib/review-diff';
+import { NO_SWITCHES, savedSwitches, type QuietClass } from '../lib/noise-switches';
 import { quietHeader } from '../lib/quiet-changes-header';
 import {
   blockKey,
@@ -14,10 +15,12 @@ import {
   fileNoise,
   hidden,
   hunkNoise,
+  noiseFilterOn,
   noiseLabel,
   noiseStat,
   numberText,
   quietKind,
+  HIDDEN_CHARACTERS_REASON,
   type NoiseKind,
 } from '../lib/semantic-noise';
 
@@ -399,20 +402,18 @@ void describe('semantic noise helpers', () => {
     const texts = comparisonTexts('a\nB\nc\n', [{ oldStart: 2, newStart: 2, rows: [{ type: '-', text: 'b' }, { type: '+', text: 'B' }] }]);
     assert.deepEqual(texts, { before: 'a\nb\nc\n', after: 'a\nB\nc\n', blocks: [{ oldRow: 1, oldCount: 1, newRow: 1, newCount: 1 }] });
   });
-  void test('each kind hides by its own toggle; formatting hides whitespace too; mixed kinds need both toggles', () => {
-    const f = (whitespace: boolean, formatting: boolean, comments: boolean) => ({ whitespace, formatting, comments, imports: false });
-    assert.equal(hidden('whitespace', f(true, false, false)), true);
-    assert.equal(hidden('whitespace', f(false, true, false)), true, 'Formatting includes whitespace');
-    assert.equal(hidden('formatting', f(true, false, false)), false, 'Whitespace does not include formatting');
-    assert.equal(hidden('formatting', f(false, true, false)), true);
-    assert.equal(hidden('comments', f(true, true, false)), false);
-    assert.equal(hidden('comments', f(false, false, true)), true);
-    assert.equal(hidden('whitespace-comments', f(true, false, false)), false);
-    assert.equal(hidden('whitespace-comments', f(true, false, true)), true);
-    assert.equal(hidden('formatting-comments', f(true, false, true)), false);
-    assert.equal(hidden('formatting-comments', f(false, true, true)), true);
-    assert.equal(hidden('code', f(true, true, true)), false);
-    assert.equal(hidden(undefined, f(true, true, true)), false);
+  void test('a block hides only when every switch it names is on; code and unknown blocks never hide', () => {
+    const on = (...ids: (keyof typeof NO_SWITCHES)[]) => ({ ...NO_SWITCHES, ...Object.fromEntries(ids.map((id) => [id, true])) });
+    assert.equal(hidden({ kind: 'whitespace', switches: ['whitespace'] }, on('whitespace')), true);
+    assert.equal(hidden({ kind: 'whitespace', switches: ['line-breaks'] }, on('whitespace')), false, 'Spaces do not hide line breaks');
+    assert.equal(hidden({ kind: 'formatting', switches: ['line-breaks', 'commas'] }, on('line-breaks')), false, 'Both switches are needed');
+    assert.equal(hidden({ kind: 'formatting', switches: ['line-breaks', 'commas'] }, on('line-breaks', 'commas')), true);
+    assert.equal(hidden({ kind: 'formatting' }, on('quotes', 'commas', 'semicolons')), false, 'Not named: every formatting switch, spaces and line breaks too');
+    assert.equal(hidden({ kind: 'formatting' }, on('whitespace', 'line-breaks', 'quotes', 'commas', 'semicolons')), true);
+    assert.equal(hidden({ kind: 'comments' }, on('comments')), true);
+    assert.equal(hidden({ kind: 'whitespace-comments' }, on('whitespace', 'line-breaks')), false);
+    assert.equal(hidden({ kind: 'code' }, { ...NO_SWITCHES, ...on('whitespace', 'line-breaks', 'quotes', 'commas', 'semicolons', 'comments', 'imports') }), false);
+    assert.equal(hidden(undefined, on('whitespace')), false);
   });
   void test('a hunk is hidden only when every block in it is', () => {
     const hunk = {
@@ -426,39 +427,36 @@ void describe('semantic noise helpers', () => {
         { type: '+' as const, text: 'd' },
       ],
     };
-    const both = new Map<string, NoiseKind>([
-      [blockKey({ oldStart: 1, newStart: 1 }), 'formatting'],
-      [blockKey({ oldStart: 3, newStart: 3 }), 'code'],
+    const both = new Map<string, QuietClass>([
+      [blockKey({ oldStart: 1, newStart: 1 }), { kind: 'formatting', switches: ['quotes'] }],
+      [blockKey({ oldStart: 3, newStart: 3 }), { kind: 'code' }],
     ]);
-    const filter = { whitespace: false, formatting: true, comments: false, imports: false };
+    const filter = { ...NO_SWITCHES, quotes: true };
     const mixed = hunkNoise(hunk, both, filter);
     assert.equal(mixed.hidden, false);
     assert.deepEqual(mixed.lines, [
       { side: 'before', line: 1 },
       { side: 'after', line: 1 },
     ]);
-    both.set(blockKey({ oldStart: 3, newStart: 3 }), 'formatting');
+    both.set(blockKey({ oldStart: 3, newStart: 3 }), { kind: 'formatting', switches: ['quotes'] });
     assert.equal(hunkNoise(hunk, both, filter).hidden, true);
     assert.equal(hunkNoise(hunk, new Map(), filter).hidden, false);
   });
-  void test('labels and stats say what is hidden', () => {
-    assert.equal(noiseLabel(['whitespace']), 'Whitespace only');
-    assert.equal(noiseLabel(['formatting']), 'Formatting only');
-    assert.equal(noiseLabel(['whitespace', 'formatting']), 'Formatting only', 'Formatting includes whitespace');
-    assert.equal(noiseLabel(['comments', 'comments']), 'Comments only');
-    assert.equal(noiseLabel(['formatting', 'comments']), 'Formatting and comments');
-    assert.equal(noiseLabel(['whitespace-comments']), 'Whitespace and comments');
-    assert.equal(noiseLabel(['formatting-comments', 'whitespace']), 'Formatting and comments');
-    const all = { whitespace: true, formatting: true, comments: true, imports: true };
+  void test('labels and stats say what is hidden, by switch', () => {
+    assert.equal(noiseLabel([{ kind: 'whitespace', switches: ['whitespace'] }]), 'Spaces only');
+    assert.equal(noiseLabel([{ kind: 'formatting', switches: ['line-breaks', 'commas'] }]), 'Line breaks and trailing commas');
+    assert.equal(noiseLabel([{ kind: 'comments' }, { kind: 'comments' }]), 'Comments only');
+    assert.equal(noiseLabel([{ kind: 'whitespace', switches: ['whitespace'] }, { kind: 'comments' }, { kind: 'imports' }]), 'Spaces, comments and imports');
+    const all = { ...NO_SWITCHES, whitespace: true, 'line-breaks': true, quotes: true, commas: true, semicolons: true, comments: true, imports: true };
     const blocks = [
-      { oldStart: 1, oldCount: 2, newStart: 1, newCount: 3, kind: 'formatting' as const },
-      { oldStart: 5, oldCount: 1, newStart: 6, newCount: 1, kind: 'whitespace' as const },
+      { oldStart: 1, oldCount: 2, newStart: 1, newCount: 3, kind: 'formatting' as const, switches: ['line-breaks' as const, 'commas' as const] },
+      { oldStart: 5, oldCount: 1, newStart: 6, newCount: 1, kind: 'whitespace' as const, switches: ['whitespace' as const] },
       { oldStart: 9, oldCount: 1, newStart: 10, newCount: 1, kind: 'code' as const },
     ];
     const noise = fileNoise(blocks, all);
     assert.equal(noise.all, false);
     assert.equal(noise.shown, 2);
-    assert.equal(noiseStat(noise), '5 formatting · 2 whitespace');
+    assert.equal(noiseStat(noise), '5 line breaks · 2 spaces');
     assert.equal(fileNoise(blocks.slice(0, 2), all).all, true);
     assert.equal(fileNoise(blocks.slice(0, 2), all).reformatted, false, 'Two small hunks are not a formatter run');
     const many = Array.from({ length: 4 }, (_, i) => ({ oldStart: i * 10 + 1, oldCount: 1, newStart: i * 10 + 1, newCount: 1, kind: 'whitespace' as const }));
@@ -466,52 +464,67 @@ void describe('semantic noise helpers', () => {
     assert.equal(fileNoise([...many, { ...many[0], oldStart: 90, newStart: 90, kind: 'comments' as const }], all).reformatted, false, 'Comments are not a formatter run');
     assert.equal(fileNoise([], all).all, false);
   });
+  void test('each switch counts what it would hide with the reader’s other switches, on or off', () => {
+    const blocks = [
+      { oldStart: 1, oldCount: 2, newStart: 1, newCount: 3, kind: 'formatting' as const, switches: ['line-breaks' as const, 'commas' as const] },
+      { oldStart: 9, oldCount: 1, newStart: 10, newCount: 1, kind: 'comments' as const, switches: ['comments' as const] },
+    ];
+    const none = fileNoise(blocks, NO_SWITCHES);
+    assert.equal(none.could.comments, 2, 'A switch off still counts what it would hide');
+    assert.equal(none.could['line-breaks'], 0, 'A block that needs two switches counts under neither alone');
+    const breaks = fileNoise(blocks, { ...NO_SWITCHES, 'line-breaks': true });
+    assert.equal(breaks.could.commas, 5, 'With line breaks on, trailing commas would hide the block');
+    assert.equal(breaks.lines.commas + breaks.lines['line-breaks'], 0, 'Nothing hides yet');
+  });
 });
 
 void describe('quiet changes: imports', () => {
-  void test('imports hide only by their own toggle, and are never layout or comments', () => {
-    const f = (imports: boolean) => ({ whitespace: true, formatting: true, comments: true, imports });
-    assert.equal(hidden('imports', f(false)), false, 'Every other toggle on does not hide imports');
-    assert.equal(hidden('imports', { whitespace: false, formatting: false, comments: false, imports: true }), true);
-    assert.equal(noiseLabel(['imports']), 'Imports only');
-    assert.equal(noiseLabel(['formatting', 'imports']), 'Formatting and imports');
-    assert.equal(noiseLabel(['whitespace-comments', 'imports']), 'Whitespace, comments and imports');
+  void test('imports hide only by their own switch, and are never layout or comments', () => {
+    const f = (imports: boolean) => ({ ...NO_SWITCHES, whitespace: true, 'line-breaks': true, quotes: true, commas: true, semicolons: true, comments: true, imports });
+    assert.equal(hidden({ kind: 'imports' }, f(false)), false, 'Every other switch on does not hide imports');
+    assert.equal(hidden({ kind: 'imports' }, { ...NO_SWITCHES, imports: true }), true);
+    assert.equal(noiseLabel([{ kind: 'imports' }]), 'Imports only');
     const blocks = [
       { oldStart: 1, oldCount: 0, newStart: 1, newCount: 2, kind: 'imports' as const },
-      { oldStart: 9, oldCount: 1, newStart: 11, newCount: 1, kind: 'whitespace' as const },
+      { oldStart: 9, oldCount: 1, newStart: 11, newCount: 1, kind: 'whitespace' as const, switches: ['whitespace' as const] },
     ];
     const noise = fileNoise(blocks, f(true));
-    assert.deepEqual(noise.lines, { whitespace: 2, formatting: 0, comments: 0, imports: 2 });
+    assert.equal(noise.lines.whitespace, 2);
+    assert.equal(noise.lines.imports, 2);
     assert.equal(noise.reformatted, false, 'Imports are not a formatter run');
-    assert.equal(noiseStat(noise), '2 whitespace · 2 imports');
     assert.equal(quietHeader(fileNoise(blocks.slice(0, 1), f(true)), 2, 0).text, 'Imports only');
     assert.equal(quietHeader(fileNoise(blocks.slice(0, 1), f(true)), 2, 0).kind, 'imports');
-    assert.equal(fileNoise(blocks, f(false)).shown, 2, 'With the toggle off, the import lines show');
-    assert.equal(quietKind(['imports', 'whitespace']), 'whitespace', 'Layout leads');
-    assert.equal(quietKind(['imports']), 'imports');
+    assert.equal(fileNoise(blocks, f(false)).shown, 2, 'With the switch off, the import lines show');
+    assert.equal(quietKind([{ kind: 'imports' }, { kind: 'whitespace', switches: ['whitespace'] }]), 'whitespace', 'Layout leads');
+    assert.equal(quietKind([{ kind: 'imports' }]), 'imports');
     const mixed = quietHeader(fileNoise(blocks, f(true)), 3, 1);
-    assert.equal(mixed.text, 'Whitespace and imports');
-    assert.match(mixed.title, /Whitespace: .* Imports: /, 'Each part says its own why');
-    assert.doesNotMatch(quietHeader(fileNoise(blocks.slice(0, 1), f(true)), 2, 0).title, /syntax/, 'Imports never claim the syntax is the same');
+    assert.equal(mixed.text, 'Spaces and imports');
   });
 });
 
 void describe('quiet changes settings and words', () => {
-  void test('saved preferences from before formatting had its own toggle keep hiding what they hid', () => {
-    assert.deepEqual(noiseFilterOf(undefined), { whitespace: true, formatting: true, comments: false, imports: false }, 'Defaults: imports shown');
-    assert.deepEqual(noiseFilterOf({ hideWhitespace: false }), { whitespace: false, formatting: false, comments: false, imports: false }, 'Whitespace off meant formatting off');
-    assert.deepEqual(noiseFilterOf({ hideWhitespace: true, hideComments: true }), { whitespace: true, formatting: true, comments: true, imports: false });
-    assert.deepEqual(noiseFilterOf({ hideWhitespace: true, hideFormatting: false }), { whitespace: true, formatting: false, comments: false, imports: false });
-    assert.deepEqual(noiseFilterOf({ hideWhitespace: false, hideImports: true }), { whitespace: false, formatting: false, comments: false, imports: true });
+  void test('saved toggles from before the switches keep hiding what they hid', () => {
+    const switches = (appearance?: Parameters<typeof noiseFilterOf>[0]) => {
+      const f = noiseFilterOf(appearance);
+      return { ws: f.whitespace && f['line-breaks'], fmt: f.quotes && f.commas && f.semicolons, comments: f.comments, imports: f.imports, moves: f.moves, generated: f.generated };
+    };
+    assert.deepEqual(switches(undefined), { ws: true, fmt: true, comments: false, imports: false, moves: true, generated: false }, 'Defaults');
+    assert.deepEqual(switches({ hideWhitespace: false }), { ws: false, fmt: false, comments: false, imports: false, moves: true, generated: false }, 'Whitespace off meant formatting off');
+    assert.deepEqual(switches({ hideWhitespace: true, hideComments: true }), { ws: true, fmt: true, comments: true, imports: false, moves: true, generated: false });
+    assert.deepEqual(switches({ hideWhitespace: true, hideFormatting: false }), { ws: true, fmt: false, comments: false, imports: false, moves: true, generated: false });
+    assert.deepEqual(switches({ hideWhitespace: false, hideFormatting: true }), { ws: true, fmt: true, comments: false, imports: false, moves: true, generated: false }, 'Formatting included whitespace');
+    assert.equal(noiseFilterOf({ hideComments: true, hide: { 'diff.hide.comments': false } }).comments, false, 'A saved switch comes before the older toggle');
+    assert.equal(noiseFilterOf({ hide: { 'diff.hide.comments': false } }, { 'diff.hide.comments': true }).comments, true, 'The repository’s switch comes first');
   });
-  void test('w hides or shows every quiet change, and brings back the reader’s own choice', () => {
+  void test('w hides or shows every switch that hides lines, and brings back the reader’s own choice', () => {
     const base = { ...DEFAULT_DIFF_APPEARANCE };
-    const none = { hideWhitespace: false, hideFormatting: false, hideComments: false, hideImports: false };
-    assert.deepEqual(toggledQuietChanges(base), none);
-    const off = { ...base, ...none };
-    assert.deepEqual(toggledQuietChanges(off), { hideWhitespace: true, hideFormatting: true, hideComments: false, hideImports: false }, 'Defaults');
-    assert.deepEqual(toggledQuietChanges(off, { hideWhitespace: true, hideFormatting: false, hideComments: true }), { hideWhitespace: true, hideFormatting: false, hideComments: true });
-    assert.deepEqual(toggledQuietChanges({ ...off, hideImports: true }), none, 'Imports alone count as on');
+    const off = toggledQuietChanges(base);
+    assert.equal(noiseFilterOn(noiseFilterOf(off)), false);
+    assert.equal(noiseFilterOf(off).moves, true, 'Moved code keeps its setting');
+    assert.deepEqual(noiseFilterOf(toggledQuietChanges(off)), noiseFilterOf(base), 'Defaults');
+    const own = { ...noiseFilterOf(base), comments: true };
+    assert.deepEqual(noiseFilterOf(toggledQuietChanges(off, own)), own);
+    assert.equal(noiseFilterOn(noiseFilterOf(toggledQuietChanges({ hide: { ...savedSwitches(NO_SWITCHES), 'diff.hide.imports': true } }))), false, 'Imports alone count as on');
   });
   void test('number spelling reduces to the value only where the language makes it the same', () => {
     assert.equal(numberText('typescript', '1_000'), numberText('typescript', '1000'));
@@ -523,14 +536,49 @@ void describe('quiet changes settings and words', () => {
     assert.notEqual(numberText('rust', '1.50'), numberText('rust', '1.5'), 'Only JavaScript reduces to the value');
   });
   void test('a file header names a whole quiet file, or gives the code’s own counts first', () => {
-    const all = { whitespace: true, formatting: true, comments: true, imports: true };
+    const all = { ...NO_SWITCHES, whitespace: true, 'line-breaks': true, quotes: true, commas: true, semicolons: true, comments: true, imports: true };
     const run = Array.from({ length: 4 }, (_, i) => ({ oldStart: i * 10 + 1, oldCount: 1, newStart: i * 10 + 1, newCount: 1, kind: 'formatting' as const }));
     assert.equal(quietHeader(fileNoise(run, all), 4, 4).text, 'Reformatted');
-    const one = [{ oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, kind: 'whitespace' as const }];
-    assert.equal(quietHeader(fileNoise(one, all), 1, 1).text, 'Whitespace only');
+    const one = [{ oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, kind: 'whitespace' as const, switches: ['whitespace' as const] }];
+    assert.equal(quietHeader(fileNoise(one, all), 1, 1).text, 'Spaces only');
     const mixed = [...one, { oldStart: 9, oldCount: 2, newStart: 9, newCount: 3, kind: 'code' as const }];
     const header = quietHeader(fileNoise(mixed, all), 4, 3);
     assert.deepEqual(header.code, { added: 3, deleted: 2 });
-    assert.equal(header.text, '2 whitespace');
+    assert.equal(header.text, '2 spaces');
+  });
+});
+
+void describe('noise switches from the classifier', () => {
+  /** Each block's kind and switches. */
+  async function switched(language: SyntaxLanguage, before: string, after: string) {
+    const { blocks } = await engine.noise(language, after, hunksOf(before, after));
+    return blocks.map((block) => ({ kind: block.kind, switches: block.switches, reason: block.reason }));
+  }
+  void test('a block names the switches of the changes it holds', async () => {
+    assert.deepEqual(await switched('typescript', lines('const a = 1;', 'f(a);'), lines('const a = 1;', '  f(a);')), [
+      { kind: 'whitespace', switches: ['whitespace'], reason: undefined },
+    ]);
+    assert.deepEqual(await switched('typescript', lines('f(a, b);'), lines('f(', '  a,', '  b', ');')), [
+      { kind: 'whitespace', switches: ['line-breaks'], reason: undefined },
+    ]);
+    assert.deepEqual(await switched('typescript', lines("const a = 'x';"), lines('const a = "x";')), [
+      { kind: 'formatting', switches: ['quotes'], reason: undefined },
+    ]);
+    assert.deepEqual(await switched('typescript', lines('f(a, b);'), lines('f(', '  a,', '  b,', ');')), [
+      { kind: 'formatting', switches: ['line-breaks', 'commas'], reason: undefined },
+    ]);
+    assert.deepEqual(await switched('typescript', lines('const a = 1'), lines('const a = 1;')), [
+      { kind: 'formatting', switches: ['semicolons'], reason: undefined },
+    ]);
+  });
+  void test('a bidirectional control or zero-width character keeps a block open, even in a comment', async () => {
+    const trojan = await switched('typescript', lines('// check the user', 'const ok = 1;'), lines('// check the user \u202E', 'const ok = 1;'));
+    assert.equal(trojan[0].kind, 'code');
+    assert.equal(trojan[0].reason, HIDDEN_CHARACTERS_REASON);
+    const spaced = await switched('typescript', lines('const a = 1;'), lines('const a\u200B = 1;'));
+    assert.equal(spaced[0].kind, 'code');
+    assert.equal(spaced[0].reason, HIDDEN_CHARACTERS_REASON);
+    const indented = await switched('python', lines('def f():', '    return 1'), lines('def f():', '    return 1 \u2066'));
+    assert.equal(indented[0].kind, 'code', 'Whitespace that holds an isolate control is never quiet');
   });
 });

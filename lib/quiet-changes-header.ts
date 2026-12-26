@@ -1,41 +1,37 @@
-import { Brush, Import, Pilcrow, SquareSlash, type LucideIcon } from 'lucide-react';
-import { noiseLabel, noiseStat, quietKind, quietParts, type FileNoise, type QuietPart } from './semantic-noise';
+import { ArrowRightLeft, Brush, Import, Lock, Parentheses, Pilcrow, Quote, SquareSlash, WrapText, type LucideIcon } from 'lucide-react';
+import { noiseLabel, noiseStat, quietKind, runSwitches, type FileNoise } from './semantic-noise';
+import { NOISE_SWITCHES, noiseSwitchInfo, type BlockSwitch, type NoiseSwitch } from './noise-switches';
 
-/**
- * Each kind of quiet change: its icon and words, the same in bars, labels, headers, the tree and the summary. `detail`
- * says why it is quiet; it is the one place that does.
- */
-export const QUIET_KINDS: { key: QuietPart; Icon: LucideIcon; label: string; detail: string }[] = [
-  { key: 'whitespace', Icon: Pilcrow, label: 'Whitespace', detail: 'Indentation, line breaks, spaces and blank lines: the code’s syntax is the same.' },
-  {
-    key: 'formatting',
-    Icon: Brush,
-    label: 'Formatting',
-    detail: 'What a formatter writes (quote style, trailing commas, optional semicolons, parentheses and braces, number spelling): the code’s syntax is the same.',
-  },
-  { key: 'comments', Icon: SquareSlash, label: 'Comments', detail: 'Comments and doc comments added, removed or edited: the code is the same.' },
-  {
-    key: 'imports',
-    Icon: Import,
-    label: 'Imports',
-    detail: 'Names added from modules the file already imports. A new module or package always shows.',
-  },
-];
-export const quietKindInfo = (key: QuietPart) => QUIET_KINDS.find((kind) => kind.key === key) ?? QUIET_KINDS[0];
+/** Each noise switch's icon, the same in bars, labels, headers, the tree, the switches and the ledger. */
+const ICONS: Record<NoiseSwitch, LucideIcon> = {
+  whitespace: Pilcrow,
+  'line-breaks': WrapText,
+  quotes: Quote,
+  commas: Brush,
+  semicolons: Parentheses,
+  comments: SquareSlash,
+  imports: Import,
+  moves: ArrowRightLeft,
+  generated: Lock,
+};
 
-/** What a file header says about its quiet changes (#396), after its `+N −M`. */
+/** Each switch with its icon and words (lib/noise-switches.ts). `detail` says why its changes are safe to hide. */
+export const QUIET_KINDS = NOISE_SWITCHES.map((info) => ({ ...info, key: info.id, Icon: ICONS[info.id] }));
+export const quietKindInfo = (key: NoiseSwitch) => ({ ...noiseSwitchInfo(key), key, Icon: ICONS[key] });
+
+/** What a file header says about its hidden changes (#396), after its `+N −M`. */
 export interface QuietHeader {
-  /** "Reformatted", "Formatting only", or the hidden lines: "90 formatting · 12 comments". */
+  /** "Reformatted", "Line breaks only", or the hidden lines: "90 line breaks · 12 comments". */
   text: string;
   title: string;
-  /** The kind that leads, for the icon. */
-  kind: QuietPart;
+  /** The switch that leads, for the icon. */
+  kind: BlockSwitch;
   /** When some changes show: the code's own `+N −M`, the file's less the hidden lines. */
   code?: { added: number; deleted: number };
 }
 
 /**
- * The file header's words for a file's quiet changes: a whole quiet file names its kind, or "Reformatted" when it
+ * The file header's words for a file's hidden changes: a whole hidden file names its kind, or "Reformatted" when it
  * reads as a formatter run; a file with code too says how much of each, with the code's own counts first, so the
  * header's `+N −M` is not mistaken for code.
  */
@@ -48,8 +44,8 @@ export function quietHeader(noise: FileNoise, additions: number, deletions: numb
       kind,
       title: noise.reformatted
         ? 'Every change keeps the code’s tokens and syntax tree, across the file: it reads as a formatter run.'
-        : `Every change in this file is quiet. ${quietParts(noise.kinds)
-            .map((part) => `${quietKindInfo(part).label}: ${quietKindInfo(part).detail}`)
+        : `Every change in this file is hidden by a noise switch. ${runSwitches(noise.kinds)
+            .map((id) => `${noiseSwitchInfo(id).label}: ${noiseSwitchInfo(id).description}`)
             .join(' ')}`,
     };
   const added = Math.max(0, additions - noise.added),
@@ -59,6 +55,6 @@ export function quietHeader(noise: FileNoise, additions: number, deletions: numb
     text: words,
     kind,
     code: { added, deleted },
-    title: `${(noise.added + noise.deleted).toLocaleString()} changed lines are quiet (${words}); the code changes are +${added} −${deleted}.`,
+    title: `${(noise.added + noise.deleted).toLocaleString()} changed lines are hidden (${words}); the code changes are +${added} −${deleted}.`,
   };
 }

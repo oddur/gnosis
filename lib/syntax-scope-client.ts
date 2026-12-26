@@ -10,7 +10,8 @@ import csharpWasm from '../src/assets/tree-sitter/csharp.wasm?url';
 import jsonWasm from '../src/assets/tree-sitter/json.wasm?url';
 import yamlWasm from '../src/assets/tree-sitter/yaml.wasm?url';
 import { SYNTAX_MAX_CHARACTERS, type SyntaxCheck, type SyntaxDefinition, type SyntaxLanguage } from './syntax-scope';
-import { blocksSignature, changeBlocks, NOISE_MAX_CHARACTERS, type NoiseBlock } from './semantic-noise';
+import { blocksSignature, changeBlocks, keptOpen, NOISE_MAX_CHARACTERS, SENSITIVE_REASON, type NoiseBlock } from './semantic-noise';
+import { sensitiveChange } from './noise-safety';
 import { importCandidates, type RowHunk } from './explanation-noise';
 import type { SyntaxRequest, SyntaxResponse } from './syntax-scope.worker';
 import { onInspectionForget, onInspectionUses } from './inspection-cache';
@@ -403,6 +404,8 @@ export function readNoise(request: NoiseRequest): Promise<NoiseBlock[]> {
 type NoiseRequest = {
   fileKey: string;
   url: string;
+  /** The file's path: no block of a security-sensitive file is quiet (lib/noise-safety.ts). */
+  path: string;
   language: SyntaxLanguage;
   text: string;
   hunks: NoiseHunks;
@@ -503,10 +506,13 @@ function compare(request: NoiseRequest): Promise<Comparison> {
         } satisfies SyntaxRequest);
       })
   );
-  noisePending.set(key, { url: request.url, promise, priority, lane, symbols });
-  void promise.then(
+  // Safety: a security-sensitive file's blocks are all code, before anything reads them.
+  const sensitive = sensitiveChange(request.path, request.hunks.flatMap((hunk) => hunk.rows.filter((row) => row.type !== ' ').map((row) => row.text)));
+  const guarded = sensitive ? promise.then((comparison) => ({ ...comparison, blocks: keptOpen(comparison.blocks, SENSITIVE_REASON) })) : promise;
+  noisePending.set(key, { url: request.url, promise: guarded, priority, lane, symbols });
+  void guarded.then(
     ({ blocks, symbols: prints, symbolsError }) => {
-      if (noisePending.get(key)?.promise !== promise) return;
+      if (noisePending.get(key)?.promise !== guarded) return;
       noisePending.delete(key);
       noiseMemo.set(key, { url: request.url, blocks, symbols: prints, symbolsError, at: Date.now() });
       for (const old of noiseMemo.keys()) {
@@ -524,10 +530,10 @@ function compare(request: NoiseRequest): Promise<Comparison> {
       noiseChanged();
     },
     () => {
-      if (noisePending.get(key)?.promise === promise) noisePending.delete(key);
+      if (noisePending.get(key)?.promise === guarded) noisePending.delete(key);
     }
   );
-  return promise;
+  return guarded;
 }
 /** A waiting comparison moves up to `priority`, as its file comes nearer the view (raiseDefinitions). */
 export function raiseNoise(key: string, priority: SyntaxPriority) {

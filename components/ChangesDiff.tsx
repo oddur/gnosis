@@ -45,7 +45,10 @@ import { definitionLines, type DefinitionReveal, type SyntaxDefinition } from '.
 import { ArrowRightLeft, BookOpen, ChevronRight } from 'lucide-react';
 import { markerWords, type ExplainedMarker } from '../lib/explained-markers';
 import { quietKindInfo } from '../lib/quiet-changes-header';
-import { blockKey, changeBlocks, hunkNoise, noiseLabel, quietKind, type HunkNoise, type NoiseKind } from '../lib/semantic-noise';
+import { blockKey, changeBlocks, hunkNoise, noiseLabel, quietKind, type HunkNoise } from '../lib/semantic-noise';
+import { NO_SWITCHES, switchesSignature, type QuietClass } from '../lib/noise-switches';
+import { readingLoad, type LedgerEntry } from '../lib/reading-load';
+import { NoiseLedgerList } from './QuietChanges';
 import type { DiffMoves, DiffNoise } from './useDiffFileModel';
 import type { MoveMark } from '../lib/moved-symbols-store';
 import { MoveNavigation } from '../lib/use-moved-symbols';
@@ -1186,8 +1189,8 @@ function MoveNote({ mark, words, onGo, lead }: { mark: MoveMark; words: MoveWord
   );
 }
 
-/** A quiet run’s icon: a pilcrow for whitespace, a brush for formatting, a slash for comments, an arrow in for imports. */
-function NoiseIcon({ kinds }: { kinds: readonly NoiseKind[] }) {
+/** A hidden run’s icon: its leading noise switch's (lib/quiet-changes-header.ts). */
+function NoiseIcon({ kinds }: { kinds: readonly QuietClass[] }) {
   const { Icon } = quietKindInfo(quietKind(kinds));
   return <Icon className="diff-noise-icon" size={13} strokeWidth={2} aria-hidden="true" />;
 }
@@ -1625,7 +1628,7 @@ export function ChangesDiff<A>({
     });
     cache.current = next;
     return result;
-  }, [parts, file.name, file.prevName, file.status, quietKinds, noise?.filter.whitespace, noise?.filter.formatting, noise?.filter.comments, noise?.filter.imports, hunkTags?.fileRule, hunkTags?.places]);
+  }, [parts, file.name, file.prevName, file.status, quietKinds, noise && switchesSignature(noise.filter), hunkTags?.fileRule, hunkTags?.places]);
   // Quiet lines in hunks that also change code: dimmed, not hidden.
   const noiseLines = useMemo(() => {
     const result = new Set<string>();
@@ -1674,9 +1677,26 @@ export function ChangesDiff<A>({
   // Each move's note heads its symbol (lib/moved-symbols-view.ts); only a symbol with a note shows as moved.
   const noteLines = useMemo(() => moveNoteLines(parts, moves?.marks ?? [], split), [parts, moves?.marks, split]);
   // Lines each move carried over unchanged: dimmed, so its real edits read first.
-  const movedLines = useMemo(() => movedLineKeys([...noteLines.keys()]), [noteLines]);
+  // The file's Hidden list can show them again for the session (`movedShown`); Moved code off never dims them.
+  const [movedShown, setMovedShown] = useState(false);
+  const dimMoved = moves?.dim !== false && !movedShown;
+  const movedLines = useMemo(() => (dimMoved ? movedLineKeys([...noteLines.keys()]) : new Set<string>()), [noteLines, dimMoved]);
   const latestMovedLines = useRef(movedLines);
   latestMovedLines.current = movedLines;
+  // The file's Hidden list (lib/reading-load.ts): each block the switches hide and the reader has not opened, and the
+  // lines moves dim, the same on Changes and Explanation topics.
+  const fileLedger = useMemo(
+    () =>
+      readingLoad(
+        [{ key: file.name, path: file.name, additions: 0, deletions: 0, blocks: noise?.blocks, shown: noise?.shown, moved: movedLines }],
+        noise?.filter ?? { ...NO_SWITCHES, moves: true }
+      ).entries,
+    [file.name, noise?.blocks, noise?.shown, noise && switchesSignature(noise.filter), movedLines]
+  );
+  const showLedgerEntry = (entry: LedgerEntry) => {
+    if (entry.category === 'moves') setMovedShown(true);
+    else if (entry.block) noise?.show([entry.block]);
+  };
   // Notes with no row above them in their hunk, by hunk: they head its code.
   const leadNotes = useMemo(() => {
     const result = new Map<string, MoveMark[]>();
@@ -3122,6 +3142,26 @@ export function ChangesDiff<A>({
         </p>
       )}
       {content}
+      {fileLedger.length > 0 && !quietFile && (
+        <details className="noise-ledger-file" data-noise-ledger="file">
+          <summary className="diff-gap">
+            <span className="diff-gap-trailing">
+              <ChevronRight size={13} aria-hidden="true" />
+              <span className="diff-noise-label">Hidden in this file</span>
+              <span className="diff-gap-dot" aria-hidden="true">
+                ·
+              </span>
+              <span className="diff-gap-count" data-ledger-total={fileLedger.reduce((sum, entry) => sum + entry.lines, 0)}>
+                {lines(fileLedger.reduce((sum, entry) => sum + entry.lines, 0))} in {fileLedger.length.toLocaleString('en-US')}{' '}
+                {fileLedger.length === 1 ? 'place' : 'places'}
+              </span>
+            </span>
+          </summary>
+          <div className="noise-ledger-file-list">
+            <NoiseLedgerList entries={fileLedger} onShow={showLedgerEntry} showPath={false} />
+          </div>
+        </details>
+      )}
       {sinceReview && reviewFolds.outside.length > 0 && (
         <details className="since-review-outside" data-since-review-outside="">
           <summary className="diff-gap">

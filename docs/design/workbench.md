@@ -35,7 +35,7 @@ A letter means one thing on the Overview and in Triage: **R** reminds, **C** clo
 
 Nothing else names AI output: no "AI review", "summary" or "PR overview". A PR's first tab is **Conversation** (the description, the timeline and the details; its briefing leads it, labelled as AI); Triage's button to it is **Open PR** (O), and the queue drawer's is **Open PR** or **Open stack**.
 
-The queue header's button that takes a link is **Open PR by URL**, and its form submits with **Open this PR**. Changes' toolbar says **Quiet changes** with what it hides ("312 lines hidden", "none hidden", "shown"), never a bare "Quiet 0". The explanation option that cuts large changes by section is **Split large changes by section**; it needs Settings' **Write sections in parallel**.
+The queue header's button that takes a link is **Open PR by URL**, and its form submits with **Open this PR**. Changes' toolbar says **Hidden** with the lines it hides ("312 lines", "none"), never a bare "Hidden 0"; it opens the Hidden list and the noise switches. The explanation option that cuts large changes by section is **Split large changes by section**; it needs Settings' **Write sections in parallel**.
 
 Counts come from one selector each, in rows with a stack once: a sidebar badge and a view button show the section's total, whatever transient filters (search, repositories, unread, the Filters panel) are set (`sectionTotal`); the list's "N of M items" shows the filtered N of that same M. The Overview tab, the Triage tab and the sidebar's Triage badge show Triage's open steps.
 

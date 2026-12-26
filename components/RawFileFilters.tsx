@@ -168,17 +168,30 @@ export function FileKindControl({
   kinds,
   filters,
   part,
+  aside,
 }: {
   snapshot: PrChanges;
   file: PrChangeFile;
   kinds: FileKinds;
   filters: RawFilters;
   part?: 'tags' | 'menu';
+  /** Lockfiles and generated files (lib/noise-safety.ts `setAsideOf`): set aside, or kept open and why. */
+  aside?: { reason?: string; keptOpen?: string[] };
 }) {
   const repo = snapshot.metadata.baseRepo ?? fileSource(snapshot, file).repo;
   const override = filters.state.overrides[fileOverrideKey(repo, file.path)] ?? {};
   const tags = part !== 'menu' && (
     <>
+      {aside?.reason && (
+        <span className="file-kind-tag" title={`Set aside by Lockfiles and generated files: ${aside.reason}`} data-set-aside="">
+          Set aside
+        </span>
+      )}
+      {!!aside?.keptOpen?.length && (
+        <span className="file-kind-tag" title={`Kept open: ${aside.keptOpen.join('. ')}`} data-kept-open="">
+          Kept open
+        </span>
+      )}
       {kinds.generated.value && (
         <span className="file-kind-tag" title={kinds.generated.reason}>
           Generated
@@ -192,7 +205,7 @@ export function FileKindControl({
     </>
   );
   if (part === 'tags')
-    return kinds.generated.value || kinds.test.value ? <span className="file-kind-tags">{tags}</span> : null;
+    return kinds.generated.value || kinds.test.value || aside?.reason || aside?.keptOpen?.length ? <span className="file-kind-tags">{tags}</span> : null;
   return (
     <div className="file-kind-control">
       {tags}
