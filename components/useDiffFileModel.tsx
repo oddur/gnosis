@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import {
   afterLines,
   diffGaps,
@@ -50,7 +50,9 @@ import { pinnedTopicLost } from '../lib/local-explanation';
 import { useSemanticNoise } from '../lib/use-semantic-noise';
 import { useFileMoves } from '../lib/use-moved-symbols';
 import type { MoveMark } from '../lib/moved-symbols-store';
-import { blockKey, fileNoise, noiseFilterOn, patchHunks, quietLines as quietNoiseLines, type FileNoise, type NoiseFilter, type NoiseKind } from '../lib/semantic-noise';
+import { blockKey, fileNoise, patchHunks, quietLines as quietNoiseLines, type FileNoise, type NoiseBlock, type NoiseFilter } from '../lib/semantic-noise';
+import { switchesSignature, type QuietClass } from '../lib/noise-switches';
+import { keepDiff, keptDiff, onKeptNoise, showNoiseBlocks } from '../lib/diff-file-memory';
 import { keepDiffLineInView } from '../lib/diff-layout';
 import { inspectionFiles } from '../lib/inspection-cache';
 import { traceStructure } from '../lib/structure-trace';
@@ -67,40 +69,15 @@ const NO_KEYS: ReadonlySet<string> = new Set();
 const NO_SHOWN: readonly ShownScope[] = [];
 const NO_DEFINITIONS: readonly SyntaxDefinition[] = [];
 const NO_SHOWN_NOISE: ReadonlySet<string> = new Set();
-/**
- * What the reader opened in a file's diff, by `revealKey` (its revision, and a topic's hunks): kept for the session,
- * newest last, though the diff unmounts as it scrolls away or the Conflicts view switches Compare with (#486). Quiet
- * changes opened, gaps revealed, signatures pinned, the show-scope plan and the scopes collapsed back. A mount starts
- * from it once; after that each mount builds on its own state, and only writes here.
- */
-interface KeptDiff {
-  noise?: ReadonlySet<string>;
-  reveals?: GapReveals;
-  pins?: readonly (readonly [number, number])[];
-  adopted?: readonly ShownScope[];
-  /** What a focused section's adopted plan was made from (lib/show-scope.ts `scopePlanSignature`). */
-  adoptedSignature?: string;
-  collapsed?: ReadonlySet<string>;
-}
-const kept = new Map<string, KeptDiff>();
-const KEPT_FILES = 500;
-/** Keeps `change` under `key` as the newest entry, dropping the oldest past KEPT_FILES. */
-function keep(key: string, change: KeptDiff) {
-  const value = { ...kept.get(key), ...change };
-  kept.delete(key);
-  kept.set(key, value);
-  for (const old of kept.keys()) {
-    if (kept.size <= KEPT_FILES) break;
-    kept.delete(old);
-  }
-}
 
 /**
  * The diff's quiet changes (#396), for ChangesDiff: each change block's kind, what the reader hides, and the blocks
  * the reader opened. `file` is set once the file is compared.
  */
 export interface DiffNoise {
-  kinds: ReadonlyMap<string, NoiseKind>;
+  kinds: ReadonlyMap<string, QuietClass>;
+  /** The diff's change blocks, once compared: the file's Hidden list reads them. */
+  blocks?: readonly NoiseBlock[];
   filter: NoiseFilter;
   /** Blocks the reader opened, by `blockKey`: they show whatever their kind. */
   shown: ReadonlySet<string>;
@@ -117,6 +94,10 @@ export interface DiffNoise {
  */
 export interface DiffMoves {
   marks: readonly MoveMark[];
+  /** Noise switches › Moved code, unless the reader showed them: dim the lines a move carried over unchanged. */
+  dim: boolean;
+  /** Shows the moved code undimmed for the session (the file's Hidden list). */
+  show: () => void;
 }
 /**
  * One file's diff as Changes and Explanation topics show it (#157 parity): hunks with the gaps between them, the
@@ -251,7 +232,7 @@ export function useDiffFileModel({
   // shown which gaps hold other changes), else what the view already has.
   const lines = afterMatches && after && (!partial || before) ? after : known;
   // What an earlier mount kept under this key, read once per key: this mount's own state is its base after that.
-  const seed = useMemo(() => kept.get(revealKey), [revealKey]);
+  const seed = useMemo(() => keptDiff(revealKey), [revealKey]);
   // A long definition's signature, shown above its hunk, is a hunk of unchanged lines inside a gap (#393).
   const [pinned, setPinned] = useState<{ key: string; value: readonly (readonly [number, number])[] }>();
   const pins = pinned?.key === revealKey ? pinned.value : (seed?.pins ?? NO_PINS);
@@ -336,7 +317,8 @@ export function useDiffFileModel({
   });
   // Formatting-only, comment-only and import-only changes (#396): compared in the worker once the after side agrees with
   // the hunks, while the reader hides any. Added and deleted files have no other side to compare.
-  const noiseOn = noiseFilterOn(noiseFilter);
+  // Compared whatever the switches: each switch's count and the file's Hidden list say what a switch would hide.
+  const filterKey = switchesSignature(noiseFilter);
   const importsRequest = useMemo(() => {
     const groups = status === 'modified' ? patchHunks(patch) : undefined;
     return groups && { path, patch: groups, before: partial ? beforeAll : undefined };
@@ -347,7 +329,7 @@ export function useDiffFileModel({
     path,
     after: afterText,
     hunks: baseHunks,
-    enabled: noiseOn && structure && active && !wholeSide && afterMatches === true,
+    enabled: structure && active && !wholeSide && afterMatches === true,
     priority: tier,
     whole: !partial,
     // Imports read the patch as GitHub groups it, whatever this view's context; a topic's few hunks also need the old
@@ -363,29 +345,39 @@ export function useDiffFileModel({
   });
   // Moved and renamed symbols (#398): the PR's moves land for every view of the file revision at once.
   const fileMoves = useFileMoves(fileKey, structure || pathEnabled(codeSettings, previousPath ?? path));
-  const moves = useMemo((): DiffMoves | undefined => (fileMoves?.marks.length ? { marks: fileMoves.marks } : undefined), [fileMoves]);
+  // Moved code the file's Hidden list showed stays undimmed for the session, though the diff unmounts.
+  const movedShown = useSyncExternalStore(onKeptNoise, () => !!keptDiff(revealKey)?.moves);
+  const moves = useMemo(
+    (): DiffMoves | undefined =>
+      fileMoves?.marks.length
+        ? {
+            marks: fileMoves.marks,
+            dim: noiseFilter.moves && !movedShown,
+            show: () => keepDiff(revealKey, { moves: true }),
+          }
+        : undefined,
+    [fileMoves, noiseFilter.moves, movedShown, revealKey]
+  );
   // What the reader opened stays open for the session, though the file's diff unmounts as it scrolls away.
-  const [shownNoise, setShownNoise] = useState<{ key: string; value: ReadonlySet<string> }>();
-  const noiseShown = shownNoise?.key === revealKey ? shownNoise.value : (seed?.noise ?? NO_SHOWN_NOISE);
+  // Read live from the session's store: the PR's Hidden list can open a block of a file before or while it shows.
+  const noiseShown = useSyncExternalStore(onKeptNoise, () => keptDiff(revealKey)?.noise ?? NO_SHOWN_NOISE);
   // Changed lines the reader hides and has not opened: the outline leaves them out.
-  const quietLines = useMemo(() => (noiseOn && noise.blocks ? quietNoiseLines(noise.blocks, noiseFilter, noiseShown) : undefined), [noiseOn, noise.blocks, noiseFilter.whitespace, noiseFilter.formatting, noiseFilter.comments, noiseFilter.imports, noiseShown]);
+  const quietLines = useMemo(() => (noise.blocks ? quietNoiseLines(noise.blocks, noiseFilter, noiseShown) : undefined), [noise.blocks, filterKey, noiseShown]);
   const diffNoise = useMemo((): DiffNoise | undefined => {
-    if (!noiseOn) return undefined;
     const file = noise.blocks ? fileNoise(noise.blocks, noiseFilter) : undefined;
     return {
       kinds: noise.kinds,
+      blocks: noise.blocks,
       filter: noiseFilter,
       shown: noiseShown,
       show: (keys, anchor = true) => {
         if (anchor && sectionRef.current) keepDiffLineInView(sectionRef.current);
-        const value = new Set([...noiseShown, ...keys]);
-        keep(revealKey, { noise: value });
-        setShownNoise({ key: revealKey, value });
+        showNoiseBlocks(revealKey, keys);
       },
       file,
       fileHidden: !!file?.all && !noise.blocks?.some((block) => noiseShown.has(blockKey(block))),
     };
-  }, [noiseOn, noise.kinds, noise.blocks, noiseFilter.whitespace, noiseFilter.formatting, noiseFilter.comments, noiseFilter.imports, noiseShown, revealKey]);
+  }, [noise.kinds, noise.blocks, filterKey, noiseShown, revealKey]);
   // An added file has no old side, so every symbol in it is added; a deleted file has no new side, so every symbol in
   // it is removed.
   const fileDefinitions = useMemo(
@@ -437,7 +429,7 @@ export function useDiffFileModel({
   // What the reader revealed: chevrons, Show all, Show whole function, crumbs.
   const userReveals = gapReveals?.key === revealKey ? gapReveals.value : (seed?.reveals ?? NO_REVEALS);
   const setReveals = (value: GapReveals) => {
-    keep(revealKey, { reveals: value });
+    keepDiff(revealKey, { reveals: value });
     setGapReveals({ key: revealKey, value });
   };
   // Show scope (lib/show-scope.ts): a short definition around a change shows whole. The plan is made once per file
@@ -475,7 +467,7 @@ export function useDiffFileModel({
       if (partial) readAfter();
       if (sectionRef.current) keepDiffLineInView(sectionRef.current);
     }
-    keep(revealKey, { adopted: next.value, adoptedSignature: next.signature });
+    keepDiff(revealKey, { adopted: next.value, adoptedSignature: next.signature });
     setAdopted({ key: revealKey, value: next.value, signature: next.signature });
   }, [planned, planSignature]);
   // Lines kept from an earlier mount show from the side they were read from, which this mount may not have yet.
@@ -525,7 +517,7 @@ export function useDiffFileModel({
   const collapseScope = (key: string) => {
     if (sectionRef.current) keepDiffLineInView(sectionRef.current);
     const value = new Set([...collapsedKeys, key]);
-    keep(revealKey, { collapsed: value });
+    keepDiff(revealKey, { collapsed: value });
     setCollapsed({ key: revealKey, value });
   };
   // Until the definitions arrive, each hunk's location is its patch header's text, as GitHub shows it, or the file.
@@ -650,7 +642,7 @@ export function useDiffFileModel({
     const next = pinLines(hunks, gaps, userReveals, plan.start, plan.end);
     if (next.pin) {
       const value = [...pins, next.pin];
-      keep(revealKey, { pins: value });
+      keepDiff(revealKey, { pins: value });
       setPinned({ key: revealKey, value });
     }
     setReveals(next.reveals);
@@ -733,7 +725,7 @@ export function useDiffFileModel({
       count = hunks.length;
     setGapReveals((previous) => {
       const value = revealGap(previous?.key === key ? previous.value : (seed?.reveals ?? NO_REVEALS), gap, count, direction);
-      keep(key, { reveals: value });
+      keepDiff(key, { reveals: value });
       return { key, value };
     });
     if (!covered(gap)) readAfter();

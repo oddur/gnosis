@@ -1,6 +1,8 @@
 import { diffArrays } from 'diff';
 import type * as TreeSitter from 'web-tree-sitter';
 import type { SyntaxLanguage } from './syntax-scope';
+import { hiddenBy, blockSwitches, leadSwitch, quietSwitches, switchesLabel, anySwitchOn, NO_SWITCHES, type BlockSwitch, type NoiseSwitches, type QuietClass } from './noise-switches';
+import { hasHiddenCharacters } from './noise-safety';
 
 /**
  * Quiet changes (#396): whitespace-only, formatting-only and comment-only changes, from the two sides' syntax trees.
@@ -59,9 +61,20 @@ export interface ChangeBlock {
 }
 export interface NoiseBlock extends ChangeBlock {
   kind: NoiseKind;
-  /** Why a block is code, for tests and diagnostics: `tokens`, `context`, `edge`, `parse-error`, `mismatch`. */
+  /**
+   * Why a block is code, for tests and diagnostics: `tokens`, `context`, `edge`, `parse-error`, `mismatch`, and the
+   * safety rules' `hidden-characters` and `sensitive` (lib/noise-safety.ts).
+   */
   reason?: string;
+  /** The noise switches a quiet block names (lib/noise-switches.ts `quietSwitches`). */
+  switches?: BlockSwitch[];
+  /** What a block kept open by a safety rule would have been: the ledger says what it kept open, and why. */
+  kept?: NoiseKind;
 }
+/** A block with a bidirectional control or zero-width character: never quiet (lib/noise-safety.ts). */
+export const HIDDEN_CHARACTERS_REASON = 'hidden-characters';
+/** A block of a security-sensitive file: never quiet (lib/noise-safety.ts). */
+export const SENSITIVE_REASON = 'sensitive';
 
 interface Row {
   type: ' ' | '+' | '-';
@@ -1111,7 +1124,19 @@ export function classifyNoise(
   const texts = comparisonTexts(after, hunks);
   if (!texts || texts.blocks.length !== blocks.length) return blocks.map((block) => ({ ...block, kind: 'code', reason: 'mismatch' }));
   const kinds = classifyBlocks(parser, language, texts, trees && ((before, now) => trees(texts, before, now)));
-  return blocks.map((block, i) => ({ ...block, ...kinds[i] }));
+  const oldLines = texts.before.split('\n'),
+    newLines = texts.after.split('\n');
+  return blocks.map((block, i): NoiseBlock => {
+    const side = texts.blocks[i];
+    const removed = oldLines.slice(side.oldRow, side.oldRow + side.oldCount);
+    const added = newLines.slice(side.newRow, side.newRow + side.newCount);
+    const kind = kinds[i];
+    // Safety: a bidirectional control or a zero-width character in a changed line is never quiet, nor an import.
+    if ([...removed, ...added].some(hasHiddenCharacters))
+      return { ...block, kind: 'code', reason: HIDDEN_CHARACTERS_REASON, ...(kind.kind !== 'code' ? { kept: kind.kind } : {}) };
+    if (kind.kind === 'code') return { ...block, ...kind };
+    return { ...block, ...kind, switches: quietSwitches(kind.kind, removed, added) };
+  });
 }
 
 /**
@@ -1134,47 +1159,15 @@ export function formattingEquivalent(parser: NoiseParser, language: SyntaxLangua
 
 // ── Views ───────────────────────────────────────────────────────────────────
 
-/**
- * What the reader chose to hide (Diff appearance). Hiding formatting hides whitespace too: a formatter's change is
- * whitespace and equivalent tokens, so the reader who hides one hides the lesser.
- */
-export interface NoiseFilter {
-  whitespace: boolean;
-  formatting: boolean;
-  comments: boolean;
-  /** Hunks that only add names from modules the file already imports. */
-  imports: boolean;
-}
-export const NO_NOISE_FILTER: NoiseFilter = { whitespace: false, formatting: false, comments: false, imports: false };
-export const noiseFilterOn = (filter: NoiseFilter) => filter.whitespace || filter.formatting || filter.comments || filter.imports;
+/** What the reader chose to hide: the noise switches (lib/noise-switches.ts). */
+export type NoiseFilter = NoiseSwitches;
+export const NO_NOISE_FILTER: NoiseFilter = NO_SWITCHES;
+/** Whether the filter hides anything: a switch that hides lines is on. */
+export const noiseFilterOn = (filter: NoiseFilter) => anySwitchOn(filter);
 
-/** The parts of a kind: its code's layout or spelling (whitespace or formatting), comments, and imports. */
-function parts(kind: NoiseKind): { layout?: 'whitespace' | 'formatting'; comments: boolean; imports?: boolean } {
-  switch (kind) {
-    case 'imports':
-      return { comments: false, imports: true };
-    case 'whitespace':
-      return { layout: 'whitespace', comments: false };
-    case 'formatting':
-      return { layout: 'formatting', comments: false };
-    case 'comments':
-      return { comments: true };
-    case 'whitespace-comments':
-      return { layout: 'whitespace', comments: true };
-    case 'formatting-comments':
-      return { layout: 'formatting', comments: true };
-    default:
-      return { comments: false };
-  }
-}
-
-/** Whether the filter hides a block of this kind: a mixed kind only when the filter hides each of its parts. */
-export function hidden(kind: NoiseKind | undefined, filter: NoiseFilter): boolean {
-  if (!kind || kind === 'code') return false;
-  if (kind === 'imports') return filter.imports;
-  const { layout, comments } = parts(kind);
-  const layoutHidden = !layout || (layout === 'whitespace' ? filter.whitespace || filter.formatting : filter.formatting);
-  return layoutHidden && (!comments || filter.comments);
+/** Whether the filter hides a block: every switch it names is on. Code, and a block not known, never hide. */
+export function hidden(block: QuietClass | undefined, filter: NoiseFilter): boolean {
+  return hiddenBy(block, filter);
 }
 
 /**
@@ -1184,52 +1177,29 @@ export function hidden(kind: NoiseKind | undefined, filter: NoiseFilter): boolea
 export function quietLines(blocks: readonly NoiseBlock[], filter: NoiseFilter, shown: ReadonlySet<string> = new Set()): Set<string> | undefined {
   const lines = new Set<string>();
   for (const block of blocks) {
-    if (!hidden(block.kind, filter) || shown.has(blockKey(block))) continue;
+    if (!hidden(block, filter) || shown.has(blockKey(block))) continue;
     for (let i = 0; i < block.oldCount; i++) lines.add(`b${block.oldStart + i}`);
     for (let i = 0; i < block.newCount; i++) lines.add(`a${block.newStart + i}`);
   }
   return lines.size ? lines : undefined;
 }
 
-/** The kinds of quiet change a run holds, leading first: its layout (formatting includes whitespace), comments, imports. */
-export type QuietPart = 'whitespace' | 'formatting' | 'comments' | 'imports';
-export function quietParts(kinds: Iterable<NoiseKind>): QuietPart[] {
-  let whitespace = false,
-    formatting = false,
-    comments = false,
-    imports = false;
-  for (const kind of kinds) {
-    const p = parts(kind);
-    if (p.layout === 'whitespace') whitespace = true;
-    if (p.layout === 'formatting') formatting = true;
-    if (p.comments) comments = true;
-    if (p.imports) imports = true;
-  }
-  const layout = formatting ? 'formatting' : whitespace ? 'whitespace' : undefined;
-  return [layout, comments ? 'comments' : undefined, imports ? 'imports' : undefined].filter((part): part is QuietPart => !!part);
+/** Every switch a run of blocks names, in the switches' order. */
+export function runSwitches(blocks: Iterable<QuietClass>): BlockSwitch[] {
+  const set = new Set<BlockSwitch>();
+  for (const block of blocks) for (const id of blockSwitches(block)) set.add(id);
+  return [...set];
 }
-/** The kind that leads a run, for its icon. */
-export const quietKind = (kinds: Iterable<NoiseKind>): QuietPart => quietParts(kinds)[0] ?? 'comments';
-
-/**
- * A hidden run's label: "Whitespace only", "Formatting only", "Comments only", "Imports only", or the parts together,
- * "Formatting and comments", "Whitespace, comments and imports".
- */
-export function noiseLabel(kinds: Iterable<NoiseKind>): string {
-  const words = quietParts(kinds) as string[];
-  if (!words.length) return 'Comments only';
-  const first = words[0][0].toUpperCase() + words[0].slice(1);
-  if (words.length === 1) return `${first} only`;
-  return `${[first, ...words.slice(1, -1)].join(', ')} and ${words.at(-1)}`;
-}
-/** Whether a run is comments alone, for its icon. */
-export const commentsOnly = (kinds: Iterable<NoiseKind>) => quietKind(kinds) === 'comments' && quietParts(kinds).length === 1;
+/** A hidden run's label: "Spaces only", "Line breaks and trailing commas", "Comments only". */
+export const noiseLabel = (blocks: Iterable<QuietClass>) => switchesLabel(runSwitches(blocks));
+/** The switch that leads a run, for its icon. */
+export const quietKind = (blocks: Iterable<QuietClass>): BlockSwitch => leadSwitch(runSwitches(blocks)) ?? 'comments';
 
 /** One hunk of a view, as the filter sees it: hidden when every change in it is, with what it hides. */
 export interface HunkNoise {
   hidden: boolean;
-  /** The kinds of its hidden blocks. */
-  kinds: NoiseKind[];
+  /** Its hidden blocks. */
+  kinds: QuietClass[];
   /** Lines of hidden blocks: added and deleted. */
   added: number;
   deleted: number;
@@ -1241,14 +1211,14 @@ export interface HunkNoise {
  * How the filter treats a hunk the view shows: its change blocks are looked up by where they start. A block the
  * classification does not know (a different diff of the same file) is code.
  */
-export function hunkNoise(hunk: HunkLike, kinds: ReadonlyMap<string, NoiseKind>, filter: NoiseFilter): HunkNoise {
+export function hunkNoise(hunk: HunkLike, kinds: ReadonlyMap<string, QuietClass>, filter: NoiseFilter): HunkNoise {
   const result: HunkNoise = { hidden: false, kinds: [], added: 0, deleted: 0, lines: [] };
   let changed = 0,
     quiet = 0;
   for (const block of changeBlocks([hunk])) {
     changed++;
     const kind = kinds.get(blockKey(block));
-    if (!hidden(kind, filter) || !kind) continue;
+    if (!kind || !hidden(kind, filter)) continue;
     quiet++;
     result.kinds.push(kind);
     result.added += block.newCount;
@@ -1260,17 +1230,30 @@ export function hunkNoise(hunk: HunkLike, kinds: ReadonlyMap<string, NoiseKind>,
   return result;
 }
 
+/** Changed lines by switch. A hidden block counts under the first switch it names. */
+export type SwitchLines = Record<BlockSwitch, number>;
+export const noSwitchLines = (): SwitchLines => ({ whitespace: 0, 'line-breaks': 0, quotes: 0, commas: 0, semicolons: 0, comments: 0, imports: 0 });
+export const sumLines = (lines: SwitchLines) => Object.values(lines).reduce((a, b) => a + b, 0);
+
 /** A file as the filter sees it: whether all its changes are hidden, and how many of its lines are. */
 export interface FileNoise {
   /** Every change block is hidden by the filter. */
   all: boolean;
-  kinds: NoiseKind[];
+  /** Its hidden blocks. */
+  kinds: QuietClass[];
   added: number;
   deleted: number;
-  /** Hidden lines by what they are: a block of formatting and comments counts as formatting. */
-  lines: { whitespace: number; formatting: number; comments: number; imports: number };
+  /** Hidden lines, by the switch each counts under. */
+  lines: SwitchLines;
+  /**
+   * Changed lines each switch would hide, on or off, by itself with the reader's other switches: what a switch beside
+   * its count would hide in this file if it were on.
+   */
+  could: SwitchLines;
   /** Lines of the changes that show: code, and noise the filter does not hide. */
   shown: number;
+  /** Lines kept open by a safety rule that a switch would otherwise hide. */
+  kept: number;
   /**
    * Every change is whitespace or formatting, across several hunks or many lines: the file reads as one run of a
    * formatter. Only then does it say "Reformatted".
@@ -1280,40 +1263,54 @@ export interface FileNoise {
 /** Hunks, or changed lines, a quiet file needs before it reads as reformatted. */
 const REFORMATTED_BLOCKS = 3;
 const REFORMATTED_LINES = 20;
+const LAYOUT_KINDS: ReadonlySet<NoiseKind> = new Set(['whitespace', 'formatting']);
 export function fileNoise(blocks: readonly NoiseBlock[], filter: NoiseFilter): FileNoise {
   const result: FileNoise = {
     all: blocks.length > 0,
     kinds: [],
     added: 0,
     deleted: 0,
-    lines: { whitespace: 0, formatting: 0, comments: 0, imports: 0 },
+    lines: noSwitchLines(),
+    could: noSwitchLines(),
     shown: 0,
+    kept: 0,
     reformatted: false,
   };
   for (const block of blocks) {
     const lines = block.newCount + block.oldCount;
-    if (!hidden(block.kind, filter)) {
+    const names = blockSwitches(block);
+    // What each switch would hide here if it were on: the block's other switches as the reader has them.
+    for (const id of names) if (names.every((other) => other === id || filter[other])) result.could[id] += lines;
+    if (block.kept) result.kept += lines;
+    if (!hidden(block, filter)) {
       result.all = false;
       result.shown += lines;
       continue;
     }
-    result.kinds.push(block.kind);
+    result.kinds.push(block);
     result.added += block.newCount;
     result.deleted += block.oldCount;
-    const p = parts(block.kind);
-    result.lines[p.layout ?? (p.imports ? 'imports' : 'comments')] += lines;
+    result.lines[leadSwitch(names) ?? 'comments'] += lines;
   }
-  const layoutOnly = result.kinds.every((kind) => kind === 'whitespace' || kind === 'formatting');
+  const layoutOnly = result.kinds.every((block) => LAYOUT_KINDS.has(block.kind));
   result.reformatted =
     result.all && layoutOnly && (blocks.length >= REFORMATTED_BLOCKS || result.added + result.deleted >= REFORMATTED_LINES);
   return result;
 }
 
-/** The hidden lines in words, quietly, largest first: "90 formatting · 12 comments". */
+/** The hidden lines in words, quietly, largest first: "90 line breaks · 12 comments". */
 export function noiseStat(noise: Pick<FileNoise, 'lines'>): string | undefined {
-  const words = (['formatting', 'whitespace', 'comments', 'imports'] as const)
+  const words = (Object.keys(noise.lines) as BlockSwitch[])
     .filter((key) => noise.lines[key] > 0)
     .sort((a, b) => noise.lines[b] - noise.lines[a])
-    .map((key) => `${noise.lines[key].toLocaleString()} ${key}`);
+    .map((key) => `${noise.lines[key].toLocaleString()} ${switchesLabel([key]).replace(/ only$/, '').toLowerCase()}`);
   return words.length ? words.join(' · ') : undefined;
+}
+
+/**
+ * A security-sensitive file's blocks (lib/noise-safety.ts `sensitiveChange`): every block is code, and a block that
+ * would have been quiet remembers so, for the ledger.
+ */
+export function keptOpen(blocks: readonly NoiseBlock[], reason: string): NoiseBlock[] {
+  return blocks.map((block) => (block.kind === 'code' ? block : { ...block, kind: 'code', reason, kept: block.kind, switches: undefined }));
 }

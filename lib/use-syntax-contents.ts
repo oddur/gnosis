@@ -12,7 +12,7 @@ import {
 import { addDiagnosticsSource } from './diagnostics-sources';
 import { inspectionFileRequest, inspectionFiles, onInspectionForget, onInspectionUses } from './inspection-cache';
 import { readDefinitions, readNoise, setSyntaxLanguages, warmSyntax } from './syntax-scope-client';
-import { NO_NOISE_FILTER, noiseFilterOn, patchHunks, type NoiseFilter } from './semantic-noise';
+import { NO_NOISE_FILTER, patchHunks, type NoiseFilter } from './semantic-noise';
 import type { SyntaxPriority } from './syntax-parse-queue';
 import {
   DEFAULT_CODE_INTELLIGENCE,
@@ -211,20 +211,15 @@ function parse(key: string, url: string, path: string, side: PrFileSide, priorit
   if (language && side.kind === 'text') void readDefinitions({ key, url, language, text: side.content, priority }).catch(() => {});
 }
 
-// Quiet changes (#396): while the reader hides some, every file whose after side is read for its scopes is compared
-// too, below its parses, so the file tree and the PR's stats know which files are only noise before they are shown.
-let noiseFilter: NoiseFilter = NO_NOISE_FILTER;
-/** What the open Changes view hides as noise (Diff appearance). */
-export function applyNoiseFilter(filter: NoiseFilter) {
-  noiseFilter = filter;
-}
+// Noise (#396): every file whose after side is read for its scopes is compared too, below its parses, so the file tree,
+// the PR's stats and each noise switch's count know what a switch would hide before the files are shown.
 function compare({ key, snapshot, file }: SyntaxFile, side: PrFileSide, priority: SyntaxPriority) {
-  if (!noiseFilterOn(noiseFilter) || side.kind !== 'text' || file.status === 'added' || file.status === 'deleted') return;
+  if (side.kind !== 'text' || file.status === 'added' || file.status === 'deleted') return;
   const language = syntaxLanguage(file.path);
   const hunks = patchHunks(file.patch);
   if (!language || !hunks || !allowed(file.path)) return;
   const imports = file.status === 'modified' ? { path: file.path, patch: hunks } : undefined;
-  void readNoise({ fileKey: key, url: snapshot.url, language, text: side.content, hunks, priority, whole: true, imports }).catch(() => {});
+  void readNoise({ fileKey: key, url: snapshot.url, path: file.path, language, text: side.content, hunks, priority, whole: true, imports }).catch(() => {});
 }
 /**
  * The read for a file's scopes: the after side through the same cache and IPC as a gap reveal, or both sides for a
@@ -348,7 +343,6 @@ export function useSyntaxPrefetch(
   const signature = files.map((file) => `${file.key}\u0000${viewed(file) ? 1 : 0}`).join('\n');
   useEffect(() => {
     applyCodeIntelligence(settings);
-    applyNoiseFilter(noise);
     const planned = files.flatMap((file) => {
       const plan = syntaxContentsPlan(file.snapshot, file.file, allowed);
       return plan ? [{ file, plan }] : [];
@@ -362,12 +356,11 @@ export function useSyntaxPrefetch(
     );
     const jobs = planned.filter(({ file }) => !viewed(file)).map(({ file, plan }) => syntaxContentsJob(file, plan));
     // Files read before the reader hid any noise are compared from the cache: their reads will not run again.
-    if (noiseFilterOn(noise))
-      for (const { file } of planned) {
-        if (viewed(file)) continue;
-        const after = inspectionFiles.peekAfter(inspectionFileRequest(file.snapshot, file.file));
-        if (after) compare(file, after, 'prefetch');
-      }
+    for (const { file } of planned) {
+      if (viewed(file)) continue;
+      const after = inspectionFiles.peekAfter(inspectionFileRequest(file.snapshot, file.file));
+      if (after) compare(file, after, 'prefetch');
+    }
     // The first files show first: they are read at once, as view reads, before the view has measured anything. The
     // file the view opens on asks again when it is near, which makes it the newest request.
     const opening = jobs.slice(0, SYNTAX_OPEN_FILES).map((job) => syntaxContents.request(job, () => {}));

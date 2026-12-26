@@ -5,10 +5,11 @@ import { Popover } from 'radix-ui';
 import { SlidersHorizontal } from 'lucide-react';
 import { Button } from './ui/button';
 import { DEFAULT_DIFF_APPEARANCE, diffContextLines, noiseFilterOf, type DiffAppearance } from '@/lib/review-diff';
+import { DEFAULT_SWITCHES, ownSwitchesAfter, savedSwitches, type NoiseSwitch, type SavedNoiseSwitches } from '@/lib/noise-switches';
 import { DIFF_LAYOUT_KEYS } from '@/lib/diff-layout';
 import { SINCE_VIEWED_KEYS } from '@/lib/since-viewed-nav';
 import { anchorReader } from '@/lib/quiet-changes';
-import { QuietChangesOptions } from './QuietChanges';
+import { NoiseSwitchesOptions } from './QuietChanges';
 
 const inlineDescriptions: Record<DiffAppearance['inline'], string> = {
   'word-alt': 'Highlights whole words using enhanced matching.',
@@ -23,7 +24,13 @@ export function DiffAppearanceMenu({
   onChange,
   layout,
   onLayoutChange,
+  repository,
+  counts,
 }: {
+  /** Noise switches this PR's repository sets (Settings › Repositories): they show, and change only there. */
+  repository?: SavedNoiseSwitches;
+  /** Changed lines each noise switch would hide in this view. */
+  counts?: Partial<Record<NoiseSwitch, number>>;
   layout: Preferences['diffLayout'];
   onLayoutChange: (layout: Preferences['diffLayout']) => void;
   value: DiffAppearance;
@@ -33,7 +40,7 @@ export function DiffAppearanceMenu({
   const contextDescriptionId = useId();
   const layoutDescriptionId = useId();
   const sinceDescriptionId = useId();
-  const noise = noiseFilterOf(value);
+  const noise = noiseFilterOf(value, repository);
   const change = (next: DiffAppearance) => {
     publishDiffAppearance(next);
     onChange(next);
@@ -56,7 +63,7 @@ export function DiffAppearanceMenu({
           align="end"
           sideOffset={8}
           aria-label="Diff appearance"
-          className="z-50 w-72 max-w-[calc(100vw-2rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-md border bg-popover p-4 text-popover-foreground shadow-md"
+          className="z-50 w-80 max-w-[calc(100vw-2rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-md border bg-popover p-4 text-popover-foreground shadow-md"
         >
           <h3 className="font-semibold text-sm mb-1">Diff appearance</h3>
           <p className="text-xs text-muted-foreground mb-4">Applies to all diffs. Saved automatically.</p>
@@ -167,16 +174,18 @@ export function DiffAppearanceMenu({
               </p>
             </div>
             <div className="pt-3 border-t">
-              <QuietChangesOptions
+              <NoiseSwitchesOptions
                 filter={noise}
+                counts={counts}
+                repository={repository}
                 onChange={(next) => {
                   anchorReader();
-                  change({ ...value, ...next });
+                  change({ ...value, hide: ownSwitchesAfter(next, value, repository) });
                 }}
               />
             </div>
           </div>
-          <Button variant="ghost" size="sm" className="mt-4" onClick={() => change({ ...DEFAULT_DIFF_APPEARANCE })}>
+          <Button variant="ghost" size="sm" className="mt-4" onClick={() => change({ ...DEFAULT_DIFF_APPEARANCE, hide: savedSwitches(DEFAULT_SWITCHES) })}>
             Reset appearance
           </Button>
         </Popover.Content>

@@ -12,6 +12,7 @@ import { patchOf } from './syntax-scope';
  * - `config/noise.yaml`: a key re-indented out of its mapping (code, never hidden), and a respaced value.
  * - `src/noise/imports.ts`: a name added from a module the file already imports (quiet once Imports is on), an import
  *   of a package the file never imported (a new dependency, never hidden), and a code change.
+ * - `package-lock.json`: a version bump from the same registry, so Lockfiles and generated files sets it aside.
  */
 const filler = (prefix: string, count: number, comment = '//') =>
   Array.from({ length: count }, (_, i) => (i % 5 === 4 ? `${comment} ${prefix} section ${i}.` : `const ${prefix}${i} = ${i};`));
@@ -197,6 +198,23 @@ const importsAfter = [
   ...filler('k', 4),
 ];
 
+const lockBefore = [
+  '{',
+  '  "name": "noise",',
+  '  "lockfileVersion": 3,',
+  '  "packages": {',
+  '    "node_modules/react": {',
+  '      "version": "18.2.0",',
+  '      "resolved": "https://registry.npmjs.org/react/-/react-18.2.0.tgz",',
+  '      "integrity": "sha512-AAAAAAAA"',
+  '    }',
+  '  }',
+  '}',
+];
+const lockAfter = lockBefore.map((line) =>
+  line.replace('"18.2.0"', '"18.3.1"').replace('react-18.2.0.tgz', 'react-18.3.1.tgz').replace('sha512-AAAAAAAA', 'sha512-BBBBBBBB')
+);
+
 export const NOISE_FILES = {
   prettier: 'src/noise/prettier.ts',
   format: 'src/noise/format.ts',
@@ -205,6 +223,7 @@ export const NOISE_FILES = {
   python: 'src/noise/indent.py',
   yaml: 'config/noise.yaml',
   imports: 'src/noise/imports.ts',
+  lockfile: 'package-lock.json',
 } as const;
 const SOURCES: [string, string[], string[]][] = [
   [NOISE_FILES.format, formatBefore, formatAfter],
@@ -214,6 +233,7 @@ const SOURCES: [string, string[], string[]][] = [
   [NOISE_FILES.python, pythonBefore, pythonAfter],
   [NOISE_FILES.yaml, yamlBefore, yamlAfter],
   [NOISE_FILES.imports, importsBefore, importsAfter],
+  [NOISE_FILES.lockfile, lockBefore, lockAfter],
 ];
 const text = (lines: string[]) => `${lines.join('\n')}\n`;
 export const noiseFilterFiles: PrChangeFile[] = SOURCES.map(([path, before, after], i) => {

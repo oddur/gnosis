@@ -1,6 +1,7 @@
 import { contentHasDiffMarkers, parseDiffLines } from './diff-lines';
 import type { DiffHunk, FileMetadata } from './types';
 import { noiseFilterOn } from './semantic-noise';
+import { DEFAULT_SWITCHES, NOISE_SWITCHES, NO_SWITCHES, noiseSwitchesOf, savedSwitches, type LegacyQuietToggles, type NoiseSwitches, type SavedNoiseSwitches } from './noise-switches';
 
 export interface DiffAppearance {
   contextLines?: number;
@@ -10,17 +11,14 @@ export interface DiffAppearance {
   wrap: boolean;
   lineNumbers: boolean;
   /**
-   * Collapse changes that only reformat code, or only change comments, to a bar that shows them (#396,
-   * lib/semantic-noise.ts). Undefined is the default: formatting hidden, comments shown.
+   * The noise switches (lib/noise-switches.ts), by setting key (`diff.hide.whitespace`…). A key not saved takes its
+   * value from the older toggles below, then the default.
    */
+  hide?: SavedNoiseSwitches;
+  /** Before the switches: kept only so a reader's older choice carries over (lib/noise-switches.ts `legacySwitches`). */
   hideWhitespace?: boolean;
-  /** Hides formatting too: equivalent tokens a formatter writes (quotes, trailing commas, optional parentheses…). */
   hideFormatting?: boolean;
   hideComments?: boolean;
-  /**
-   * Hides hunks that only add names from modules the file already imports, by Reduce noise's rule
-   * (lib/explanation-noise.ts). Off by default: it is the one kind that is not about layout or prose.
-   */
   hideImports?: boolean;
   /**
    * Marks the lines changed since the reader viewed the file in an earlier revision (lib/since-viewed.ts). Undefined
@@ -35,29 +33,21 @@ export const DEFAULT_DIFF_APPEARANCE: DiffAppearance = {
   backgrounds: true,
   wrap: false,
   lineNumbers: true,
-  hideWhitespace: true,
-  hideFormatting: true,
-  hideComments: false,
-  hideImports: false,
   sinceViewed: true,
 };
 
 /**
- * What a diff hides as noise (lib/semantic-noise.ts). Whitespace is hidden by default: the tokens and tree are the same.
- * Formatting is hidden by default too: its equivalences are exact per grammar, and formatter and mutation runs over
- * real code found no change of meaning among them (scripts/noise-audit.ts). Comments are shown by default: they are
- * prose a reviewer may need to check. Saved preferences from before formatting had its own toggle meant formatting
- * by "whitespace", so formatting follows that toggle until it is set.
+ * What a diff hides as noise (lib/noise-switches.ts): each switch from the repository's setting, else the reader's,
+ * else the older toggles, else the default. Spaces, line breaks and formatting are hidden by default: the classifier
+ * proves them exact per grammar (lib/semantic-noise.ts, scripts/noise-audit.ts). Comments and imports show by default.
+ * Moved code is dimmed; lockfiles and generated files stay where they are until the reader sets them aside.
  */
-export function noiseFilterOf(appearance?: QuietToggles) {
-  const whitespace = appearance?.hideWhitespace ?? true;
-  return {
-    whitespace,
-    formatting: appearance?.hideFormatting ?? whitespace,
-    comments: appearance?.hideComments ?? false,
-    imports: appearance?.hideImports ?? false,
-  };
+export function noiseFilterOf(appearance?: QuietToggles, repository?: SavedNoiseSwitches): NoiseSwitches {
+  return noiseSwitchesOf(appearance, repository);
 }
+
+/** Appearance that hides nothing, for exports and excerpts: moved code still dims, as it always did. */
+export const SHOW_EVERY_CHANGE: SavedNoiseSwitches = savedSwitches({ ...NO_SWITCHES, moves: true });
 
 export function diffContextLines(appearance?: DiffAppearance): number {
   const count = appearance?.contextLines;
@@ -124,20 +114,70 @@ export const CODE_LINE_HEIGHT = 20;
 export const HUNK_SLICE_LIMIT = 300;
 export const HUNK_SLICE_SIZE = 200;
 
-export type QuietToggles = Pick<DiffAppearance, 'hideWhitespace' | 'hideFormatting' | 'hideComments' | 'hideImports'>;
+export type QuietToggles = LegacyQuietToggles & { hide?: SavedNoiseSwitches };
 /**
- * The quiet changes toggles after `w` (lib/quiet-changes.ts): all off when any is on; else the reader's last choice,
- * or the defaults.
+ * The switches after `w` (lib/quiet-changes.ts): all that hide lines off when any is on; else the reader's last
+ * choice, or the defaults. Moved code keeps its setting: it only dims.
  */
-export function toggledQuietChanges(appearance: DiffAppearance, last?: QuietToggles): QuietToggles {
+export function toggledQuietChanges(appearance: QuietToggles, last?: NoiseSwitches): QuietToggles {
   const filter = noiseFilterOf(appearance);
-  if (noiseFilterOn(filter)) return { hideWhitespace: false, hideFormatting: false, hideComments: false, hideImports: false };
-  return (
-    last ?? {
-      hideWhitespace: DEFAULT_DIFF_APPEARANCE.hideWhitespace,
-      hideFormatting: DEFAULT_DIFF_APPEARANCE.hideFormatting,
-      hideComments: DEFAULT_DIFF_APPEARANCE.hideComments,
-      hideImports: DEFAULT_DIFF_APPEARANCE.hideImports,
-    }
-  );
+  if (noiseFilterOn(filter)) return { hide: savedSwitches({ ...NO_SWITCHES, moves: filter.moves }) };
+  return { hide: savedSwitches(last ?? { ...DEFAULT_SWITCHES, moves: filter.moves }) };
+}
+
+/** A repository's switches as `w` reads them (lib/noise-session.ts). */
+export interface RepositoryNoise {
+  /** Saved in Settings › Repositories. */
+  saved?: SavedNoiseSwitches;
+  /** Set by `w` for this session. */
+  session?: SavedNoiseSwitches;
+  /** What this session had before the `w` that turned them off: the next `w` brings it back. */
+  remembered?: SavedNoiseSwitches;
+}
+/** What `w` does: the reader's own switches to save, and the repository's part, kept apart. */
+export interface NoiseToggle {
+  own: { hide: Record<string, boolean> };
+  /**
+   * The repository's switches for the session: a value to set, `null` to drop this session's and use its saved ones
+   * again, or undefined to leave them.
+   */
+  session?: SavedNoiseSwitches | null;
+  /** Noise hides after the toggle. */
+  on: boolean;
+  /** The reader's own switches before a `w` that turned noise off: the next `w` brings them back. */
+  rememberOwn?: NoiseSwitches;
+  /** The repository's switches before that `w`, kept per repository. */
+  rememberRepository?: SavedNoiseSwitches;
+}
+/**
+ * `w` with what the reader sees: their own switches and the repository's (this session's, else saved). All that hide
+ * lines go off when any is on; otherwise each part comes back as it was, the reader's own from `lastOwn` (or the
+ * defaults) and the repository's from what it remembered. Moved code keeps its setting. The reader's own switches are
+ * read and saved alone, so a repository's choice never becomes the reader's everywhere; the repository's part changes
+ * for the session only.
+ */
+export function toggledNoise(appearance: QuietToggles, repository: RepositoryNoise = {}, lastOwn?: NoiseSwitches): NoiseToggle {
+  const own = noiseSwitchesOf(appearance);
+  const current = repository.session ?? repository.saved;
+  const wasOn = noiseFilterOn(noiseFilterOf(appearance, current));
+  const set = NOISE_SWITCHES.filter((info) => typeof current?.[info.key] === 'boolean');
+  let nextOwn: NoiseSwitches;
+  let session: SavedNoiseSwitches | null | undefined;
+  if (wasOn) {
+    nextOwn = { ...NO_SWITCHES, moves: own.moves };
+    session = set.length ? Object.fromEntries(set.map((info) => [info.key, info.id === 'moves' ? !!current?.[info.key] : false])) : undefined;
+  } else {
+    nextOwn = lastOwn ?? { ...DEFAULT_SWITCHES, moves: own.moves };
+    session = repository.session ? (repository.remembered ?? null) : undefined;
+  }
+  const after = session === null ? repository.saved : (session ?? current);
+  const saved = savedSwitches(nextOwn);
+  return {
+    own: { hide: saved },
+    session,
+    on: noiseFilterOn(noiseFilterOf({ hide: saved }, after)),
+    rememberOwn: wasOn ? own : undefined,
+    // A repository whose switches are all off already keeps what it remembered: the next `w` brings that back.
+    rememberRepository: wasOn && set.some((info) => current?.[info.key] === true) ? current : undefined,
+  };
 }

@@ -1,5 +1,7 @@
 import { clickControl } from './workbench-controls';
-import { aimDiffLine, loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { aimDiffLine, loadWorkbenchPage, screenshotsEnabled, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -9,11 +11,16 @@ import { app, BrowserWindow } from 'electron';
  * only, one that mixes them with code, a Python file whose re-indented line leaves a loop, and a YAML file whose key
  * leaves its mapping.
  *
- * - The toggles live in Diff appearance: formatting hidden and comments shown by default; both are saved and survive
- *   a reload.
- * - A hunk whose every change is hidden is one bar under its header ("Formatting only · Show N lines"); its header
+ * - The noise switches live in Diff appearance and the Hidden list: spaces, line breaks and formatting hidden, comments
+ *   and imports shown, moved code dimmed and nothing set aside by default; each says how many lines it would hide in this
+ *   PR, has an info button, is saved by its setting key and survives a reload.
+ * - The Hidden list in the toolbar says how many changed lines the reviewer reads, lists each hidden piece by switch, and
+ *   its Show goes to the piece and opens it. Each file has its own Hidden list under its last hunk, the same in an
+ *   Explanation topic.
+ * - Lockfiles and generated files on: the lockfile moves to a folder at the end of the list, collapsed, tagged.
+ * - A hunk whose every change is hidden is one bar under its header ("Quote style only · Show N lines"); its header
  *   keeps its counts. Show puts the hunk back.
- * - A file whose every change is hidden is one bar under its header, which says "Formatting only"; the file tree marks
+ * - A file whose every change is hidden is one bar under its header, which says "Spaces and line breaks"; the file tree marks
  *   it in words, and the progress counts it among the files left, quietly.
  * - A hunk that changes code and reformats a line beside it stays, its quiet line dimmed.
  * - Python and YAML indentation that changes structure is never hidden.
@@ -81,15 +88,21 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
     await handled();
   };
-  const shots = !!process.env.GNOSIS_NOISE_SHOTS;
+  // GNOSIS_NOISE_SHOTS prints the PNGs; GNOSIS_SCREENSHOT_DIR (the Suite workflow's screenshots) writes them there.
+  const shots = !!process.env.GNOSIS_NOISE_SHOTS || screenshotsEnabled();
+  const shotDir = process.env.GNOSIS_SCREENSHOT_DIR;
   const capture = async (name: string, rect: string) => {
     if (!shots) return;
     for (const dark of [false, true]) {
       await js(`document.documentElement.classList.toggle('dark',${dark})`);
       await wait(`document.documentElement.classList.contains('dark')===${dark}&&document.fonts.status==='loaded'`);
       const r = await js<{ x: number; y: number; width: number; height: number }>(rect);
-      const png = (await win.webContents.capturePage(r)).toPNG().toString('base64');
-      console.log(`NOISESHOT ${name}-${dark ? 'dark' : 'light'} ${png}`);
+      const png = (await win.webContents.capturePage(r)).toPNG();
+      if (shotDir) {
+        mkdirSync(shotDir, { recursive: true });
+        writeFileSync(join(shotDir, `noise-${name}-${dark ? 'dark' : 'light'}.png`), png);
+      }
+      if (process.env.GNOSIS_NOISE_SHOTS) console.log(`NOISESHOT ${name}-${dark ? 'dark' : 'light'} ${png.toString('base64')}`);
     }
     await js(`document.documentElement.classList.toggle('dark',false)`);
   };
@@ -119,11 +132,25 @@ void app.whenReady().then(async () => {
     await js(`window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===${JSON.stringify(name)}).click()`);
     await wait(`!!document.querySelector(${JSON.stringify(row(path) + ' .changes-diff')})`, 500);
   };
+  /** Every switch in the open Diff appearance menu, by id. */
   const toggles = () =>
-    js<{ hideWhitespace: boolean; hideFormatting: boolean; hideComments: boolean }>(`(()=>{const q=k=>document.querySelector('[data-noise-toggle='+k+']');return {hideWhitespace:q('hideWhitespace').checked,hideFormatting:q('hideFormatting').checked,hideComments:q('hideComments').checked}})()`);
+    js<Record<string, boolean>>(`Object.fromEntries([...document.querySelectorAll('[role=dialog][aria-label="Diff appearance"] [data-noise-switch]')].map(e=>[e.dataset.noiseSwitch,e.checked]))`);
+  const KEYS: Record<string, string> = {
+    whitespace: 'diff.hide.whitespace',
+    'line-breaks': 'diff.hide.line-breaks',
+    quotes: 'diff.hide.quotes',
+    commas: 'diff.hide.trailing-commas',
+    semicolons: 'diff.hide.semicolons',
+    comments: 'diff.hide.comments',
+    imports: 'diff.hide.imports',
+    moves: 'diff.hide.moved',
+    generated: 'diff.hide.generated',
+  };
+  /** A saved switch, by its setting key, as Gnosis reads it back. */
+  const saved = (id: string) => `p.diffAppearance?.hide?.[${JSON.stringify(KEYS[id])}]`;
   // Diff appearance, open: its popover is open, not closing. A popover closing (Radix keeps it, data-state=closed, until
   // it unmounts) still has its toggles for a moment: it is let go, then opened again.
-  const menuOpen = `!!document.querySelector('[role=dialog][aria-label="Diff appearance"][data-state=open] [data-noise-toggle]')`;
+  const menuOpen = `!!document.querySelector('[role=dialog][aria-label="Diff appearance"][data-state=open] [data-noise-switch]')`;
   // Diagnostics for a flake on macOS (the open menu's toggle gone a moment after a wait saw it): from each opening, what
   // took focus, and each time the menu's dialog came, went or changed state, with its trigger's state then.
   const menuTrace = `(()=>{window.__menuTrace?.stop();const from=Math.round(performance.now());const events=[];
@@ -132,7 +159,7 @@ void app.whenReady().then(async () => {
     const note=(kind,detail)=>{if(events.length<60)events.push([Math.round(performance.now())-from,kind,detail,trigger()?.getAttribute('data-state')??'no trigger'])};
     const focus=e=>note('focus',name(e.target));
     const observer=new MutationObserver(()=>{const d=document.querySelector('[role=dialog][aria-label="Diff appearance"]');
-      const now=d?d.getAttribute('data-state')+':'+d.querySelectorAll('[data-noise-toggle]').length:'none';if(now!==window.__menuTrace.last){window.__menuTrace.last=now;note('dialog',now)}});
+      const now=d?d.getAttribute('data-state')+':'+d.querySelectorAll('[data-noise-switch]').length:'none';if(now!==window.__menuTrace.last){window.__menuTrace.last=now;note('dialog',now)}});
     observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-state']});
     document.addEventListener('focusin',focus,true);const first=trigger();
     window.__menuTrace={events,last:undefined,same:()=>trigger()===first,stop:()=>{observer.disconnect();document.removeEventListener('focusin',focus,true)}};void 0})()`;
@@ -146,16 +173,20 @@ void app.whenReady().then(async () => {
   const closeMenu = async () => {
     await js('window.__menuTrace?.stop()');
     await js(`document.querySelector('[role=dialog]')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
-    await wait(`!document.querySelector('[data-noise-toggle]')`);
+    await wait(`!document.querySelector('[data-noise-switch]')`);
   };
-  const setToggle = async (key: 'hideWhitespace' | 'hideFormatting' | 'hideComments' | 'hideImports', on: boolean) => {
-    const toggle = `document.querySelector('[role=dialog][aria-label="Diff appearance"][data-state=open] [data-noise-toggle=${key}]')`;
+  /** Sets switches in Diff appearance, one by one, each saved before the next. */
+  const setToggle = async (ids: string | string[], on: boolean) => {
+    for (const id of Array.isArray(ids) ? ids : [ids]) await setSwitch(id, on);
+  };
+  const setSwitch = async (key: string, on: boolean) => {
+    const toggle = `document.querySelector('[role=dialog][aria-label="Diff appearance"][data-state=open] [data-noise-switch=${JSON.stringify(key)}]')`;
     await openMenu();
     await wait(`!!${toggle}`);
     // Each read and click in one go, with the toggle there, or it fails with what became of the menu since it opened.
     const lost = async () => {
       const dump = await js(`(()=>{const t=window.__menuTrace;return {events:t?.events,sameTrigger:t?.same(),active:document.activeElement?.outerHTML.slice(0,160),
-        dialogs:[...document.querySelectorAll('[role=dialog]')].map(d=>[d.getAttribute('aria-label'),d.getAttribute('data-state'),d.querySelectorAll('[data-noise-toggle]').length])}})()`);
+        dialogs:[...document.querySelectorAll('[role=dialog]')].map(d=>[d.getAttribute('aria-label'),d.getAttribute('data-state'),d.querySelectorAll('[data-noise-switch]').length])}})()`);
       return Error(`The Diff appearance menu lost its ${key} toggle: ${JSON.stringify(dump)}`);
     };
     const checked = async () => {
@@ -164,7 +195,7 @@ void app.whenReady().then(async () => {
       return read;
     };
     if ((await checked()) !== on && !(await js<boolean>(`(()=>{const t=${toggle};t?.click();return !!t})()`))) throw await lost();
-    await wait(`window.electronAPI.loadPreferences().then(p=>(p.diffAppearance?.${key}??${key === 'hideWhitespace' || key === 'hideFormatting'})===${on})`);
+    await wait(`window.electronAPI.loadPreferences().then(p=>${saved(key)}===${on})`);
     await openMenu();
     await wait(`!!${toggle}`);
     assert.equal(await checked(), on, `${key} is ${on ? 'on' : 'off'}`);
@@ -194,28 +225,40 @@ void app.whenReady().then(async () => {
     await clickControl(win.webContents, 'openPr');
     await clickControl(win.webContents, 'changes');
 
-    // ── Defaults: whitespace and formatting hidden, comments shown ──
+    // ── Defaults: the switches as the one Quiet changes switch had them; each with its count and an info button ──
     await openMenu();
-    assert.deepEqual(await toggles(), { hideWhitespace: true, hideFormatting: true, hideComments: false }, 'Whitespace and formatting are hidden, comments shown');
-    assert.equal(await js(`document.querySelector('[data-noise-toggle=hideWhitespace]').disabled`), true, 'Formatting includes whitespace: its toggle says so');
+    assert.deepEqual(
+      await toggles(),
+      { whitespace: true, 'line-breaks': true, quotes: true, commas: true, semicolons: true, comments: false, imports: false, moves: true, generated: false },
+      'Spaces, line breaks and formatting are hidden, comments and imports shown, moves dimmed, nothing set aside'
+    );
+    assert.equal(await js(`document.querySelectorAll('[role=dialog][aria-label="Diff appearance"] [data-noise-info]').length`), 9, 'Every switch has an info button');
+    assert.deepEqual(
+      await js(`[...document.querySelectorAll('[role=dialog][aria-label="Diff appearance"] [data-noise-switch]')].map(e=>e.dataset.settingKey)`),
+      Object.values(KEYS),
+      'Each switch has its stable setting key'
+    );
+    // Counts land as the PR's files are compared: a switch off still says what it would hide.
+    const count = (id: string) => `Number(document.querySelector('[role=dialog][aria-label="Diff appearance"] [data-noise-count=${JSON.stringify(id)}]')?.textContent.match(/^([\\d,]+) lines? in this PR$/)?.[1].replace(/,/g,'')??-1)`;
+    await wait(`${count('whitespace')}>0&&${count('comments')}>0&&${count('generated')}>0`, 500);
     await capture('toggles', box('[role=dialog][aria-label="Diff appearance"]', 6));
     await closeMenu();
 
     // ── A file of whitespace only: one bar under its header, a header label, a tree marker, the progress ──
     await openFile('src/noise/format.ts');
     await wait(`!!document.querySelector(${JSON.stringify(row('src/noise/format.ts') + ' [data-noise-file]')})`, 500);
-    assert.equal(await fileBar('src/noise/format.ts'), 'Whitespace only', 'The file is one bar');
-    assert.equal(await headerStat('src/noise/format.ts'), 'Whitespace only', 'Its header says so');
+    assert.equal(await fileBar('src/noise/format.ts'), 'Spaces and line breaks', 'The file is one bar, by switch');
+    assert.equal(await headerStat('src/noise/format.ts'), 'Spaces and line breaks', 'Its header says so');
     assert.equal(await js(`window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row('src/noise/format.ts'))})).length`), 0, 'No code lines render');
     assert.match(
       await js<string>(`document.querySelector(${JSON.stringify(row('src/noise/format.ts') + ' [data-noise-file]')}).textContent`),
-      /Whitespace only\s*·\s*2 changes, \d+ lines\s*·\s*Show changes/,
+      /Spaces and line breaks\s*·\s*2 changes, \d+ lines\s*·\s*Show changes/,
       'The bar says how much it holds'
     );
     assert.match(await js<string>(`document.querySelector(${JSON.stringify(row('src/noise/format.ts') + ' .changes-file-counts')}).textContent`), /\+\d+.*−\d+/, 'The file keeps its +/− counts');
     await wait(`window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='format.ts')?.textContent.includes('Spaces')`);
     await wait(`!!document.querySelector('.changes-progress-quiet')`);
-    assert.match(await js<string>(`document.querySelector('.changes-progress').textContent`), /0 \/ \d+ (files? )?viewed · \d+ (quiet|whitespace-only) files?/, 'The progress counts it, quietly');
+    assert.match(await js<string>(`document.querySelector('.changes-progress').textContent`), /0 \/ \d+ (files? )?viewed · \d+ (quiet|reformatted|[a-z -]+-only) files?/, 'The progress counts it, quietly');
     await scrollTo(row('src/noise/format.ts'), 0);
     await capture('whole-file', box(row('src/noise/format.ts') + ' .changes-file-header', 0, 60));
     // ── The formatter run: "Reformatted", and the hunk with a review thread stays open ──
@@ -244,7 +287,7 @@ void app.whenReady().then(async () => {
     const mixed = await hunks('src/noise/mixed.ts');
     console.log('Mixed hunks:', JSON.stringify(mixed));
     assert.equal(mixed.length, 6, 'Six hunks');
-    assert.equal(mixed[0].bar, 'Formatting only', 'The quote-style hunk is a formatting bar');
+    assert.equal(mixed[0].bar, 'Quote style only', 'The quote-style hunk is a bar named by its switch');
     assert.match(mixed[0].show ?? '', /^Show \d+ lines$/, 'which offers to show its lines');
     assert.equal(mixed[0].counts, '+1−1', 'Its header keeps its counts');
     assert.equal(mixed[0].lines, 0, 'No line of it renders');
@@ -252,12 +295,12 @@ void app.whenReady().then(async () => {
     assert.equal(await shownText('src/noise/mixed.ts', 'return value * 3;'), true, 'with its code');
     assert.equal(mixed[2].bar, undefined, 'The mixed hunk shows');
     assert.equal(mixed[3].bar, undefined, 'Comments show by default');
-    assert.equal(mixed[4].bar, 'Whitespace only', 'The respaced signature is a whitespace bar');
+    assert.equal(mixed[4].bar, 'Spaces only', 'The respaced signature is a spaces bar');
     assert.equal(mixed[5].bar, undefined, 'The changed return shows');
     const dimmed = await js<string[]>(`window.deepAll('[data-line][data-noise-line]',document.querySelector(${JSON.stringify(row('src/noise/mixed.ts'))})).map(e=>e.textContent.trim())`);
     assert.ok(dimmed.length >= 2 && dimmed.every((text) => text.includes('Math.max(value')), `The respaced line beside the code change is dimmed: ${JSON.stringify(dimmed)}`);
     assert.equal(await js(`window.deepAll('[data-line][data-noise-line]',document.querySelector(${JSON.stringify(row('src/noise/mixed.ts'))})).some(e=>e.textContent.includes('99'))`), false, 'The code change is not');
-    assert.match((await headerStat('src/noise/mixed.ts')) ?? '', /\+\d+\s*−\d+ code · \d+ (formatting|whitespace)/, 'The header says the code’s own counts, then the quiet lines');
+    assert.match((await headerStat('src/noise/mixed.ts')) ?? '', /\+\d+\s*−\d+ code · \d+ (quote style|spaces)/, 'The header says the code’s own counts, then the quiet lines');
     await scrollTo(row('src/noise/mixed.ts') + ' [data-noise-bar]', 120);
     await capture('formatting-bar', box(row('src/noise/mixed.ts') + ' .diff-hunk:has([data-noise-bar])', 0, 40));
     await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const e=window.deepAll('[data-noise-line]',document.querySelector(${JSON.stringify(row('src/noise/mixed.ts'))}))[0].getRootNode().host.closest('.diff-hunk');s.scrollTop+=e.getBoundingClientRect().top-s.getBoundingClientRect().top-160})()`);
@@ -268,7 +311,7 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
     win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
-    await wait(`![...document.querySelectorAll(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-bar]')})].some(e=>e.getAttribute('data-noise-bar')==='Formatting only')`);
+    await wait(`![...document.querySelectorAll(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-bar]')})].some(e=>e.getAttribute('data-noise-bar')==='Quote style only')`);
     await settle();
     // Its lines render as the diff draws them.
     await wait(`window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row('src/noise/mixed.ts'))})).some(e=>e.textContent.includes("export const base = join('a', 'b');")&&e.getBoundingClientRect().height>0)`).catch(() => undefined);
@@ -276,17 +319,22 @@ void app.whenReady().then(async () => {
     await scrollTo(row('src/noise/mixed.ts') + ' .diff-hunk', 60);
     await capture('expanded-bar', box(row('src/noise/mixed.ts') + ' .diff-hunk', 0, 40));
 
-    // ── The summary chip: totals by kind, and the toggles in one click ──
-    await js(`document.querySelector('[data-quiet-chip]').click()`);
-    await wait(`!!document.querySelector('[data-quiet-summary]')`);
-    const chip = await js<{ count: string; kinds: string[]; summary: string }>(`({count:document.querySelector('[data-quiet-chip] .quiet-chip-count').textContent,kinds:[...document.querySelectorAll('[data-quiet-kind]')].map(e=>e.dataset.quietKind),summary:document.querySelector('[data-quiet-summary]').textContent})`);
-    console.log('Quiet chip:', JSON.stringify(chip));
-    assert.match(chip.count, /^\d+ lines? hidden$/, 'The chip counts the hidden lines');
-    assert.ok(chip.kinds.includes('whitespace') && chip.kinds.includes('formatting'), 'The breakdown names whitespace and formatting');
-    await capture('quiet-summary', box('.quiet-popover', 6));
-    // Comments, from the chip.
-    await js(`document.querySelector('.quiet-popover [data-noise-toggle=hideComments]').click()`);
-    await wait(`window.electronAPI.loadPreferences().then(p=>p.diffAppearance?.hideComments===true)`);
+    // ── The Hidden list: lines to read, each hidden piece by switch, and the switches in one click ──
+    await js(`document.querySelector('[data-noise-ledger-chip]').click()`);
+    await wait(`!!document.querySelector('[data-noise-ledger=pr] [data-reading-load]')`);
+    const ledger = await js<{ total: number; load: string; sentence: string; categories: string[]; entries: number }>(`(()=>{const l=document.querySelector('[data-noise-ledger=pr]');
+      return {total:Number(document.querySelector('[data-noise-ledger-chip] [data-ledger-total]').dataset.ledgerTotal),load:l.querySelector('[data-reading-load]').dataset.readingLoad,
+        sentence:l.querySelector('[data-reading-load]').textContent,categories:[...l.querySelectorAll('[data-ledger-category]')].map(e=>e.dataset.ledgerCategory),entries:l.querySelectorAll('[data-ledger-entry]').length}})()`);
+    console.log('Hidden list:', JSON.stringify(ledger));
+    const [toRead, changed] = ledger.load.split('/').map(Number);
+    assert.ok(ledger.total > 0 && toRead + ledger.total === changed, `The toolbar counts the hidden lines: ${ledger.total} of ${changed}`);
+    assert.match(ledger.sentence, /^You read [\d,]+ of [\d,]+ changed lines\./, 'It says how many lines the reviewer reads');
+    assert.ok(ledger.categories.includes('whitespace') && ledger.categories.includes('quotes'), 'Hidden pieces are listed by switch');
+    assert.ok(ledger.entries > 0, 'Each piece is listed');
+    await capture('hidden-list', box('.quiet-popover', 6));
+    // Comments, from the Hidden list.
+    await js(`document.querySelector('.quiet-popover [data-noise-switch=comments]').click()`);
+    await wait(`window.electronAPI.loadPreferences().then(p=>${saved('comments')}===true)`);
     await js(`document.querySelector('.quiet-popover')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
     await wait(`[...document.querySelectorAll(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-bar]')})].some(e=>e.getAttribute('data-noise-bar')==='Comments only')`);
     // The hunk the reader opened stays open.
@@ -305,7 +353,7 @@ void app.whenReady().then(async () => {
     console.log('Python hunks:', JSON.stringify(python));
     assert.equal(python[0].bar, undefined, 'The line that moves into the loop shows');
     assert.equal(await shownText('src/noise/indent.py', '        log(total)'), true, 'with its new indentation');
-    assert.equal(python[1].bar, 'Whitespace only', 'The respaced signature is a bar');
+    assert.equal(python[1].bar, 'Spaces only', 'The respaced signature is a bar');
     assert.equal(await fileBar('src/noise/indent.py'), null, 'The file is not quiet');
     await openFile('config/noise.yaml');
     await wait(`!!document.querySelector(${JSON.stringify(row('config/noise.yaml') + ' [data-noise-bar]')})`, 500);
@@ -313,22 +361,22 @@ void app.whenReady().then(async () => {
     console.log('YAML hunks:', JSON.stringify(yaml));
     assert.equal(yaml[0].bar, undefined, 'The key that leaves its mapping shows');
     assert.equal(await shownText('config/noise.yaml', 'host: example'), true, 'with its line');
-    assert.equal(yaml[1].bar, 'Whitespace only', 'The respaced value is a bar');
+    assert.equal(yaml[1].bar, 'Spaces only', 'The respaced value is a bar');
 
     // ── Imports: shown by default; on, a name from a module the file imports is a bar; a new package shows ──
     const imports = 'src/noise/imports.ts';
     await openMenu();
     // openMenu waits for any toggle; the one read here can draw a moment later on a slow runner.
-    await wait(`!!document.querySelector('[data-noise-toggle=hideImports]')`);
-    assert.equal(await js(`document.querySelector('[data-noise-toggle=hideImports]').checked`), false, 'Imports show by default');
+    await wait(`!!document.querySelector('[data-noise-switch=imports]')`);
+    assert.equal(await js(`document.querySelector('[data-noise-switch=imports]').checked`), false, 'Imports show by default');
     await closeMenu();
     await openFile(imports);
-    await js(`document.querySelector('[data-quiet-chip]').click()`);
-    await wait(`!!document.querySelector('.quiet-popover [data-noise-toggle=hideImports]')`);
-    await js(`document.querySelector('.quiet-popover [data-noise-toggle=hideImports]').click()`);
-    await wait(`window.electronAPI.loadPreferences().then(p=>p.diffAppearance?.hideImports===true)`);
+    await js(`document.querySelector('[data-noise-ledger-chip]').click()`);
+    await wait(`!!document.querySelector('.quiet-popover [data-noise-switch=imports]')`);
+    await js(`document.querySelector('.quiet-popover [data-noise-switch=imports]').click()`);
+    await wait(`window.electronAPI.loadPreferences().then(p=>${saved('imports')}===true)`);
     await wait(`document.querySelector(${JSON.stringify(row(imports) + ' [data-noise-bar]')})?.getAttribute('data-noise-bar')==='Imports only'`, 500);
-    await wait(`[...document.querySelectorAll('[data-quiet-kind]')].some(e=>e.dataset.quietKind==='imports')`);
+    await wait(`!!document.querySelector('.quiet-popover [data-ledger-category=imports]')`);
     await capture('imports-summary', box('.quiet-popover', 6));
     await js(`document.querySelector('.quiet-popover')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
     await wait(`!document.querySelector('.quiet-popover')`);
@@ -349,25 +397,58 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector(${JSON.stringify(row(imports) + ' [data-noise-bar] [data-noise-show]')}).click()`);
     await wait(`!document.querySelector(${JSON.stringify(row(imports) + ' [data-noise-bar]')})`);
     await wait(`window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row(imports))})).some(e=>e.textContent.includes("import { formatBytes } from './units';")&&e.getBoundingClientRect().height>0)`);
-    await setToggle('hideImports', false);
+    await setToggle('imports', false);
     await closeMenu();
+
+    // ── Lockfiles and generated files: the lockfile moves to the end of the list, collapsed, tagged and listed ──
+    await setToggle('generated', true);
+    await closeMenu();
+    const aside = 'Lockfiles and generated/package-lock.json';
+    await wait(`window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='Lockfiles and generated')`, 500);
+    await released();
+    await js(`(()=>{const s=document.querySelector('.commit-diff-stream');s.scrollTop=s.scrollHeight})()`);
+    await settle();
+    await wait(`[...document.querySelectorAll('.commit-stream-row')].at(-1)?.dataset.file===${JSON.stringify(aside)}`, 500);
+    assert.equal(await js(`!!document.querySelector(${JSON.stringify(row(aside) + ' [data-set-aside]')})`), true, 'Its header says it is set aside');
+    assert.equal(await js(`!!document.querySelector(${JSON.stringify(row(aside) + ' .changes-diff')})`), false, 'It starts collapsed');
+    await js(`document.querySelector('[data-noise-ledger-chip]').click()`);
+    await wait(`!!document.querySelector('.quiet-popover [data-ledger-category=generated] [data-ledger-entry]')`);
+    await capture('set-aside', box('.quiet-popover', 6));
+    await js(`document.querySelector('.quiet-popover')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+    await wait(`!document.querySelector('.quiet-popover')`);
+    await setToggle('generated', false);
+    await closeMenu();
+    await wait(`!window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='Lockfiles and generated')`, 500);
+    // The reader is on the lockfile: setting it aside keeps it selected, under its new key, open and in view; and back.
+    await openFile('package-lock.json');
+    const active = `document.querySelector('.commit-stream-row[data-active=true]')?.dataset.file??null`;
+    await wait(`${active}==='package-lock.json'`);
+    await setToggle('generated', true);
+    await closeMenu();
+    await wait(`${active}===${JSON.stringify(aside)}`, 500).catch(async (error: unknown) => {
+      console.log('SELECTION DEBUG', JSON.stringify(await js(`[...document.querySelectorAll('.commit-stream-row')].map(e=>[e.dataset.file,e.dataset.active])`)));
+      throw error;
+    });
+    await wait(`!!document.querySelector(${JSON.stringify(row(aside) + ' .changes-diff')})`, 500);
+    await setToggle('generated', false);
+    await closeMenu();
+    await wait(`${active}==='package-lock.json'`, 500);
 
     // ── Formatting off: formatting shows, whitespace stays hidden; then whitespace off too ──
     await openFile('src/noise/prettier.ts');
-    await setToggle('hideFormatting', false);
+    await setToggle(['quotes', 'commas', 'semicolons'], false);
     await closeMenu();
     await wait(`!document.querySelector(${JSON.stringify(row('src/noise/prettier.ts') + ' [data-noise-bar]')})`);
     assert.equal(await shownText('src/noise/prettier.ts', 'export const sum = a => a + 1;'), true, 'Formatting changes show');
     await openFile('config/noise.yaml');
-    assert.equal((await hunks('config/noise.yaml'))[1].bar, 'Whitespace only', 'Whitespace stays hidden');
-    await setToggle('hideWhitespace', false);
+    assert.equal((await hunks('config/noise.yaml'))[1].bar, 'Spaces only', 'Spaces stay hidden');
+    await setToggle(['whitespace', 'line-breaks'], false);
     await closeMenu();
     await wait(`![...document.querySelectorAll(${JSON.stringify(row('config/noise.yaml') + ' [data-noise-bar]')})].length`);
     assert.equal(await shownText('config/noise.yaml', 'retries: 3'), true, 'The respaced value shows');
 
     // ── `w` shows or hides every quiet change, and brings back the reader's own choice ──
-    await setToggle('hideWhitespace', true);
-    await setToggle('hideFormatting', true);
+    await setToggle(['whitespace', 'line-breaks', 'quotes', 'commas', 'semicolons'], true);
     await closeMenu();
     await openFile('src/noise/indent.py');
     await wait(`!!document.querySelector(${JSON.stringify(row('src/noise/indent.py') + ' [data-noise-bar]')})`);
@@ -386,10 +467,10 @@ void app.whenReady().then(async () => {
     await js('document.activeElement?.blur()');
     const press = () => typeKey('W', 'w');
     await press();
-    await wait(`window.electronAPI.loadPreferences().then(p=>!p.diffAppearance?.hideWhitespace&&!p.diffAppearance?.hideFormatting&&!p.diffAppearance?.hideComments)`);
+    await wait(`window.electronAPI.loadPreferences().then(p=>!${saved('whitespace')}&&!${saved('quotes')}&&!${saved('comments')}&&${saved('moves')})`);
     await wait(`!document.querySelector(${JSON.stringify(row('src/noise/indent.py') + ' [data-noise-bar]')})`);
     await press();
-    await wait(`window.electronAPI.loadPreferences().then(p=>p.diffAppearance?.hideWhitespace&&p.diffAppearance?.hideFormatting&&p.diffAppearance?.hideComments)`);
+    await wait(`window.electronAPI.loadPreferences().then(p=>${saved('whitespace')}&&${saved('quotes')}&&${saved('comments')})`);
     await wait(`!!document.querySelector(${JSON.stringify(row('src/noise/indent.py') + ' [data-noise-bar]')})`);
     await settle();
     const after = await js<number>(`(()=>{const s=document.querySelector('.commit-diff-stream');const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row('src/noise/indent.py'))})).find(e=>e.textContent.includes('return total'));return Math.round(l.getBoundingClientRect().top-s.getBoundingClientRect().top)})()`);
@@ -410,13 +491,14 @@ void app.whenReady().then(async () => {
 
     // ── The setting is saved and survives a reload ──
     assert.deepEqual(
-      await js(`window.electronAPI.loadPreferences().then(p=>({w:p.diffAppearance?.hideWhitespace,f:p.diffAppearance?.hideFormatting,c:p.diffAppearance?.hideComments}))`),
+      await js(`window.electronAPI.loadPreferences().then(p=>({w:${saved('whitespace')},f:${saved('quotes')},c:${saved('comments')}}))`),
       { w: true, f: true, c: true },
-      'The toggles are saved with Diff appearance'
+      'The switches are saved with Diff appearance, by setting key'
     );
     await openChanges('noise-filter');
     await openMenu();
-    assert.deepEqual(await toggles(), { hideWhitespace: true, hideFormatting: true, hideComments: true }, 'The toggles are as the reader left them');
+    const reloaded = await toggles();
+    assert.deepEqual([reloaded.whitespace, reloaded.quotes, reloaded.comments, reloaded.imports], [true, true, true, false], 'The switches are as the reader left them');
     await closeMenu();
     await openFile('src/noise/comments.ts');
     await wait(`document.querySelector(${JSON.stringify(row('src/noise/comments.ts') + ' [data-noise-file]')})?.getAttribute('data-noise-file')==='Comments only'`, 500);
@@ -444,7 +526,7 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'mouseMove', x: crumb.x, y: crumb.y });
     win.webContents.sendInputEvent({ type: 'mouseDown', x: crumb.x, y: crumb.y, button: 'left', clickCount: 1 });
     win.webContents.sendInputEvent({ type: 'mouseUp', x: crumb.x, y: crumb.y, button: 'left', clickCount: 1 });
-    await wait(`![...document.querySelectorAll(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-bar]')})].some(e=>e.getAttribute('data-noise-bar')==='Whitespace only')`, 200);
+    await wait(`![...document.querySelectorAll(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-bar]')})].some(e=>e.getAttribute('data-noise-bar')==='Spaces only')`, 200);
     await wait(`window.deepAll('[data-here]',document.querySelector(${JSON.stringify(row('src/noise/mixed.ts'))})).length>0`, 200);
     const landed = await js<{ line: number; header: number }>(`(()=>{const g=document.querySelector(${JSON.stringify(row('src/noise/mixed.ts'))});const l=window.deepAll('[data-line]',g).filter(e=>e.textContent.includes('export function compute(')&&e.getBoundingClientRect().height>0).sort((x,y)=>x.getBoundingClientRect().top-y.getBoundingClientRect().top)[0];const h=g.querySelector('.diff-gap[data-hunk-header][data-stuck]');return {line:Math.round(l.getBoundingClientRect().top),header:h?Math.round(h.getBoundingClientRect().bottom):-1}})()`);
     console.log('Jump into a quiet hunk:', JSON.stringify(landed));
@@ -456,8 +538,34 @@ void app.whenReady().then(async () => {
     await openFile('src/noise/mixed.ts');
     await wait(`document.querySelectorAll(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-bar]')}).length===3`, 500);
     const changesBars = await hunks('src/noise/mixed.ts');
+    // The file's own Hidden list, under its last hunk: what it hides, by switch, with a Show for each piece.
+    const fileLedger = (scope: string) =>
+      js<{ total: number; entries: string[] } | null>(`(()=>{const l=document.querySelector(${JSON.stringify(scope)}+' [data-noise-ledger=file]');if(!l)return null;
+        return {total:Number(l.querySelector('[data-ledger-total]').dataset.ledgerTotal),entries:[...l.querySelectorAll('[data-ledger-entry]')].map(e=>e.dataset.ledgerEntry)}})()`);
+    await wait(`!!document.querySelector(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-ledger=file]')})`, 500);
+    const changesLedger = await fileLedger(row('src/noise/mixed.ts'));
+    console.log('File Hidden list:', JSON.stringify(changesLedger));
+    assert.ok(changesLedger && changesLedger.total > 0 && changesLedger.entries.includes('quotes') && changesLedger.entries.includes('comments'), 'The file lists its hidden pieces');
+    // Show, from the PR's Hidden list, goes to the quote-style hunk and opens it.
+    // Opened, found and clicked in one go: a popover the page closes meanwhile (focus moving on a slow runner) opens again.
+    await wait(`(()=>{if(!document.querySelector('.quiet-popover'))document.querySelector('[data-noise-ledger-chip]').click();const b=document.querySelector('.quiet-popover [data-ledger-category=quotes] [data-ledger-path="src/noise/mixed.ts"] [data-ledger-show]');b?.click();return !!b})()`, 500);
+    await wait(`![...document.querySelectorAll(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-bar]')})].some(e=>e.getAttribute('data-noise-bar')==='Quote style only')`, 500);
+    await js(`document.querySelector('.quiet-popover')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+    await wait(`!document.querySelector('.quiet-popover')`);
+    // Opened, it is off the list: the list opened again no longer names it.
+    await wait(`(()=>{if(!document.querySelector('.quiet-popover'))document.querySelector('[data-noise-ledger-chip]').click();return !!document.querySelector('.quiet-popover [data-reading-load]')})()`);
+    await wait(`!document.querySelector('.quiet-popover [data-ledger-category=quotes] [data-ledger-path="src/noise/mixed.ts"]')`, 300);
+    await js(`document.querySelector('.quiet-popover')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+    await wait(`!document.querySelector('.quiet-popover')`);
+    // Show, from the file's own list, opens the comment-only hunk.
+    await js(`document.querySelector(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-ledger=file] > summary')}).click()`);
+    await wait(`!!document.querySelector(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-ledger=file][open] [data-ledger-entry=comments] [data-ledger-show]')})`);
+    if (shots) await scrollTo(row('src/noise/mixed.ts') + ' [data-noise-ledger=file]', 240);
+    await capture('file-hidden-list', box(row('src/noise/mixed.ts') + ' [data-noise-ledger=file]', 0));
+    await js(`document.querySelector(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-ledger=file] [data-ledger-entry=comments] [data-ledger-show]')}).click()`);
+    await wait(`![...document.querySelectorAll(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-bar]')})].some(e=>e.getAttribute('data-noise-bar')==='Comments only')`, 500);
     // Imports on, for the second topic: imports.ts's two import hunks without its code hunk.
-    await setToggle('hideImports', true);
+    await setToggle('imports', true);
     await closeMenu();
     await openFile(imports);
     await wait(`document.querySelector(${JSON.stringify(row(imports) + ' [data-noise-bar]')})?.getAttribute('data-noise-bar')==='Imports only'`, 500);
@@ -478,6 +586,10 @@ void app.whenReady().then(async () => {
       changesBars.map((h) => [h.counts, h.bar]),
       'The topic shows the same hunks, counts and bars as Changes'
     );
+    await wait(`!!document.querySelector(${JSON.stringify(topic + ' [data-noise-ledger=file]')})`, 500);
+    const topicLedger = await fileLedger(topic);
+    console.log('Topic Hidden list:', JSON.stringify(topicLedger));
+    assert.deepEqual(topicLedger, changesLedger, 'The topic’s Hidden list is the same as Changes’');
     await js(`(()=>{const s=document.querySelector('.explanation-document');const h=document.querySelector(${JSON.stringify(topic + ' [data-noise-bar]')});s.scrollTop+=h.getBoundingClientRect().top-s.getBoundingClientRect().top-120})()`);
     await settle(false);
     await capture('explanation-bar', `(()=>{const b=document.querySelector(${JSON.stringify(topic)}).getBoundingClientRect();const s=document.querySelector('.explanation-document').getBoundingClientRect();return {x:Math.round(b.left),y:Math.round(s.top),width:Math.round(b.width),height:Math.round(Math.min(420,s.height))}})()`);

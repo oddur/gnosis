@@ -38,11 +38,16 @@ import type { SymbolLinkSnapshot } from '../lib/symbol-link-store';
 import { treeSymbolLanguage } from '../lib/tree-symbols';
 import { syntaxLanguage } from '../lib/syntax-scope';
 import { MoveNavigation, type MoveTarget } from '../lib/use-moved-symbols';
-import type { QuietToggles } from '../lib/review-diff';
-import { useNoiseFilter, useQuietSummary } from '../lib/use-semantic-noise';
+import { NO_SWITCHES, ownSwitchesAfter, type NoiseSwitches } from '../lib/noise-switches';
+import { setAsideOf } from '../lib/noise-safety';
+import { useReadingLoad } from '../lib/use-reading-load';
+import { keepDiff, showNoiseBlocks } from '../lib/diff-file-memory';
+import { useRepositorySettings } from '../lib/use-repository-settings';
+import { repositoryKey } from '../lib/repository-settings';
+import { repositoryOfUrl, useNoiseFilter, useQuietSummary } from '../lib/use-semantic-noise';
 import { anchorReader } from '../lib/quiet-changes';
 import { publishDiffAppearance } from '../lib/use-diff-appearance';
-import { QuietChangesChip } from './QuietChanges';
+import { NoiseLedgerChip } from './QuietChanges';
 import { codeIntelligenceSettings } from '../lib/code-intelligence';
 import {
   fileIsReady,
@@ -84,13 +89,13 @@ import { useCommandCenter, type AppCommand } from '../lib/command-center';
 import { inFrontPanel } from './GitHubReviewThread';
 import { firstChangedLine, openInEditor, prRepository, useOpenInEditorLabel } from '../lib/open-in-editor';
 import { patchHunks } from '../lib/semantic-noise';
-import { collapseTargets, foldFiles, syncFolds, useOpenViewed, type CollapseKind } from '../lib/changes-folds';
+import { collapseTargets, foldFiles, syncFolds, unfoldFile, useOpenViewed, type CollapseKind } from '../lib/changes-folds';
 import { markReviewSymbols, registerCountedSymbols, releaseHeld, setBeforeCollapse, useHeldFiles } from '../lib/symbol-file-sync';
 import { readingSymbol, rowDestination, type TopLevelChanges, type TreeSymbolNode } from '../lib/tree-symbols';
 import type { FileSymbols } from '../lib/tree-symbol-paths';
 import { toast } from './ui/toast';
 import { TOP_LEVEL_ID, type ChangedSymbol } from '../lib/symbol-outline';
-import { inTreeOrder } from '../lib/tree-file-order';
+import { inTreeOrder, isSetAside, SET_ASIDE_FOLDER, selectedEntry } from '../lib/tree-file-order';
 import { ChangesFileResize } from './ChangesFileResize';
 import { patchBounds, patchExcerpt } from '../lib/chat-citations';
 import type { ChatCitationSource } from './ChatCitation';
@@ -113,6 +118,9 @@ import { openDiffComments } from '../lib/response-needed';
 import { SinceReviewContext } from '../lib/use-since-review';
 import { filterDefaultFor } from '../lib/since-review';
 import { SinceReviewDiffContext } from './SinceReviewDiff';
+
+/** Moved code alone, for its count beside the switch. */
+const MOVES_ONLY = { ...NO_SWITCHES, moves: true };
 // Changes' Dependencies view, with the diagram card it draws through: loaded when the view first opens.
 const DependencyGraphPanel = lazyComponent(() => import('./DependencyGraphCard').then((module) => module.DependencyGraphPanel));
 
@@ -316,6 +324,10 @@ export function PrChangesView({
     [preferenceError, setPreferenceError] = useState('');
   const appearance = useDiffAppearance(prefs.diffAppearance);
   const layout = useDiffLayout(prefs.diffLayout);
+  // Noise switches (lib/noise-switches.ts): the reader's, with the PR's repository's own first (Settings › Repositories).
+  const noiseUrl = subject.members[0]?.url;
+  const noiseFilter = useNoiseFilter(appearance, noiseUrl);
+  const repositorySwitches = useRepositorySettings().settings[repositoryKey(repositoryOfUrl(noiseUrl) ?? '')]?.noiseSwitches;
   const writes = useRef(Promise.resolve());
   useEffect(
     () =>
@@ -487,7 +499,7 @@ export function PrChangesView({
     });
     if (moved) setNewer(true);
   }, [queueHeads, revision]);
-  const entries = useMemo<Entry[]>(
+  const treeEntriesInOrder = useMemo<Entry[]>(
     () =>
       inTreeOrder(
         snapshots.flatMap((snapshot) => {
@@ -502,9 +514,32 @@ export function PrChangesView({
       ),
     [snapshots, subject.kind, !!commit, !!supplied]
   );
+  const filters = useRawFileFilters(snapshots);
+  // Lockfiles and generated files (lib/noise-safety.ts): with the switch on, each one no safety rule keeps open moves
+  // into a folder at the end of the tree, and the stream, and starts collapsed. Its key changes with it.
+  // Read again only when a file's generated signal changes: a lockfile's patch can be long.
+  const generatedSignature = treeEntriesInOrder
+    .map((e) => {
+      const generated = filters.kind(e.snapshot, e.file).generated;
+      return generated.value ? `${e.key}\u0001${generated.reason}` : '';
+    })
+    .join('\n');
+  const asideOf = useMemo(
+    () => new Map(treeEntriesInOrder.map((e) => [e.key, setAsideOf(e.file.path, filters.kind(e.snapshot, e.file).generated, e.file.patch)])),
+    [treeEntriesInOrder, generatedSignature]
+  );
+  const asideKeys = !commit && noiseFilter.generated ? treeEntriesInOrder.filter((e) => asideOf.get(e.key)?.reason).map((e) => e.key).join('\n') : '';
+  const entries = useMemo<Entry[]>(() => {
+    if (!asideKeys) return treeEntriesInOrder;
+    const aside = new Set(asideKeys.split('\n'));
+    return inTreeOrder(
+      treeEntriesInOrder.map((e) => (aside.has(e.key) ? { ...e, key: `${SET_ASIDE_FOLDER}/${e.key}` } : e)),
+      (entry) => entry.key
+    );
+  }, [treeEntriesInOrder, asideKeys]);
+  const asideFor = (e: Entry) => asideOf.get(isSetAside(e.key) ? e.key.slice(SET_ASIDE_FOLDER.length + 1) : e.key);
   const incomplete = snapshots.some(s => s.filesTruncated) || loadErrors.length > 0 ||
     (!commit && !supplied && snapshots.length < subject.members.length);
-  const filters = useRawFileFilters(snapshots);
   const kinds = new Map(entries.map((e) => [e.key, filters.kind(e.snapshot, e.file)]));
   // Code-class tags (lib/hunk-tags.ts): each file's category gives its rule tag; the explanation tags the hunks its
   // sections show. The filter menu offers the tags these hold, with how many files hold each.
@@ -560,13 +595,10 @@ export function PrChangesView({
       (!unviewed || !progress.isFileViewed(viewKey(e)) || heldFiles.has(viewKey(e))) &&
       (!changedSince || sinceReview?.fileChanged(e.snapshot.url, e.file.path, e.file.previousPath))
   );
-  const selectionIndex = entries.findIndex((e) => e.key === selected);
-  const visibleKeys = new Set(visible.map((e) => e.key));
-  const entry =
-    visible.find((e) => e.key === selected) ??
-    (!position.selected && preferredPath ? visible.find(e => e.file.path === preferredPath) : undefined) ??
-    entries.slice(selectionIndex + 1).find((e) => visibleKeys.has(e.key)) ??
-    visible.at(0);
+  // The selected file, followed into or out of the set-aside folder when Lockfiles and generated files moves it.
+  const { key: selectedKey, entry } = selectedEntry(visible, entries, selected, () =>
+    !position.selected && preferredPath ? visible.find((e) => e.file.path === preferredPath) : undefined
+  );
   const activeKey = entry ? viewKey(entry) : '';
   // Use as suggestion: an offer is for the file it jumped to; moving to another file drops it.
   const suggestionKey = useSuggestionKey();
@@ -622,6 +654,23 @@ export function PrChangesView({
   const foldScope = useId();
   // Collapse viewed files folds the Viewed files that show open now; the others are collapsed already.
   const openViewed = useOpenViewed(foldScope);
+  // A file set aside starts collapsed, once: opening it, or a jump to it, keeps it open. A file no longer set aside (the
+  // switch off) opens again, and folds again when it is set aside next.
+  const foldedAside = useRef(new Set<string>());
+  useEffect(() => {
+    const now = new Set(entries.filter((e) => isSetAside(e.key)).map((e) => viewKey(e)));
+    for (const key of [...foldedAside.current])
+      if (!now.has(key)) {
+        foldedAside.current.delete(key);
+        unfoldFile(foldScope, key);
+      }
+    if (!asideKeys) return;
+    const aside = entries.filter((e) => isSetAside(e.key) && !foldedAside.current.has(viewKey(e)));
+    for (const e of aside) foldedAside.current.add(viewKey(e));
+    // The file the reader is on stays open: setting it aside moves it, and it stays selected (selectedEntry).
+    const fresh = aside.filter((e) => e.key !== entry?.key).map((e) => viewKey(e));
+    if (fresh.length) foldFiles(foldScope, fresh, progress.isFileViewed);
+  }, [asideKeys, foldScope]);
   const collapseRead = {
     key: viewKey,
     viewed: (e: Entry) => progress.isFileViewed(viewKey(e)) && openViewed.has(viewKey(e)),
@@ -707,20 +756,21 @@ export function PrChangesView({
   useKeyboardShortcuts({
     c: () => { if (entry) openFileChat(entry); },
   }, { enabled: !!entry, capture: true, scope: workspace });
-  const awaitingSelection = loading && !!selected && !entries.some(e => e.key === selected);
+  const awaitingSelection = loading && !!selected && !entries.some(e => e.key === selectedKey);
   const wasAwaiting = useRef(false);
   useEffect(() => {
-    if (wasAwaiting.current && !awaitingSelection && entries.some(e => e.key === selected)) stream.current?.scrollToFile(selected);
+    if (wasAwaiting.current && !awaitingSelection && selectedKey && entries.some(e => e.key === selectedKey)) stream.current?.scrollToFile(selectedKey);
     wasAwaiting.current = awaitingSelection;
   }, [awaitingSelection]);
   const visibleSignature = visible.map((e) => e.key).join('\n');
   useEffect(() => {
+    // A file that moved aside is `entry` already: it stays selected, and in view.
     if (!awaitingSelection && entry && !visible.some((e) => e.key === selected)) {
       setSelected(entry.key);
       // A fresh commit opens at its message; filter fallbacks still jump to the next file.
       if (selected || !commit?.header) stream.current?.scrollToFile(entry.key);
     }
-  }, [visibleSignature, awaitingSelection]);
+  }, [visibleSignature, awaitingSelection, entry?.key]);
   const reveal = async () => {
     setUnviewed(false);
     setTagOnly(undefined);
@@ -735,13 +785,37 @@ export function PrChangesView({
     [entries, visibleSignature]
   );
   const codeSettings = useMemo(() => codeIntelligenceSettings(prefs), [prefs.codeIntelligence]);
-  // Quiet changes (#396): what the reader hides, and each file's comparison as it lands, for the tree and progress.
-  const noiseFilter = useNoiseFilter(appearance);
+  // Quiet changes (#396): each file's comparison as it lands, for the tree, the progress and the Hidden list.
   useSyntaxPrefetch(prefetchOwner, scopeFiles, (file) => progress.isFileViewed(file.key), codeSettings, noiseFilter);
   // Comparisons land for every view's files. This view renders again only when its own quiet files change: a string
   // of them is the store's snapshot, so other views' comparisons cost it a lookup per file and no render.
   const quietKeys = useMemo(() => visible.map((e) => ({ key: e.key, fileKey: viewKey(e) })), [entries, visibleSignature]);
   const quiet = useQuietSummary(quietKeys, noiseFilter);
+  // Lines to read and the Hidden list (lib/reading-load.ts), over the files the view shows.
+  const readingFiles = useMemo(
+    () =>
+      visible.map((e) => {
+        const aside = asideFor(e);
+        return {
+          key: e.key,
+          fileKey: viewKey(e),
+          path: e.file.path,
+          additions: e.file.additions,
+          deletions: e.file.deletions,
+          setAside: aside?.reason,
+          keptOpen: aside?.keptOpen,
+        };
+      }),
+    [entries, visibleSignature, asideOf]
+  );
+  const readingLoad = useReadingLoad(readingFiles, noiseFilter);
+  // Each switch's count: what it would hide in this PR on its own, with the reader's other switches.
+  const generatedLines = useMemo(
+    () => readingFiles.reduce((sum, file) => sum + (file.setAside && !file.keptOpen?.length ? file.additions + file.deletions : 0), 0),
+    [readingFiles]
+  );
+  const movedLines = useReadingLoad(readingFiles, MOVES_ONLY).hidden.moves;
+  const noiseCounts = { ...quiet.could, moves: movedLines, generated: generatedLines };
   // Only the quiet files' labels reach the tree: a new comparison elsewhere in the PR leaves the tree's input alone.
   const quietLabels = [...quiet.files].filter(([, file]) => file.label).map(([key, file]) => `${key}\u0000${file.label}`).join('\n');
   const quietFiles = useMemo(() => new Map(quietLabels ? quietLabels.split('\n').map((row) => row.split('\u0000') as [string, string]) : []), [quietLabels]);
@@ -790,20 +864,24 @@ export function PrChangesView({
   const quietWord =
     quietKinds.length !== 1 ? 'quiet' : quietKinds[0] === 'Reformatted' ? 'reformatted' : / only$/.test(quietKinds[0] ?? '') ? (quietKinds[0] ?? '').replace(/ only$/, '-only').toLowerCase() : 'quiet';
   const quietNote = quietLeft.length ? `${quietLeft.length} ${quietWord} ${quietLeft.length === 1 ? 'file' : 'files'}` : undefined;
-  const changeQuiet = (next: QuietToggles) => {
+  const changeQuiet = (next: NoiseSwitches) => {
     anchorReader();
-    const diffAppearance = { ...appearance, ...next };
+    const diffAppearance = { ...appearance, hide: ownSwitchesAfter(next, appearance, repositorySwitches) };
     publishDiffAppearance(diffAppearance);
     savePreferences({ diffAppearance });
   };
+  // The link's jump is handled once: files that move later (Lockfiles and generated files) must not send the reader back.
+  const handledInitial = useRef<ChangesInitialFile>(undefined);
   useEffect(() => {
-    if (!initialFile || initialFile.dependencies) return;
+    if (!initialFile || initialFile.dependencies || handledInitial.current === initialFile) return;
     const match = entries.find(
       (e) =>
         // The combined diff has one source; its tip may have changed since a brief comment was written.
         (!!supplied || e.snapshot.url === initialFile.url) &&
         (e.file.path === initialFile.path || e.file.previousPath === initialFile.path)
     );
+    // Not found yet: a later load may bring it, and the error says so meanwhile.
+    if (match) handledInitial.current = initialFile;
     if (match && !initialFile.view && initialFile.headSha && match.snapshot.metadata.headSha !== initialFile.headSha) {
       setError('This annotation belongs to an older commit. Open its source on GitHub from Checks.');
     } else if (match && initialFile.item) goToLinkedItem(match, initialFile.item, initialFile.itemAt);
@@ -1668,7 +1746,7 @@ export function PrChangesView({
     enabled: !commit && !supplied,
     snapshot: commit || combined
       ? undefined
-      : (entry?.snapshot ?? entries.find((e) => e.key === selected)?.snapshot ?? snapshots.at(0)),
+      : (entry?.snapshot ?? entries.find((e) => e.key === selectedKey)?.snapshot ?? snapshots.at(0)),
     path: entry?.file.path,
     activeKey,
     onOpenFeedback,
@@ -1825,6 +1903,7 @@ export function PrChangesView({
       ref={workspace}
       className="pr-changes"
       data-diff-layout={layout}
+      data-noise-repo={repositoryOfUrl(noiseUrl)}
       aria-label={commit ? 'Commit changes' : local ? 'Local changes' : 'PR changes'}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && threadsOpen && !e.defaultPrevented && !(e.target as HTMLElement).closest('textarea, input, [contenteditable=true]')) {
@@ -1933,7 +2012,23 @@ export function PrChangesView({
           onTagOnly={tagFilterOn ? setTagOnly : undefined}
           collapse={{ ...collapseCounts, run: collapseFiles }}
         />
-        {!commit && <QuietChangesChip summary={quiet} files={visible.length} filter={noiseFilter} onChange={changeQuiet} />}
+        {!commit && (
+          <NoiseLedgerChip
+            load={readingLoad}
+            filter={noiseFilter}
+            counts={noiseCounts}
+            repository={repositorySwitches}
+            onChange={changeQuiet}
+            onShow={(item) => {
+              const target = entries.find((e) => e.key === item.key);
+              if (!target) return;
+              // Open it for the session first, so it stays open after the jump lands, and leaves the list.
+              if (item.block) showNoiseBlocks(viewKey(target), [item.block]);
+              if (item.category === 'moves') keepDiff(viewKey(target), { moves: true });
+              void select(item.key, { url: target.snapshot.url, path: target.file.path, headSha: target.snapshot.metadata.headSha, line: item.line, side: item.side });
+            }}
+          />
+        )}
         {ownGraph && graphRequest && (
           // An icon, as Refresh comments is: the toolbar holds its width at 1280 px without wrapping.
           <Button
@@ -1952,6 +2047,8 @@ export function PrChangesView({
           onLayoutChange={changeLayout}
           value={appearance}
           onChange={(diffAppearance) => savePreferences({ diffAppearance })}
+          repository={repositorySwitches}
+          counts={noiseCounts}
         />
         {!commit && !supplied && (
           <Button variant="ghost" size="sm" disabled={loading} aria-label="Update changes" title="Update changes" onClick={() => void load(true)}>
@@ -2324,6 +2421,7 @@ export function PrChangesView({
                         file={e.file}
                         kinds={filters.kind(e.snapshot, e.file)}
                         filters={filters}
+                        aside={noiseFilter.generated && !commit ? asideFor(e) : undefined}
                       />
                     }
                     discussion={discussion}

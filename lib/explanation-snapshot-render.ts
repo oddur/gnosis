@@ -6,7 +6,7 @@ import { renderD2 } from './d2';
 import { DIAGRAM_TOKENS } from './diagram-theme';
 import { fileIcon } from './file-icons';
 import { codePalette } from './code-palette';
-import { DEFAULT_DIFF_APPEARANCE, type DiffAppearance } from './review-diff';
+import { DEFAULT_DIFF_APPEARANCE, SHOW_EVERY_CHANGE, type DiffAppearance } from './review-diff';
 import { reviewDiffRenderOptions, reviewDiffTheme } from '../components/ReviewDiff';
 import { CHANGES_CSS } from '../components/ChangesDiff';
 import type { GapHunk } from './diff-gaps';
@@ -58,6 +58,7 @@ export function appSnapshotRenderers(appearance: DiffAppearance = DEFAULT_DIFF_A
       return readNoise({
         fileKey: fileRevisionKey(file.url, file.path, file.baseSha, file.headSha),
         url: file.url,
+        path: file.path,
         language,
         text: file.afterText,
         hunks: file.hunks,
@@ -76,7 +77,7 @@ export function appSnapshotRenderers(appearance: DiffAppearance = DEFAULT_DIFF_A
  * narrow prose column, with none of the quiet-change toggles, so every line the text names shows.
  */
 export function excerptAppearance(appearance: DiffAppearance): DiffAppearance {
-  return { ...appearance, wrap: true, hideWhitespace: false, hideFormatting: false, hideComments: false, hideImports: false };
+  return { ...appearance, wrap: true, hide: SHOW_EVERY_CHANGE };
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   hiddenByFileFilters,
   fileOverrideKey,
   fileSource,
+  minifiedText,
 } from '../lib/file-kinds';
 import { generatedAttribute } from '../lib/git-attributes';
 import { assertPerf, perfBudget } from './perf-budget';
@@ -154,7 +155,7 @@ void test('classification returns paths immediately, batches attributes in backg
   const first = await service.read(client, snapshot);
   assert.equal(first['src/a.ts'].generated.value, false);
   await service.observe(client, snapshot, snapshot.files[0], {
-    before: { kind: 'absent' },
+    before: { kind: 'text', content: '// @generated\nconst x=0;' },
     after: { kind: 'text', content: '// @generated\nconst x=1;' },
   });
   assert.equal((await service.read(client, snapshot))['src/a.ts'].generated.value, true);
@@ -163,10 +164,39 @@ void test('classification returns paths immediately, batches attributes in backg
   const later = await service.read(client, snapshot);
   assert.equal(later['src/a.ts'].generated.value, false);
   assert.match(later['src/a.ts'].generated.reason, /gitattributes/);
-  // Per repository: the blobs, then their directory's listing for the mode.
-  assert.equal(calls.length, 4, 'head and base repositories are queried separately');
-  assert.match(calls[0].query, /head:src\/\.gitattributes/);
-  assert.match(calls[2].query, /base:\.gitattributes/);
+  // The base branch's attributes only, for every file: a PR cannot mark its own files generated. The blobs, then their
+  // directory's listing for the mode.
+  assert.equal(calls.length, 2, 'only the base repository is queried');
+  assert.equal(calls[0].repo, 'r');
+  assert.match(calls[0].query, /base:src\/\.gitattributes/);
+  assert.doesNotMatch(calls.map((call) => call.query).join('\n'), /head:/);
+});
+
+void test('minified bundles read as generated; one long line in source never does; the new lockfile names are known', () => {
+  assert.equal(minifiedText('a'.repeat(6000), 'dist/app.min.js'), true, 'A one-line bundle');
+  assert.equal(minifiedText(Array.from({ length: 10 }, () => 'x'.repeat(600)).join('\n'), 'app.css'), true, 'Long lines on average');
+  assert.equal(minifiedText('const a = 1;\n'.repeat(500), 'app.js'), false);
+  const dataUri = `export const logo = "data:image/png;base64,${'A'.repeat(8192)}";\n${'export const n = 1;\n'.repeat(40)}`;
+  assert.equal(minifiedText(dataUri, 'src/logo.ts'), false, 'An 8 KB data URI line in a .ts file');
+  assert.equal(minifiedText(dataUri, 'src/logo.js'), false, 'One long line among many short ones, even in a bundle type');
+  assert.equal(minifiedText('x = "' + 'a'.repeat(9000) + '"\n', 'tool.py'), false, 'Python is never minified');
+  for (const path of ['deno.lock', 'flake.lock', 'ios/Podfile.lock', 'mix.lock', '.terraform.lock.hcl'])
+    assert.equal(pathFileKinds(path).generated.value, true, path);
+});
+
+void test('a PR that adds a generated header to its own file does not make it generated', async () => {
+  const client = { graphql: async () => ({ r0: {} }) } as unknown as Octokit;
+  const service = createFileClassificationService();
+  await service.observe(client, snapshot, snapshot.files[0], {
+    before: { kind: 'text', content: 'const x = 0;\n' },
+    after: { kind: 'text', content: '// @generated\nconst x = 1;\n' },
+  });
+  assert.equal((await service.read(client, snapshot))['src/a.ts'].generated.value, false, 'The header is new in this PR');
+  await service.observe(client, snapshot, snapshot.files[0], {
+    before: { kind: 'absent' },
+    after: { kind: 'text', content: '// @generated\nconst x = 1;\n' },
+  });
+  assert.equal((await service.read(client, snapshot))['src/a.ts'].generated.value, false, 'An added file that says so');
 });
 
 void test('header evidence ignores source strings; test config stays visible', () => {
@@ -269,7 +299,8 @@ void test('classification and negative attribute lookups are reused after restar
     });
     await service.read(pool.client('fixture'), snapshot);
     await done(1);
-    assert.equal(calls, 4);
+    // The base branch's attributes: its blobs, then their directory's listing.
+    assert.equal(calls, 2);
     await pool.closeStorage();
     pool = createGitHubClientPool({ ...clock, fetch: fetcher });
     await pool.setStorage(path.join(dir, 'budget.json'));
@@ -277,17 +308,22 @@ void test('classification and negative attribute lookups are reused after restar
       updates++;
     });
     assert.equal((await service.read(pool.client('fixture'), snapshot))['src/a.ts'].generated.value, true);
-    assert.equal(calls, 4);
+    assert.equal(calls, 2);
     // Another comparison at the same revision reuses both present and absent attribute files.
     await service.read(pool.client('fixture'), { ...snapshot, url: 'https://github.com/o/r/pull/2' });
     await done(2);
-    assert.equal(calls, 4);
+    assert.equal(calls, 2);
+    // A new head on the same base reads the same base attributes.
     await service.read(pool.client('fixture'), {
       ...snapshot,
       metadata: { ...snapshot.metadata, headSha: 'new-head' },
     });
     await done(3);
-    assert.equal(calls, 6);
+    assert.equal(calls, 2);
+    // A new base gets fresh rules.
+    await service.read(pool.client('fixture'), { ...snapshot, comparisonBase: 'new-base' });
+    await done(4);
+    assert.equal(calls, 4);
   } finally {
     await pool.closeStorage();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -353,7 +389,7 @@ void test('file classification edits a private copy', async () => {
   const client = createGitHubClientPool().client('private-copy');
   const cache = githubCacheFor(client);
   assert.ok(cache);
-  const key = 'file-kinds:v1:' + classificationKey(snapshot);
+  const key = 'file-kinds:v2:' + classificationKey(snapshot);
   const valid = (v: unknown): v is { headers: Record<string, boolean> } => !!v && typeof v === 'object';
   // A complete saved record, so reading starts no attribute lookup.
   cache.set(key, { version: 1, kinds: {}, headers: {}, declared: {}, complete: true });
@@ -361,7 +397,7 @@ void test('file classification edits a private copy', async () => {
   assert.ok(saved && Object.isFrozen(saved.headers), 'Cached values are frozen and shared');
   const service = createFileClassificationService();
   await service.observe(client, snapshot, snapshot.files[0], {
-    before: { kind: 'text', content: '' },
+    before: { kind: 'text', content: '// Code generated by protoc. DO NOT EDIT.\n' },
     after: { kind: 'text', content: '// Code generated by protoc. DO NOT EDIT.\n' },
   });
   assert.deepEqual(saved.headers, {}, 'The shared value is unchanged');

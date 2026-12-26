@@ -55,6 +55,9 @@ import { ConflictCard, InlineEdit, WrittenLegend, proposalOffer } from './Confli
 import { useConflictChoices, type ConflictViewHandle } from './useConflictChoices';
 import { SIDES_CSS, conflictSideRows, markSides, prSideOf, type SideRange, type SideTone } from '../lib/conflict-sides';
 
+/** Conflicts hide no noise; moved code dims, as it always has. */
+const CONFLICT_NOISE = { ...NO_NOISE_FILTER, moves: true };
+
 /**
  * Each diff key's latest text and its number: a mount with the same text reuses it, other text takes a new one. Each
  * entry holds both whole files, so the texts are bounded by size as well as count (#355); a key dropped here only takes
@@ -222,7 +225,7 @@ export function ConflictFileDiff<A>({
     sectionRef,
     status,
     // Quiet changes never apply here: a whitespace or formatting difference between the sides is part of the decision.
-    noiseFilter: NO_NOISE_FILTER,
+    noiseFilter: CONFLICT_NOISE,
   });
   const theme = diffThemeName(preferences?.codeTheme);
   // The file header is code-tier: its colours come from the diff's theme (lib/code-palette.ts).

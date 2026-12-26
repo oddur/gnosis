@@ -11,12 +11,34 @@ Code intelligence works for TypeScript, TSX, JavaScript, Rust, Go, Python, Java,
 
 ## Hide quiet changes
 
-Quiet changes are lines that change only whitespace, formatting, comments or imports. Gnosis can collapse them, so that you read the changes that matter.
+Quiet changes are lines that do not change what the code does. Gnosis can collapse them, so that you read the changes that matter.
 
+Each kind of quiet change has its own switch:
+
+- **Spaces and indentation**
+- **Line breaks**
+- **Quote style and number spelling**
+- **Trailing commas**
+- **Semicolons and extra parentheses**
+- **Comment-only changes**
+- **Added imports**: more names from a module that the file already imports.
+- **Moved code**: dims the lines of a function or class that moved with no change.
+- **Lockfiles and generated files**: puts them in a folder at the end of the file list, collapsed.
+
+To set the switches:
+
+- Open **Diff appearance**, or **Hidden** in the Changes toolbar. Each switch shows how many lines it hides in the PR.
+- Open **Settings › Review › Hide noise in diffs**.
+- For one repository, open **Settings › Repositories**. A switch that you set for a repository comes before your own.
 - Press <Kbd keys="w" /> to show or hide all quiet changes.
-- To choose which kinds to hide, open **Diff appearance**. Under **Quiet changes**, select **Hide whitespace-only changes**, **Hide formatting-only changes**, **Hide comment-only changes** or **Hide import-only changes**.
 
-These choices apply to all diffs.
+Gnosis never hides these changes:
+
+- A change that adds or removes an invisible character, such as a bidirectional control or a zero-width space.
+- A change in a security-sensitive file, such as a CI workflow, a Dockerfile, a registry setting, a key, or auth, crypto or permissions code.
+- A lockfile change that adds a package, changes a registry or an integrity hash, or adds an install script.
+
+**Hidden** in the Changes toolbar tells you how many changed lines you read, lists each hidden piece by switch, and opens a piece when you select **Show**. Each file also has its own list under its last change, in Changes and in explanations.
 
 <DocShot
   name="quiet-changes"
@@ -26,8 +48,8 @@ These choices apply to all diffs.
 
 <DocShot
   name="diff-appearance"
-  alt="The Diff appearance menu. It has the diff layout, the change highlights, line numbers, line wrap, and the four Quiet changes checkboxes."
-  caption="Diff appearance: layout and quiet-change options."
+  alt="The Diff appearance menu. It has the diff layout, the change highlights, line numbers, line wrap, and the noise switches with their line counts."
+  caption="Diff appearance: layout and noise switches."
 />
 
 ## See where a change is

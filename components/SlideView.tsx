@@ -81,7 +81,10 @@ import { countRender, countRenderCause } from '@/lib/render-count';
 import { changedProps, useStableCallbacks } from '@/lib/stable-props';
 import { SectionSymbols } from '@/components/SectionSymbols';
 import { outlineSignature } from '@/lib/section-symbols';
-import { useNoiseFilter } from '@/lib/use-semantic-noise';
+import { repositoryOfUrl, useNoiseFilter } from '@/lib/use-semantic-noise';
+import { savedSwitches } from '@/lib/noise-switches';
+import { useRepositorySettings } from '@/lib/use-repository-settings';
+import { repositoryKey } from '@/lib/repository-settings';
 import { pathEnabled } from '@/lib/code-intelligence';
 import { pathFileKinds } from '@/lib/file-kinds';
 import { syntaxLanguage } from '@/lib/syntax-scope';
@@ -625,7 +628,11 @@ function SlideViewContent({
   // code column's diffs publish their outlines under these keys, scoped by review (slide ids repeat across reviews).
   const reviewScope = review?.reviewId ?? review?.prUrl ?? '';
   const outlineKey = useCallback((key: string) => `${reviewScope}\u0000${slide.id}\u0000${key}`, [reviewScope, slide.id]);
-  const noiseFilter = useNoiseFilter(diffAppearance);
+  // The PR's repository may set noise switches of its own (Settings › Repositories): the topic's diffs get them through
+  // the appearance they read, as Changes does.
+  const noiseFilter = useNoiseFilter(diffAppearance, review?.prUrl);
+  const shownAppearance = useMemo(() => ({ ...diffAppearance, hide: savedSwitches(noiseFilter) }), [diffAppearance, noiseFilter]);
+  const repositorySwitches = useRepositorySettings().settings[repositoryKey(repositoryOfUrl(review?.prUrl) ?? '')]?.noiseSwitches;
   const inspects = !!onInspectCode;
   const symbolBlocks = useMemo(() => {
     if (presentation !== 'narrative' || !inspects) return [];
@@ -1298,6 +1305,7 @@ function SlideViewContent({
               onLayoutChange={onDiffLayoutChange}
               value={diffAppearance}
               onChange={onDiffAppearanceChange}
+              repository={repositorySwitches}
             />
           </div>
         </div>
@@ -1427,7 +1435,7 @@ function SlideViewContent({
             fileStatus={fm?.status}
             hunks={hunks}
             diffLayout={diffLayout}
-            appearance={diffAppearance}
+            appearance={shownAppearance}
             pendingComments={pendingComments}
             slideIndex={slideNumber}
             commentScope={key}
@@ -1566,7 +1574,7 @@ function SlideViewContent({
                   entry={entry}
                   review={review}
                   diffLayout={diffLayout}
-                  appearance={diffAppearance}
+                  appearance={shownAppearance}
                   slideIndex={slideNumber}
                 />
               ))}

@@ -1,6 +1,6 @@
 import type { Octokit } from '@octokit/rest';
 import type { PrChanges, PrChangeFile, PrFileContents } from '../lib/pr-changes';
-import { classificationKey, fileSource, generatedHeader, pathFileKinds, type FileKinds } from '../lib/file-kinds';
+import { classificationKey, fileSource, generatedHeader, minifiedText, pathFileKinds, type FileKinds } from '../lib/file-kinds';
 import { generatedAttribute, type AttributeFile } from '../lib/git-attributes';
 import { githubCacheFor } from '../lib/github-client';
 import { withGitHubPriority } from '../lib/github-scheduler';
@@ -47,7 +47,8 @@ export function createFileClassificationService(
     }
     return s;
   }
-  const storageKey = (s: PrChanges) => 'file-kinds:v1:' + classificationKey(s);
+  // v2: .gitattributes read from the base branch, and minified files (lib/noise-safety.ts).
+  const storageKey = (s: PrChanges) => 'file-kinds:v2:' + classificationKey(s);
   async function record(client: Octokit, snapshot: PrChanges) {
     const s = state(client),
       key = storageKey(snapshot);
@@ -134,9 +135,12 @@ export function createFileClassificationService(
       const version = githubCacheFor(client)?.version();
       const groups = new Map<string, { repo: string; ref: string; files: PrChangeFile[] }>();
       for (const file of snapshot.files) {
-        const source = fileSource(snapshot, file),
-          id = JSON.stringify([source.repo, source.ref]);
-        const group = groups.get(id) ?? { ...source, files: [] };
+        // Attributes come from the base branch, never the PR's head: a PR must not mark its own files generated to set
+        // them aside. A base that is not known falls back to the file's own side.
+        const fallback = fileSource(snapshot, file);
+        const source = snapshot.metadata.baseRepo && snapshot.comparisonBase ? { repo: snapshot.metadata.baseRepo, ref: snapshot.comparisonBase } : fallback;
+        const id = JSON.stringify([source.repo, source.ref]);
+        const group = groups.get(id) ?? { repo: source.repo, ref: source.ref, files: [] };
         group.files.push(file);
         groups.set(id, group);
       }
@@ -168,7 +172,15 @@ export function createFileClassificationService(
     },
     async observe(client: Octokit, snapshot: PrChanges, file: PrChangeFile, contents: PrFileContents) {
       const side = file.status === 'deleted' ? contents.before : contents.after;
-      if (side.kind !== 'text' || !generatedHeader(side.content)) return;
+      if (side.kind !== 'text') return;
+      // The base side must carry the signal too: a PR that adds `@generated` to its own file, or adds a file that
+      // says so, must not set it aside (lib/noise-safety.ts). A deleted file's side is its base.
+      const base = contents.before;
+      if (base.kind !== 'text') return;
+      const signal = (text: string) => (minifiedText(text, file.path) ? 'Minified file' : generatedHeader(text) ? 'Generated-code header' : undefined);
+      const reason = signal(side.content);
+      if (!reason || !signal(base.content)) return;
+      const minified = reason === 'Minified file';
       const version = githubCacheFor(client)?.version(),
         value = await record(client, snapshot);
       if (value.headers[file.path]) return;
@@ -176,7 +188,7 @@ export function createFileClassificationService(
       if (!value.declared[file.path])
         value.kinds[file.path] = {
           ...pathFileKinds(file.path),
-          generated: { value: true, reason: 'Generated-code header' },
+          generated: { value: true, reason: minified ? 'Minified file' : 'Generated-code header' },
         };
       save(client, snapshot, value, version);
     },

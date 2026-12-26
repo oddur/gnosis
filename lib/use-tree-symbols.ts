@@ -9,7 +9,8 @@ import { revisionFileUses } from './file-view-progress';
 import { onMoves, peekFileMoves } from './moved-symbols-store';
 import type { PrChangeFile, PrChanges, PrFileSide } from './pr-changes';
 import { imageMimeType } from './review-images';
-import { hidden, noiseFilterOn, noiseLabel, patchHunks, type NoiseFilter, type NoiseKind } from './semantic-noise';
+import { hidden, noiseFilterOn, noiseLabel, patchHunks, type NoiseFilter } from './semantic-noise';
+import type { QuietClass } from './noise-switches';
 import { TOP_LEVEL_ID, bodyOwner, changedSymbolLines, changedSymbols, isBody, trivialSymbols } from './symbol-outline';
 import { changedRowTexts, itemPrints } from './review-prints';
 import { itemCalls } from './review-peek';
@@ -178,7 +179,7 @@ function lookUp(source: TreeSymbolSource, settings: CodeIntelligenceSettings, fi
   const gapHunks: GapHunk[] = hunks.map((hunk) => ({ ...hunk, noEofOld: false, noEofNew: false }));
   // Lines the reader hides as noise (#396): a symbol whose every change is one reads as quiet.
   let quiet: Set<string> | undefined;
-  const hiddenBlocks = (blocks ?? []).filter((block) => hidden(block.kind, filter));
+  const hiddenBlocks = (blocks ?? []).filter((block) => hidden(block, filter));
   for (const block of hiddenBlocks) {
     quiet ??= new Set();
     for (let i = 0; i < block.oldCount; i++) quiet.add(`b${block.oldStart + i}`);
@@ -190,10 +191,10 @@ function lookUp(source: TreeSymbolSource, settings: CodeIntelligenceSettings, fi
   const nodes = symbolTree(all, shown, moves?.marks, (symbol) => {
     // What the quiet blocks inside the symbol are, on its side: "Formatting only", "Comments only".
     const { start, end } = symbol.definition;
-    const kinds: NoiseKind[] = [];
+    const kinds: QuietClass[] = [];
     for (const block of hiddenBlocks) {
       const [from, count] = symbol.side === 'after' ? [block.newStart, block.newCount] : [block.oldStart, block.oldCount];
-      if (from <= end && from + Math.max(count, 1) - 1 >= start) kinds.push(block.kind);
+      if (from <= end && from + Math.max(count, 1) - 1 >= start) kinds.push(block);
     }
     return noiseLabel(kinds);
   }, trivialSymbols(gapHunks, fileDefinitions, undefined, quietLines && ((side, line) => quietLines.has(`${side[0]}${line}`))));

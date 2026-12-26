@@ -1,3 +1,4 @@
+import { LOCKFILE_NAMES } from './noise-safety';
 import type { PrChangeFile, PrChanges } from './pr-changes';
 export interface FileKindEvidence {
   value: boolean;
@@ -35,24 +36,8 @@ export function fileSource(s: PrChanges, f: PrChangeFile) {
     path: f.path,
   };
 }
-const generatedNames = new Set([
-  'package-lock.json',
-  'npm-shrinkwrap.json',
-  'yarn.lock',
-  'pnpm-lock.yaml',
-  'bun.lock',
-  'bun.lockb',
-  'cargo.lock',
-  'go.sum',
-  'composer.lock',
-  'gemfile.lock',
-  'poetry.lock',
-  'uv.lock',
-  'pipfile.lock',
-  'pdm.lock',
-  'packages.lock.json',
-  'pubspec.lock',
-]);
+/** Known lockfiles: the list lives with the noise safety rules, which read lockfile changes (lib/noise-safety.ts). */
+const generatedNames = LOCKFILE_NAMES;
 /** Shared conservative path signals; callers choose their own filtering defaults. */
 export function pathFileKinds(path: string): FileKinds {
   const parts = path.split('/'),
@@ -104,6 +89,21 @@ export function generatedHeader(text: string): boolean {
           line
         )
     );
+}
+/** Files a bundler or minifier writes: the only ones the minified test reads. */
+const BUNDLE = /\.(?:js|mjs|cjs|css|map)$/i;
+/**
+ * Whether a file is minified: a bundle or source map (.js, .mjs, .cjs, .css, .map) whose first 64 kB average over 500
+ * characters a line, or whose lines are mostly over 1,000 characters. One long line (a data URI, a table) is not enough,
+ * and source in any other language is never minified by this test.
+ */
+export function minifiedText(text: string, path: string): boolean {
+  if (!BUNDLE.test(path)) return false;
+  const head = text.slice(0, 65_536);
+  const lines = head.split('\n').filter((line) => line.length > 0);
+  if (!lines.length || head.length < 2_000) return false;
+  const long = lines.filter((line) => line.length > 1_000).length;
+  return head.length / lines.length > 500 || long / lines.length >= 0.5;
 }
 /** The reason an override gives, so callers can tell the reader's choice from a detected signal. */
 export const OVERRIDE_REASON = 'Your override for this repository and path';

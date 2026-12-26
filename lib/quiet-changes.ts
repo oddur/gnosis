@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
-import { DEFAULT_DIFF_APPEARANCE, noiseFilterOf, toggledQuietChanges, type QuietToggles } from './review-diff';
-import { noiseFilterOn } from './semantic-noise';
+import { DEFAULT_DIFF_APPEARANCE, type QuietToggles } from './review-diff';
+import { toggleNoise } from './noise-session';
 import { publishDiffAppearance, currentDiffAppearance } from './use-diff-appearance';
 import { keepDiffLineInView } from './diff-layout';
 import { useKeyboardShortcuts } from './use-keyboard-shortcuts';
@@ -15,8 +15,6 @@ import { toast } from '../components/ui/toast';
  */
 export const QUIET_CHANGES_KEY = 'w';
 
-/** What `w` turned off, so the next `w` brings back the reader's own choice rather than the defaults. */
-let remembered: QuietToggles | undefined;
 
 /**
  * Keeps the reader's line where it is while quiet changes collapse or open above it: the file diff that holds the top
@@ -44,22 +42,27 @@ export function saveQuietChanges(next: QuietToggles) {
     .then((preferences) =>
       window.electronAPI.savePreferences({ ...preferences, diffAppearance: { ...DEFAULT_DIFF_APPEARANCE, ...preferences.diffAppearance, ...appearance, ...next } })
     )
-    .catch(() => toast.add({ title: 'Could not save quiet changes', description: 'Open diffs use them until you close Gnosis.' }));
+    .catch(() => toast.add({ title: 'Could not save what to hide', description: 'Open diffs use them until you close Gnosis.' }));
 }
 
 /** The diff view on screen in the active tab: views mark their root with `data-diff-layout`. */
 const diffOnScreen = () =>
   [...activeWorkspaceRoot().querySelectorAll<HTMLElement>('[data-diff-layout]')].some((element) => element.checkVisibility());
 
+/** The repository of the diff view on screen: Changes marks its root with `data-noise-repo`. */
+const repositoryOnScreen = () =>
+  [...activeWorkspaceRoot().querySelectorAll<HTMLElement>('[data-diff-layout][data-noise-repo]')].find((element) => element.checkVisibility())?.dataset
+    .noiseRepo;
+
 function toggle() {
-  const appearance = currentDiffAppearance();
-  const next = toggledQuietChanges(appearance, remembered);
-  const filter = noiseFilterOf(appearance);
-  if (noiseFilterOn(filter))
-    remembered = { hideWhitespace: filter.whitespace, hideFormatting: filter.formatting, hideComments: filter.comments, hideImports: filter.imports };
-  saveQuietChanges(next);
-  const on = noiseFilterOn(noiseFilterOf(next));
-  toast.add({ title: on ? 'Quiet changes hidden' : 'Quiet changes shown', description: `Press ${QUIET_CHANGES_KEY} to ${on ? 'show' : 'hide'} them.` });
+  const repo = repositoryOnScreen();
+  const result = toggleNoise(currentDiffAppearance(), repo);
+  saveQuietChanges(result.own);
+  const words = `Press ${QUIET_CHANGES_KEY} to ${result.on ? 'show' : 'hide'} them.`;
+  toast.add({
+    title: result.on ? 'Noise hidden' : 'Every change shown',
+    description: repo && result.session !== undefined ? `${words} This also covers the switches ${repo} sets, until you quit Gnosis.` : words,
+  });
 }
 
 /** `w` wherever a diff is on screen, and the same in the command palette. */
@@ -84,10 +87,10 @@ export function useQuietChangesShortcut() {
               {
                 id: 'quiet-changes:toggle',
                 icon: workspaceSections.changes.icon,
-                label: 'Show or hide quiet changes',
+                label: 'Show or hide noise',
                 hint: QUIET_CHANGES_KEY,
                 group: 'Diff',
-                keywords: 'whitespace formatting comments imports noise quiet hide filter',
+                keywords: 'whitespace spaces line breaks quotes trailing commas semicolons formatting comments imports moved generated lockfiles noise quiet hide filter',
                 perform: toggle,
               },
             ]

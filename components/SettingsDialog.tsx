@@ -17,6 +17,10 @@ import { DEFAULT_CODE_INTELLIGENCE, codeIntelligenceSettings, type CodeIntellige
 import { CodeIntelligenceSettings } from './CodeIntelligenceSettings';
 import { Button } from './ui/button';
 import { Toggle, SettingRow } from './SettingsControls';
+import { NoiseSwitchesOptions } from './QuietChanges';
+import { DEFAULT_DIFF_APPEARANCE, noiseFilterOf, type DiffAppearance } from '../lib/review-diff';
+import { savedSwitches } from '../lib/noise-switches';
+import { publishDiffAppearance } from '../lib/use-diff-appearance';
 import { ResearchSettings, SinglePassWebSetting } from './ResearchSettings';
 import { researchMode, type ResearchMode } from '../lib/research-pipeline';
 import { DiagnosticsSettings } from './DiagnosticsSettings';
@@ -241,6 +245,7 @@ export function SettingsDialog({
   const [effort, setEffort] = useState<Effort>('high');
   const [smartImports, setSmartImports] = useState(true);
   const [treeSymbols, setTreeSymbols] = useState(true);
+  const [diffAppearance, setDiffAppearance] = useState<DiffAppearance>(DEFAULT_DIFF_APPEARANCE);
   const [autoViewSymbols, setAutoViewSymbols] = useState(false);
   const [peekOnHover, setPeekOnHover] = useState(true);
   const [prInactivityDays, setPrInactivityDays] = useState(DEFAULT_PR_INACTIVITY_DAYS);
@@ -341,6 +346,7 @@ export function SettingsDialog({
     setEffort(normalizeEffort(prefs.provider, prefs.model, prefs.effort, prefs.thinking));
     setSmartImports(prefs.smartImports);
     setTreeSymbols(prefs.treeSymbols !== false);
+    setDiffAppearance({ ...DEFAULT_DIFF_APPEARANCE, ...prefs.diffAppearance });
     setAutoViewSymbols(prefs.autoViewSymbols === true);
     setPeekOnHover(prefs.peekOnHover !== false);
     setAutoBriefings(prefs.autoBriefings !== false);
@@ -1000,6 +1006,23 @@ export function SettingsDialog({
                     setModel(selection.model);
                     setEffort(selection.effort);
                     saveField(selection);
+                  }}
+                />
+              </div>
+              <div className="flex flex-col gap-2 py-1" data-settings-noise="">
+                <span className="text-sm font-medium text-foreground">Hide noise in diffs</span>
+                <p className="settings-description">
+                  What Changes and explanations hide or set aside. Diff appearance has the same switches, with how many
+                  lines each one hides in the PR you are reading. A repository can set its own in Repositories.
+                </p>
+                <NoiseSwitchesOptions
+                  heading="Switches"
+                  filter={noiseFilterOf(diffAppearance)}
+                  onChange={(next) => {
+                    const value = { ...diffAppearance, hide: savedSwitches(next) };
+                    setDiffAppearance(value);
+                    publishDiffAppearance(value);
+                    saveField({ diffAppearance: value });
                   }}
                 />
               </div>

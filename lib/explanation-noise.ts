@@ -1,5 +1,5 @@
 import { toolReadComment } from './tool-read-comments';
-import { blockKey, changeBlocks, NOISE_MAX_CHARACTERS, patchHunks, type NoiseBlock, type NoiseKind } from './semantic-noise';
+import { blockKey, changeBlocks, HIDDEN_CHARACTERS_REASON, NOISE_MAX_CHARACTERS, patchHunks, type NoiseBlock, type NoiseKind } from './semantic-noise';
 import { syntaxLanguage, type SyntaxLanguage } from './syntax-scope';
 import { importBindings, type ImportNode } from './import-nodes';
 import {
@@ -280,7 +280,10 @@ export function importBlocks(
   const quiet = new Set(
     patch.filter((hunk) => importOnlyHunk(path, numbered(hunk), imports, before)).flatMap((hunk) => changeBlocks([hunk]).map(blockKey))
   );
-  return blocks.map((block) => (block.kind === 'code' && quiet.has(blockKey(block)) ? { ...block, kind: 'imports' } : block));
+  // A block the safety rules keep open (hidden characters) never becomes an import.
+  return blocks.map((block) =>
+    block.kind === 'code' && block.reason !== HIDDEN_CHARACTERS_REASON && quiet.has(blockKey(block)) ? { ...block, kind: 'imports', switches: ['imports'] } : block
+  );
 }
 
 /**
