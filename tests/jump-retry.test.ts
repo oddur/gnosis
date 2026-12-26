@@ -44,6 +44,23 @@ void test('a line pushed out of view again by late rows above it is scrolled to 
   );
 });
 
+void test('a line does not land while a diff above it in the view still has to draw, and is followed when that pushes it out', () => {
+  // The review panel's jump fell short at the stream's end: the files above the line were placeholders. They drew a
+  // few hundred milliseconds after the line held still, and pushed it 1,800px below the view after the jump landed.
+  assert.deepEqual(
+    run([
+      { top: 300, inView: true, drawingAbove: true },
+      { top: 300, inView: true, drawingAbove: true },
+      { top: 300, inView: true, drawingAbove: true },
+      { top: 2134, inView: false },
+      { top: 300, inView: true },
+      { top: 300, inView: true },
+    ]),
+    ['hold', 'hold', 'hold', 'scroll', 'hold', 'landed']
+  );
+  assert.equal(lookForLine({ top: 300, still: 5 }, { top: 300, inView: true, drawingAbove: true }, JUMP_CEILING_MS).action, 'over');
+});
+
 void test('it gives up only at the ceiling, and lands if the line holds still right then', () => {
   assert.equal(lookForLine({ still: 0 }, undefined, JUMP_CEILING_MS - 1).action, 'wait');
   assert.equal(lookForLine({ still: 0 }, undefined, JUMP_CEILING_MS).action, 'over');

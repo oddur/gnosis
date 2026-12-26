@@ -80,13 +80,17 @@ export interface LineLook {
   top?: number;
   still: number;
 }
-/** The jump's line on this frame: its top, and whether it is in view. Undefined while it is not rendered. */
-export type LineRead = { top: number; inView: boolean } | undefined;
+/**
+ * The jump's line on this frame: its top, and whether it is in view. Undefined while it is not rendered. `drawingAbove`:
+ * a diff between the view's top and the line has not drawn yet, so it will push the line down when it does.
+ */
+export type LineRead = { top: number; inView: boolean; drawingAbove?: boolean } | undefined;
 /**
  * - `wait`: the line is not rendered yet; look again when the diff renders more.
  * - `scroll`: the line is rendered but out of view; scroll to it, then look again next frame.
- * - `hold`: in view, but it moved since the last frame (late rows above it); look again next frame.
- * - `landed`: in view at the same place two frames running.
+ * - `hold`: in view, but it moved since the last frame (late rows above it), or a diff above it has still to draw; look
+ *   again next frame.
+ * - `landed`: in view at the same place two frames running, with nothing above it still to draw.
  * - `over`: JUMP_CEILING_MS passed first.
  */
 export type LineAction = 'wait' | 'scroll' | 'hold' | 'landed' | 'over';
@@ -96,7 +100,7 @@ export function lookForLine(look: LineLook, read: LineRead, elapsed: number): { 
   if (read?.inView) {
     const same = look.top !== undefined && Math.abs(read.top - look.top) < 1;
     const still = same ? look.still + 1 : 1;
-    if (still >= 2) return { action: 'landed', look: { top: read.top, still } };
+    if (still >= 2 && !read.drawingAbove) return { action: 'landed', look: { top: read.top, still } };
     if (jumpOutOfTime(elapsed)) return { action: 'over', look: { top: read.top, still } };
     return { action: 'hold', look: { top: read.top, still } };
   }

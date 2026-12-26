@@ -3,7 +3,7 @@ import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef,
 import type { PrChangeFile } from '../lib/pr-changes';
 import { noteLayout, registerSettled, useVirtualizerSettled } from '../lib/test-settled';
 import { registerDiffHeights } from '../lib/diff-heights';
-import { captureDiffLineAnchor, diffLineAnchorTop, diffLineHost, diffLineOffsetInRow, followScrollAnchor, keepsPlaceOnRowResize, readerLineCorrection, rowStillDrawing } from '../lib/diff-layout';
+import { captureDiffLineAnchor, diffLineAnchorTop, diffLineHost, diffLineOffsetInRow, followScrollAnchor, readerLineCorrection } from '../lib/diff-layout';
 import { streamHolds } from '../lib/jump-retry';
 import { findStore, type ActiveFindQuery } from '../lib/find-controller';
 import { findFold, findMatches, streamFindNotes, streamFindPlan, type FindQuery, type FindStreamPlan } from '../lib/find-in-page';
@@ -130,9 +130,6 @@ export function CommitDiffStream({
     setFindPlan({ query: find, plan: streamFindPlan(files, find, start, new Set(rows.map((row) => row.index)), undefined, open) });
   }, [find, files, shown]);
   const keyAt = useCallback((i: number) => current.current.files[i].key, [only]);
-  // The row across the view's top edge when the stream last scrolled, if it showed no line of its diff there and its
-  // diff was still drawing (keepsPlaceOnRowResize).
-  const drawingAtTop = useRef<string>(undefined);
   const virtual = useVirtualizer({
     count: files.length,
     paddingStart: headerHeight,
@@ -153,11 +150,6 @@ export function CommitDiffStream({
         ]),
       ].sort((a, b) => a - b),
   });
-  virtual.shouldAdjustScrollPositionOnItemSizeChange ??= (item, _delta, instance) =>
-    keepsPlaceOnRowResize(
-      { start: item.start, end: item.end, measured: instance.itemSizeCache.has(item.key) },
-      { top: instance.scrollOffset ?? 0, backward: instance.scrollDirection === 'backward', drawingAtTop: drawingAtTop.current === item.key }
-    );
   useVirtualizerSettled('diff-stream', virtual);
   const latestVirtual = useRef(virtual);
   latestVirtual.current = virtual;
@@ -297,7 +289,6 @@ export function CommitDiffStream({
     const rowOf = (key: string) => el.querySelector<HTMLElement>(`.commit-stream-row[data-file="${CSS.escape(key)}"]`);
     const note = () => {
       reader = undefined;
-      drawingAtTop.current = undefined;
       if (!el.clientHeight) return;
       const top = el.getBoundingClientRect().top;
       const row = [...el.querySelectorAll<HTMLElement>('.commit-stream-row:not([hidden])')].find((row) => {
@@ -310,7 +301,6 @@ export function CommitDiffStream({
       const host = diffLineHost(row, anchor);
       const offset = diffLineOffsetInRow(row, host, anchor.line);
       if (host && anchor.line !== undefined && offset !== undefined) reader = { key, host, line: anchor.line, offset };
-      else if (anchor.line === undefined && rowStillDrawing(row)) drawingAtTop.current = key;
     };
     const observed = new Set<Element>();
     const observer = new ResizeObserver(() => {
@@ -349,10 +339,8 @@ export function CommitDiffStream({
       if (corrected !== undefined && Math.abs(el.scrollTop - corrected) <= 1) return;
       corrected = undefined;
       // The reader's scrolling is noted where it ends; the app's scrolls (jumps, aims) at once.
-      if (readerScrolling) {
-        reader = undefined;
-        drawingAtTop.current = undefined;
-      } else note();
+      if (readerScrolling) reader = undefined;
+      else note();
     };
     const ended = () => {
       readerScrolling = false;

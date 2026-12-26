@@ -157,6 +157,21 @@ function drawing(element: Element) {
 }
 
 /**
+ * Whether a diff part in the view above viewport y, or across the view's top edge, has not drawn yet (a slice, or a
+ * diff host Pierre has not filled). It shows a placeholder height until it draws; then it takes its real height and
+ * pushes whatever is below it down, which the virtualizer makes up for only above the view.
+ */
+export function diffsDrawingAbove(scroller: Element, y: number): boolean {
+  const top = scroller.getBoundingClientRect().top;
+  for (const part of scroller.querySelectorAll('.changes-slice, diffs-container')) {
+    if (!part.getClientRects().length || !drawing(part)) continue;
+    const rect = part.getBoundingClientRect();
+    if (rect.bottom > top && rect.top < y) return true;
+  }
+  return false;
+}
+
+/**
  * What the browser last said of each content-visibility: auto part: whether its contents are skipped. A listener on
  * each registered scroller hears it (the event does not bubble, so the listener captures it).
  */

@@ -52,6 +52,7 @@ import { codeIntelligenceSettings } from '../lib/code-intelligence';
 import { diffThemeName } from '../lib/diff-worker-pool';
 import { applyCodePalette } from '../lib/diff-code-palette';
 import { keepInPlace } from '../lib/diff-layout';
+import { diffsDrawingAbove } from '../lib/diff-heights';
 import type { Preferences } from '../lib/types';
 import type { usePrDiscussions } from '../lib/use-pr-discussions';
 import type { ReviewImageSide } from '../lib/review-images';
@@ -904,7 +905,9 @@ export function PrFileInspection({
         const scroller = found.host.closest<HTMLElement>(DIFF_SCROLLER) ?? sectionRef.current?.closest<HTMLElement>(DIFF_SCROLLER);
         const box = found.line.getBoundingClientRect();
         const view = scroller?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
-        read = { top: box.top, inView: lineInView(box, view) };
+        // A file above the line still drawing in the view would push it out once the jump had landed (a jump from the
+        // review panel that fell short at the stream's end, with the files above it still placeholders).
+        read = { top: box.top, inView: lineInView(box, view), drawingAbove: !!scroller && diffsDrawingAbove(scroller, box.top) };
       }
       const next = lookForLine(look, read, performance.now() - asked);
       look = next.look;

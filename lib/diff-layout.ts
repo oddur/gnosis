@@ -167,39 +167,6 @@ export function diffsDrawingNear(scroller: HTMLElement) {
   return false;
 }
 
-/**
- * Whether a file row's diff has a part still to draw: a slice not drawn yet (or skipped by content-visibility), or a
- * diff host Pierre has not filled. It shows a placeholder height until then (lib/diff-heights.ts).
- */
-export function rowStillDrawing(row: Element) {
-  if (row.querySelector('.changes-slice:not([data-drawn])')) return true;
-  for (const host of row.querySelectorAll('diffs-container')) if (!host.shadowRoot?.querySelector('[data-line]')) return true;
-  return false;
-}
-
-/**
- * Whether the Changes stream scrolls by as much as a file row changed size, so what the reader sees stays put (the
- * virtualizer's `shouldAdjustScrollPositionOnItemSizeChange`). `top` is the stream's scroll offset; a row's `start` and
- * `end` are where it was before the change.
- *
- * A row in or below the view: no, what changed is below the top. A row's first size corrects its estimate, and a row
- * wholly above the view moves everything in it: yes, as the virtualizer itself does (not while scrolling back up). A row
- * across the top edge is the virtualizer's blind spot: it assumes the row grew below the top. When the reader sees a
- * line of its diff there, the stream's reader-line correction keeps that line in place. When they see none and its diff
- * is still drawing (`drawingAtTop`, noted when the stream last scrolled), the diff fills in under what shows of the row
- * and pushes everything after it down: a jump that fell short at the stream's end, with the previous file's placeholder
- * at the top, lost its line 1,800px below the view that way.
- */
-export function keepsPlaceOnRowResize(
-  row: { start: number; end: number; measured: boolean },
-  { top, backward, drawingAtTop }: { top: number; backward: boolean; drawingAtTop: boolean }
-): boolean {
-  if (row.start >= top) return false;
-  if (!row.measured) return true;
-  if (row.end <= top) return !backward;
-  return drawingAtTop;
-}
-
 /** Keep `scroller` at the position `resolve` returns while diffs re-render and virtualized rows re-measure.
  * The reader's next wheel, pointer or key press hands scrolling back to them. Returns a function that stops; its
  * `active()` says whether it still follows.
