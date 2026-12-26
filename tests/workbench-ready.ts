@@ -105,6 +105,37 @@ export function diffLayoutHistoryExpression(keys: readonly string[] = DIFF_LAYOU
     return {keys,scrollers,log,visibility:document.visibilityState,focused:document.hasFocus()}})()`;
 }
 
+/**
+ * Diagnostics for a timeout dump: logs each scroll call on a diff scroller (scrollTop, scrollTo, scrollBy, any
+ * scrollIntoView) and each focus change, with the calling frames, into `window.__callLog`. Read it back with
+ * `callLogExpression`. Install it right before the action under test; a reload drops it.
+ */
+export const installCallLogExpression = `(()=>{if(window.__callLog)return;const log=window.__callLog=[];
+  const stack=()=>new Error().stack.split('\\n').slice(3,9).map(s=>s.trim().replace(/^at /,'').replace(/https?:\\/\\/[^/]+/g,'').replace(/\\?[^:)]*/g,'')).join(' < ');
+  const name=e=>e?(e.localName+(e.className&&typeof e.className==='string'?'.'+e.className.split(' ').slice(0,2).join('.'):'')+(e.dataset?.lineNumber?'#L'+e.dataset.lineNumber:'')):String(e);
+  const push=n=>{log.push({t:Math.round(performance.now()),...n});if(log.length>150)log.shift()};
+  const scrollers='.commit-diff-stream, .explanation-document, [data-diff-scroller]';
+  const d=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
+  Object.defineProperty(Element.prototype,'scrollTop',{configurable:true,get(){return d.get.call(this)},set(v){if(this.matches(scrollers))push({kind:'scrollTop=',el:name(this),from:Math.round(d.get.call(this)),to:Math.round(v),stack:stack()});d.set.call(this,v)}});
+  for(const m of ['scrollTo','scrollBy']){const o=Element.prototype[m];Element.prototype[m]=function(...a){if(this.matches(scrollers))push({kind:m,el:name(this),from:Math.round(d.get.call(this)),to:typeof a[0]==='object'?a[0]?.top:a[1],stack:stack()});return o.apply(this,a)}}
+  const siv=Element.prototype.scrollIntoView;Element.prototype.scrollIntoView=function(...a){push({kind:'scrollIntoView',el:name(this),arg:JSON.stringify(a[0]??null),stack:stack()});return siv.apply(this,a)};
+  document.addEventListener('focusin',e=>push({kind:'focus',el:name(e.composedPath()[0]),stack:stack()}),true);
+  document.addEventListener('scroll',e=>{const el=e.target;if(el instanceof Element&&el.matches(scrollers))push({kind:'scrolled',el:name(el),top:Math.round(el.scrollTop)})},{capture:true,passive:true});
+  window.addEventListener('blur',()=>push({kind:'window-blur'}));window.addEventListener('focus',()=>push({kind:'window-focus'}));
+  document.addEventListener('visibilitychange',()=>push({kind:'visibility',state:document.visibilityState}));
+  // Each file row's size in the Changes stream and where the virtualizer puts it. Reads no layout, so it cannot force
+  // one in the middle of the virtualizer's own resize handling.
+  const rows=new ResizeObserver(entries=>{for(const entry of entries){const row=entry.target;
+    push({kind:'row',file:row.dataset.file?.split(':').pop(),at:row.style.transform||row.style.top,h:Math.round(entry.contentRect.height)})}});
+  const seen=new WeakSet();const watch=()=>{for(const row of document.querySelectorAll('.commit-stream-row'))if(!seen.has(row)){seen.add(row);rows.observe(row)}};
+  watch();new MutationObserver(watch).observe(document.body,{childList:true,subtree:true});
+})()`;
+
+/** The call log `installCallLogExpression` keeps, compacted: runs of plain 'scrolled' entries keep their last. */
+export const callLogExpression = `(()=>{const log=window.__callLog;if(!log)return 'no call log';const now=performance.now();
+  return {platform:navigator.platform,visibility:document.visibilityState,focused:document.hasFocus(),
+    log:log.filter((n,i)=>n.kind!=='scrolled'||log[i+1]?.kind!=='scrolled').map(n=>({ago:Math.round(now-n.t),...n,t:undefined}))}})()`;
+
 const loadTimeoutMs = 60_000;
 
 /** loadURL did not settle or could not connect, or the fixture never rendered after it did. */

@@ -1,6 +1,6 @@
 import { clickControl, controls } from './workbench-controls';
 import { DEFAULT_TEXT_SHARE } from '../lib/explanation-split';
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
+import { callLogExpression, installCallLogExpression, loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -14,7 +14,7 @@ void app.whenReady().then(async () => {
   });
   win.webContents.on('console-message', (_e, _l, m) => console.log('renderer:', m));
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
+  const wait = async (expression: string, dump?: string) => {
     for (let i = 0; i < 200; i++) {
       if (await js(expression)) return;
       // timing-ok: poll
@@ -27,7 +27,7 @@ void app.whenReady().then(async () => {
       changedFileCount:member?.changedFileCount,starts:window.starts,loads:window.loads,
       previews:window.deepAll?.('[data-check-preview]').map(row=>[row.dataset.filePath,row.dataset.lineNumber]),
       linkedChecks:[...document.querySelectorAll('.linked-check:hover,.linked-check:focus-within')].map(e=>e.innerText),
-      text:document.body.innerText.slice(0,3000)}})()`).catch((error: unknown) => String(error));
+      text:document.body.innerText.slice(0,3000)${dump ? `,extra:${dump}` : ''}}})()`).catch((error: unknown) => String(error));
     throw Error(`Timed out: ${expression}\n${JSON.stringify(state, null, 2)}`);
   };
   const click = async (label: string) => {
@@ -954,6 +954,7 @@ void app.whenReady().then(async () => {
     })()`);
     const citationBottom = await js<number>(`${source}.getBoundingClientRect().bottom-document.querySelector('.explanation-document').getBoundingClientRect().top`);
     const toolbarTop = await js<number>("document.querySelector('.explanation-reading-toolbar').getBoundingClientRect().top");
+    await js(installCallLogExpression);
     await js(`${source}.click()`);
     await wait("!!document.querySelector('.reader-return') && window.deepAll('[data-line]').some(row=>row.dataset.lineNumber==='6'&&row.matches(':focus'))");
     assert.equal(await js("document.querySelector('.explanation-reading-toolbar').getBoundingClientRect().top"), toolbarTop,
@@ -977,9 +978,29 @@ void app.whenReady().then(async () => {
     await capture('reader-chat');
     assert.equal(await js(lineInView), true, 'Chat leaves the linked line in view after reflow');
     await click('Back to explanation');
-    await wait(`document.activeElement===${source} && !document.querySelector('.reader-return')`);
+    await wait(`document.activeElement===${source} && !document.querySelector('.reader-return')`, `{
+      active:document.activeElement?.outerHTML.slice(0,160),readerReturn:!!document.querySelector('.reader-return'),
+      chat:!!document.querySelector('.chat-sheet textarea'),section:document.querySelector('[aria-label="Explanation section"]')?.value,
+      source:(()=>{const e=${source};return e&&{connected:e.isConnected,visible:e.checkVisibility(),top:Math.round(e.getBoundingClientRect().top)}})(),
+      doc:(()=>{const d=document.querySelector('.explanation-document');return d&&{top:Math.round(d.scrollTop),height:d.scrollHeight,client:d.clientHeight}})(),
+      calls:${callLogExpression}}`);
     await waitSettled(win.webContents, 'explanation-navigation');
     await wait(`(()=>{const r=${source}.getBoundingClientRect(),c=document.querySelector('.explanation-document').getBoundingClientRect();return r.top>=c.top-1&&r.bottom<=c.bottom+1})()`);
+    await click('Close chat');
+    await wait("!document.querySelector('.chat-sheet textarea')");
+    // Asked from the command palette: the palette hands focus back to the page as it closes, after the chat opened.
+    // That is not the reader moving focus on, so the composer still takes it.
+    const key = (keyCode: string, modifiers: Electron.KeyboardInputEvent['modifiers'] = []) => {
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+    };
+    key('k', ['meta']);
+    await wait("!!document.querySelector('.global-command-dialog input[role=combobox]') && document.activeElement?.matches('.global-command-dialog input')");
+    await js(`(()=>{const e=document.querySelector('.global-command-dialog input[role=combobox]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'Ask about this topic');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await wait("document.querySelector('.global-command-results [cmdk-item][aria-selected=true]')?.textContent.includes('Ask about this topic')");
+    key('Return');
+    await wait("!document.querySelector('.global-command-dialog') && document.activeElement?.matches('.chat-sheet textarea')", `{
+      active:document.activeElement?.outerHTML.slice(0,160),calls:${callLogExpression}}`);
     await click('Close chat');
     await wait("!document.querySelector('.chat-sheet textarea')");
     await waitSettled(win.webContents, 'explanation-scroll');

@@ -1,5 +1,5 @@
 import { clickControl } from './workbench-controls';
-import { captureStill, loadWorkbenchPage, waitDiffLayout, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
+import { callLogExpression, captureStill, diffLayoutHistoryExpression, installCallLogExpression, loadWorkbenchPage, waitDiffLayout, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -121,8 +121,12 @@ void app.whenReady().then(async () => {
         dump: `[...document.querySelectorAll('.changes-pending-comment[data-review-selected=true] .changes-brief-link')].map(link => {
           const rect = link.getBoundingClientRect();
           return { rect: rect.toJSON(), visible: link.checkVisibility(), viewport: [innerWidth, innerHeight],
-            hit: document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.outerHTML.slice(0, 200) };
-        })`,
+            hit: document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.outerHTML.slice(0, 200),
+            stream: (() => { const s = link.closest('.commit-diff-stream'); return s && { top: s.scrollTop, height: s.scrollHeight, client: s.clientHeight, box: s.getBoundingClientRect().toJSON() }; })(),
+            file: link.closest('[data-file-key], section')?.getBoundingClientRect().top,
+            rows: (() => { const deep = (r) => [...r.querySelectorAll('[data-line]'), ...[...r.querySelectorAll('*')].filter(e => e.shadowRoot).flatMap(e => deep(e.shadowRoot))];
+              return deep(document).filter(r => r.dataset.line === '35' || r.dataset.lineNumber === '35').map(r => [r.dataset.lineType, Math.round(r.getBoundingClientRect().top), r.getRootNode().host?.closest('.commit-stream-row')?.dataset.file]); })() };
+        }).concat([{ history: ${diffLayoutHistoryExpression()}, calls: ${callLogExpression} }])`,
       });
     };
     // The app theme and the diff theme can be different. Read the rendered
@@ -136,6 +140,7 @@ void app.whenReady().then(async () => {
       assert.ok(contrastRatio(...colors) >= 4.5, 'The highlighted inline draft remains readable against its selection');
     };
     const draftLink = ".review-submit-line[data-review-draft=shared-review-draft]";
+    await js(installCallLogExpression);
     await js(`document.querySelector('${draftLink}').click()`);
     await waitForDraftInCode();
     await wait("document.querySelector('.pr-review-split')?.dataset.review==='docked'");

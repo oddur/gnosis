@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { JUMP_CEILING_MS, STREAM_HOLD_MS, firstShownLine, jumpOutOfTime, jumpPhase, lineInView, lookForLine, streamHolds, waitsForReveal, type LineLook, type LineRead } from '../lib/jump-retry';
+import { JUMP_CEILING_MS, SETTLE_HOLD_MS, STREAM_HOLD_MS, firstShownLine, jumpOutOfTime, jumpPhase, lineInView, lookForLine, streamHolds, waitsForReveal, type LineLook, type LineRead } from '../lib/jump-retry';
 
 /** A jump to a line retries until the line is rendered and still in view (#447): a slow render never ends it early. */
 
@@ -42,6 +42,37 @@ void test('a line pushed out of view again by late rows above it is scrolled to 
     ]),
     ['hold', 'scroll', 'hold', 'landed']
   );
+});
+
+void test('a line does not land while the layout above it in the view is still to change, and is followed when that pushes it out', () => {
+  // The review panel's jump fell short at the stream's end: the files above the line were placeholders. They drew a
+  // few hundred milliseconds after the line held still, and the stream placed the rows after them frames later, which
+  // pushed the line 1,800px below the view after the jump had landed.
+  assert.deepEqual(
+    run([
+      { top: 300, inView: true, settlingAbove: true },
+      { top: 300, inView: true, settlingAbove: true },
+      { top: 300, inView: true, settlingAbove: true },
+      { top: 2134, inView: false },
+      { top: 300, inView: true },
+      { top: 300, inView: true },
+    ]),
+    ['hold', 'hold', 'hold', 'scroll', 'hold', 'landed']
+  );
+});
+
+void test('a line held for the layout above it lands after SETTLE_HOLD_MS even if that layout never comes to rest', () => {
+  const settling = { top: 300, inView: true, settlingAbove: true };
+  const frames = Math.ceil(SETTLE_HOLD_MS / 16) + 3;
+  const actions = run(Array<LineRead>(frames).fill(settling));
+  const landed = actions.indexOf('landed');
+  // It would have landed on the second frame (16 ms): it holds from there for SETTLE_HOLD_MS, far short of the ceiling.
+  assert.ok(actions.slice(0, landed).every((action) => action === 'hold'));
+  assert.equal(landed, Math.ceil(SETTLE_HOLD_MS / 16) + 1);
+  assert.ok(SETTLE_HOLD_MS < JUMP_CEILING_MS / 5);
+  // The bound counts from the first held frame, across a push out of view and the scroll back.
+  const pushed = run([settling, settling, { top: 2000, inView: false }, ...Array<LineRead>(frames).fill(settling)]);
+  assert.equal(pushed.indexOf('landed'), Math.ceil(SETTLE_HOLD_MS / 16) + 1);
 });
 
 void test('it gives up only at the ceiling, and lands if the line holds still right then', () => {

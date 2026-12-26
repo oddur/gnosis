@@ -156,6 +156,60 @@ function drawing(element: Element) {
   return false;
 }
 
+/** A part or row as `layoutPendingAbove` reads it: viewport pixels. */
+export interface PendingPart {
+  top: number;
+  bottom: number;
+  /** Not drawn yet (a slice, or a diff host Pierre has not filled): it shows a placeholder height. */
+  drawing: boolean;
+  /** Its Changes stream row, if it is in one. */
+  row?: { top: number; bottom: number };
+}
+export interface PendingRow {
+  index: number;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Whether the layout above viewport `y`, from the view's `top` down, is still to change, so what is at `y` will move:
+ * - a diff part not drawn yet in the view above `y`, or above the view in a row that crosses the top edge: when it
+ *   draws, the virtualizer makes up for its growth only in rows wholly above the view;
+ * - a Changes row whose height the stream has not placed the next row for yet: rows are absolutely placed one after
+ *   another, and the virtualizer places the next one only once the resize is delivered and React has rendered, which
+ *   can be frames after the diff drew. A row and the next one apart or overlapping wait to be placed again.
+ */
+export function layoutPendingAbove(top: number, y: number, parts: Iterable<PendingPart>, rows: PendingRow[]): boolean {
+  const above = (box: { top: number; bottom: number }) => box.bottom > top && box.top < y;
+  for (const part of parts) if (part.drawing && part.top < y && (above(part) || (!!part.row && above(part.row)))) return true;
+  const sorted = [...rows].sort((a, b) => a.index - b.index);
+  for (let i = 0; i + 1 < sorted.length; i++)
+    if (sorted[i + 1].index === sorted[i].index + 1 && above(sorted[i]) && Math.abs(sorted[i].bottom - sorted[i + 1].top) >= 1) return true;
+  return false;
+}
+
+/**
+ * `layoutPendingAbove` for `scroller`, read from its parts as the diff-heights check reads them (PARTS: rendered, with a
+ * box, not in a nested scroller). PrFileInspection's line jump holds while this is true, for STREAM_HOLD_MS at most.
+ */
+export function diffLayoutPendingAbove(scroller: Element, y: number): boolean {
+  const parts: PendingPart[] = [];
+  const rows: PendingRow[] = [];
+  for (const element of scroller.querySelectorAll<HTMLElement>(PARTS)) {
+    if (element.parentElement?.closest(SCROLLERS) !== scroller) continue;
+    const rect = element.getBoundingClientRect();
+    if ((rect.width === 0 && rect.height === 0) || !element.checkVisibility({ contentVisibilityAuto: true })) continue;
+    if (element.matches('.commit-stream-row')) {
+      if (element.dataset.index !== undefined && !element.hidden) rows.push({ index: Number(element.dataset.index), top: rect.top, bottom: rect.bottom });
+      continue;
+    }
+    if (!drawing(element)) continue;
+    const row = element.closest('.commit-stream-row')?.getBoundingClientRect();
+    parts.push({ top: rect.top, bottom: rect.bottom, drawing: true, row: row && { top: row.top, bottom: row.bottom } });
+  }
+  return layoutPendingAbove(scroller.getBoundingClientRect().top, y, parts, rows);
+}
+
 /**
  * What the browser last said of each content-visibility: auto part: whether its contents are skipped. A listener on
  * each registered scroller hears it (the event does not bubble, so the listener captures it).

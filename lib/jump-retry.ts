@@ -79,29 +79,45 @@ export const readerScrolls = (event: Event) =>
 export interface LineLook {
   top?: number;
   still: number;
+  /** When (ms into the jump) it first held still in view with the layout above it still to change. */
+  settleFrom?: number;
 }
-/** The jump's line on this frame: its top, and whether it is in view. Undefined while it is not rendered. */
-export type LineRead = { top: number; inView: boolean } | undefined;
+/**
+ * The jump's line on this frame: its top, and whether it is in view. Undefined while it is not rendered. `settlingAbove`:
+ * the layout between the view's top and the line is still to change (a diff not drawn yet, a row not placed again yet),
+ * so the line will move down when it does (lib/diff-heights.ts `diffLayoutPendingAbove`).
+ */
+export type LineRead = { top: number; inView: boolean; settlingAbove?: boolean } | undefined;
 /**
  * - `wait`: the line is not rendered yet; look again when the diff renders more.
  * - `scroll`: the line is rendered but out of view; scroll to it, then look again next frame.
- * - `hold`: in view, but it moved since the last frame (late rows above it); look again next frame.
- * - `landed`: in view at the same place two frames running.
+ * - `hold`: in view, but it moved since the last frame (late rows above it), or the layout above it is still to change;
+ *   look again next frame.
+ * - `landed`: in view at the same place two frames running, with the layout above it at rest, or after holding for it
+ *   SETTLE_HOLD_MS.
  * - `over`: JUMP_CEILING_MS passed first.
  */
 export type LineAction = 'wait' | 'scroll' | 'hold' | 'landed' | 'over';
 
 /** One look of a jump for its line (PrFileInspection's source jump): what to do next, and what to remember. */
 export function lookForLine(look: LineLook, read: LineRead, elapsed: number): { action: LineAction; look: LineLook } {
+  const { settleFrom } = look;
   if (read?.inView) {
     const same = look.top !== undefined && Math.abs(read.top - look.top) < 1;
     const still = same ? look.still + 1 : 1;
-    if (still >= 2) return { action: 'landed', look: { top: read.top, still } };
-    if (jumpOutOfTime(elapsed)) return { action: 'over', look: { top: read.top, still } };
-    return { action: 'hold', look: { top: read.top, still } };
+    if (still >= 2) {
+      // Held for the layout above it for SETTLE_HOLD_MS at most, counted from the first frame it would have landed: a
+      // diff that never draws must not keep the jump going, or have it pull the view back much later.
+      const from = read.settlingAbove ? (settleFrom ?? elapsed) : settleFrom;
+      if (!read.settlingAbove || elapsed - (from ?? elapsed) >= SETTLE_HOLD_MS) return { action: 'landed', look: { top: read.top, still, settleFrom: from } };
+      if (jumpOutOfTime(elapsed)) return { action: 'over', look: { top: read.top, still, settleFrom: from } };
+      return { action: 'hold', look: { top: read.top, still, settleFrom: from } };
+    }
+    if (jumpOutOfTime(elapsed)) return { action: 'over', look: { top: read.top, still, settleFrom } };
+    return { action: 'hold', look: { top: read.top, still, settleFrom } };
   }
-  if (jumpOutOfTime(elapsed)) return { action: 'over', look: { still: 0 } };
-  return { action: read ? 'scroll' : 'wait', look: { still: 0 } };
+  if (jumpOutOfTime(elapsed)) return { action: 'over', look: { still: 0, settleFrom } };
+  return { action: read ? 'scroll' : 'wait', look: { still: 0, settleFrom } };
 }
 
 /**
@@ -111,6 +127,8 @@ export function lookForLine(look: LineLook, read: LineRead, elapsed: number): { 
  * own scroll, and another jump, end the hold at once (the stream drops it).
  */
 export const STREAM_HOLD_MS = 1_500;
+/** How long a line jump that holds still in view waits at most for the layout above it to come to rest. */
+export const SETTLE_HOLD_MS = STREAM_HOLD_MS;
 export interface StreamHold {
   /** When the stream was asked to go to the file. */
   asked: number;

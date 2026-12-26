@@ -417,3 +417,26 @@ void test('a scroller is followed while something noted on it is active, and for
   first = true;
   assert.equal(scrollerFollowed(busy), false, 'noting a follower forgets the stopped ones');
 });
+
+void test('layoutPendingAbove: what is still to draw or be placed above a line moves it', async () => {
+  const { layoutPendingAbove } = await import('../lib/diff-heights');
+  // The view starts at 200; the jumped-to line is at 500.
+  const top = 200;
+  const y = 500;
+  const tiled = [{ index: 0, top: -300, bottom: 150 }, { index: 1, top: 150, bottom: 400 }, { index: 2, top: 400, bottom: 900 }];
+  assert.equal(layoutPendingAbove(top, y, [], tiled), false, 'drawn and placed: at rest');
+  // A placeholder in the view above the line.
+  assert.equal(layoutPendingAbove(top, y, [{ top: 300, bottom: 300, drawing: true }], tiled), true);
+  // Below the line, or drawn: it moves nothing above it.
+  assert.equal(layoutPendingAbove(top, y, [{ top: 600, bottom: 700, drawing: true }], tiled), false);
+  assert.equal(layoutPendingAbove(top, y, [{ top: 300, bottom: 400, drawing: false }], tiled), false);
+  // A slice above the view's top in a row across the top edge: its growth pushes the line, and no one makes up for it.
+  assert.equal(layoutPendingAbove(top, y, [{ top: 120, bottom: 140, drawing: true, row: { top: 150, bottom: 400 } }], tiled), true);
+  assert.equal(layoutPendingAbove(top, y, [{ top: 60, bottom: 90, drawing: true, row: { top: -300, bottom: 250 } }], tiled), true);
+  // ...but in a row wholly above the view, the virtualizer keeps the view in place.
+  assert.equal(layoutPendingAbove(top, y, [{ top: 60, bottom: 90, drawing: true, row: { top: -300, bottom: 150 } }], tiled), false);
+  // A row drawn taller than the stream has placed the next one for: they overlap until the next render.
+  assert.equal(layoutPendingAbove(top, y, [], [{ index: 1, top: 150, bottom: 2100 }, { index: 2, top: 400, bottom: 900 }]), true);
+  // Rows apart only because rows between them are not mounted are not compared.
+  assert.equal(layoutPendingAbove(top, y, [], [{ index: 1, top: 150, bottom: 400 }, { index: 5, top: 2000, bottom: 2400 }]), false);
+});

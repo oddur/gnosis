@@ -52,6 +52,8 @@ import { codeIntelligenceSettings } from '../lib/code-intelligence';
 import { diffThemeName } from '../lib/diff-worker-pool';
 import { applyCodePalette } from '../lib/diff-code-palette';
 import { keepInPlace } from '../lib/diff-layout';
+import { diffLayoutPendingAbove } from '../lib/diff-heights';
+import { noteLayout } from '../lib/test-settled';
 import type { Preferences } from '../lib/types';
 import type { usePrDiscussions } from '../lib/use-pr-discussions';
 import type { ReviewImageSide } from '../lib/review-images';
@@ -855,6 +857,8 @@ export function PrFileInspection({
     jumpTakesOff(jump);
     const asked = performance.now();
     let look: LineLook = { still: 0 };
+    let lastAction: string | undefined;
+    let lastSettling: boolean | undefined;
     let frame = 0;
     let claimed = false;
     let ended = false;
@@ -878,6 +882,7 @@ export function PrFileInspection({
       for (const type of SOURCE_JUMP_STOPS) document.removeEventListener(type, readerStops, { capture: true });
       if (seek.current?.location === location) seek.current = undefined;
       if (sourceJump.current === location) sourceJump.current = undefined;
+      noteLayout({ kind: 'source-jump', where: key, scrollTop: -1, detail: `end: ${how}` });
       jumpEnds(jump, how);
     };
     // The stream stops holding the file's top once the line shows (CommitDiffStream's onFocusCapture).
@@ -904,9 +909,17 @@ export function PrFileInspection({
         const scroller = found.host.closest<HTMLElement>(DIFF_SCROLLER) ?? sectionRef.current?.closest<HTMLElement>(DIFF_SCROLLER);
         const box = found.line.getBoundingClientRect();
         const view = scroller?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
-        read = { top: box.top, inView: lineInView(box, view) };
+        // Files above the line in the view still drawing, or drawn but not placed again yet, would push it out once the
+        // jump had landed (a jump from the review panel that fell short at the stream's end, the files above it still
+        // placeholders): it lands once the layout above it is at rest.
+        read = { top: box.top, inView: lineInView(box, view), settlingAbove: !!scroller && diffLayoutPendingAbove(scroller, box.top) };
       }
       const next = lookForLine(look, read, performance.now() - asked);
+      if (next.action !== lastAction || read?.settlingAbove !== lastSettling) {
+        lastAction = next.action;
+        lastSettling = read?.settlingAbove;
+        noteLayout({ kind: 'source-jump', where: key, scrollTop: -1, detail: `${next.action}${read ? ` line at ${Math.round(read.top)}, in view ${read.inView}, settling above ${read.settlingAbove}` : ''}` });
+      }
       look = next.look;
       if (next.action === 'over') {
         end('over');
