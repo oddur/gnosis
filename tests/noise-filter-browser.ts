@@ -1,5 +1,7 @@
 import { clickControl } from './workbench-controls';
-import { aimDiffLine, loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { aimDiffLine, loadWorkbenchPage, screenshotsEnabled, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -86,15 +88,21 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
     await handled();
   };
-  const shots = !!process.env.GNOSIS_NOISE_SHOTS;
+  // GNOSIS_NOISE_SHOTS prints the PNGs; GNOSIS_SCREENSHOT_DIR (the Suite workflow's screenshots) writes them there.
+  const shots = !!process.env.GNOSIS_NOISE_SHOTS || screenshotsEnabled();
+  const shotDir = process.env.GNOSIS_SCREENSHOT_DIR;
   const capture = async (name: string, rect: string) => {
     if (!shots) return;
     for (const dark of [false, true]) {
       await js(`document.documentElement.classList.toggle('dark',${dark})`);
       await wait(`document.documentElement.classList.contains('dark')===${dark}&&document.fonts.status==='loaded'`);
       const r = await js<{ x: number; y: number; width: number; height: number }>(rect);
-      const png = (await win.webContents.capturePage(r)).toPNG().toString('base64');
-      console.log(`NOISESHOT ${name}-${dark ? 'dark' : 'light'} ${png}`);
+      const png = (await win.webContents.capturePage(r)).toPNG();
+      if (shotDir) {
+        mkdirSync(shotDir, { recursive: true });
+        writeFileSync(join(shotDir, `noise-${name}-${dark ? 'dark' : 'light'}.png`), png);
+      }
+      if (process.env.GNOSIS_NOISE_SHOTS) console.log(`NOISESHOT ${name}-${dark ? 'dark' : 'light'} ${png.toString('base64')}`);
     }
     await js(`document.documentElement.classList.toggle('dark',false)`);
   };

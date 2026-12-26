@@ -129,7 +129,10 @@ export function CommitDiffStream({
     const open = new Set(rows.filter((row) => files[row.index]?.viewed && findRowOpen(el, files[row.index].key)).map((row) => row.index));
     setFindPlan({ query: find, plan: streamFindPlan(files, find, start, new Set(rows.map((row) => row.index)), undefined, open) });
   }, [find, files, shown]);
-  const keyAt = useCallback((i: number) => current.current.files[i].key, [only]);
+  // A new order of the same files (Lockfiles and generated files sets some aside) is a new key function: the virtualizer
+  // keeps its rows' keys until its key function changes, and would draw the old order otherwise.
+  const order = files.map((file) => file.key).join('\n');
+  const keyAt = useCallback((i: number) => current.current.files[i].key, [only, order]);
   const virtual = useVirtualizer({
     count: files.length,
     paddingStart: headerHeight,
