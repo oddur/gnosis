@@ -123,9 +123,10 @@ export const installCallLogExpression = `(()=>{if(window.__callLog)return;const 
   document.addEventListener('scroll',e=>{const el=e.target;if(el instanceof Element&&el.matches(scrollers))push({kind:'scrolled',el:name(el),top:Math.round(el.scrollTop)})},{capture:true,passive:true});
   window.addEventListener('blur',()=>push({kind:'window-blur'}));window.addEventListener('focus',()=>push({kind:'window-focus'}));
   document.addEventListener('visibilitychange',()=>push({kind:'visibility',state:document.visibilityState}));
-  // Each file row's size in the Changes stream, where it starts in the scroller's content, and the scroller's place.
-  const rows=new ResizeObserver(entries=>{for(const entry of entries){const row=entry.target,s=row.closest('.commit-diff-stream');if(!s)continue;
-    push({kind:'row',file:row.dataset.file?.split(':').pop(),start:Math.round(row.getBoundingClientRect().top-s.getBoundingClientRect().top+d.get.call(s)),h:Math.round(entry.contentRect.height),scrollTop:Math.round(d.get.call(s)),scrollHeight:s.scrollHeight})}});
+  // Each file row's size in the Changes stream and where the virtualizer puts it. Reads no layout, so it cannot force
+  // one in the middle of the virtualizer's own resize handling.
+  const rows=new ResizeObserver(entries=>{for(const entry of entries){const row=entry.target;
+    push({kind:'row',file:row.dataset.file?.split(':').pop(),at:row.style.transform||row.style.top,h:Math.round(entry.contentRect.height)})}});
   const seen=new WeakSet();const watch=()=>{for(const row of document.querySelectorAll('.commit-stream-row'))if(!seen.has(row)){seen.add(row);rows.observe(row)}};
   watch();new MutationObserver(watch).observe(document.body,{childList:true,subtree:true});
 })()`;
