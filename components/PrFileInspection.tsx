@@ -37,7 +37,7 @@ import {
 import { useFileProgress } from '../lib/file-view-progress';
 import { useDiffAppearance } from '../lib/use-diff-appearance';
 import { useDiffLayout } from '../lib/use-diff-layout';
-import { diffContextLines } from '../lib/review-diff';
+import { diffContextLines, syntaxTokensOption } from '../lib/review-diff';
 import { useNoiseFilter } from '../lib/use-semantic-noise';
 import { quietHeader } from '../lib/quiet-changes-header';
 import { gapContaining, hunksFromDiff, shownSelection } from '../lib/diff-gaps';
@@ -968,6 +968,7 @@ export function PrFileInspection({
     hunkSeparators: 'simple',
     diffIndicators: appearance.indicators,
     lineDiffType: appearance.inline,
+    ...syntaxTokensOption(appearance),
     disableBackground: !appearance.backgrounds,
     disableLineNumbers: !appearance.lineNumbers,
     overflow: appearance.wrap ? 'wrap' : 'scroll',

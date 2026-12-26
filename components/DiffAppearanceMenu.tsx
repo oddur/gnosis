@@ -40,6 +40,7 @@ export function DiffAppearanceMenu({
   const contextDescriptionId = useId();
   const layoutDescriptionId = useId();
   const sinceDescriptionId = useId();
+  const tokensDescriptionId = useId();
   const noise = noiseFilterOf(value, repository);
   const change = (next: DiffAppearance) => {
     publishDiffAppearance(next);
@@ -140,6 +141,24 @@ export function DiffAppearanceMenu({
             <p id={descriptionId} className="text-xs text-muted-foreground leading-relaxed">
               {inlineDescriptions[value.inline]}
             </p>
+            <div>
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                Syntax tokens
+                <input
+                  type="checkbox"
+                  className="size-4 accent-[var(--ring)]"
+                  aria-describedby={tokensDescriptionId}
+                  data-syntax-tokens-toggle
+                  disabled={value.inline === 'none'}
+                  checked={value.inline !== 'none' && value.syntaxTokens !== false}
+                  onChange={(e) => change({ ...value, syntaxTokens: e.target.checked })}
+                />
+              </label>
+              <p id={tokensDescriptionId} className="text-xs text-muted-foreground leading-relaxed mt-1">
+                Highlights only the code tokens that changed, even when a line was split or joined. Where Gnosis can't
+                read the language, lines use the inline mode above.
+              </p>
+            </div>
             {(
               [
                 ['backgrounds', 'Line backgrounds'],

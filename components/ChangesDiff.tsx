@@ -26,6 +26,8 @@ import { hunkTagInfo, shownByTagFilter, viewHunkTag, type DiffHunkTags } from '.
 import { DIFF_HOST_STYLE as diffStyle } from '../lib/diff-host-style';
 import { KeptFileDiff } from './KeptFileDiff';
 import { FLAT_TOKEN_CSS, FLAT_TOKENS } from '../lib/diff-token-flatten';
+import { lineMarks } from '../lib/token-diff';
+import { TOKEN_MARKS } from '../lib/token-marks-paint';
 import { diffRenderCacheKey } from '../lib/diff-render-key';
 import { definitionNoun, jumpLabel, revealLabel, spokenChain, type HunkScope, type LinePoint } from '../lib/hunk-scopes';
 import { SCOPE_TINT } from '../lib/code-palette';
@@ -40,7 +42,7 @@ import { FAST_SCROLL_PX_PER_MS, createAutoViewer, diffRowPositions, type AutoVie
 import { PAGE_OVERLAP_LINES, registerPager } from '../lib/review-paging';
 import { isFileViewed, isSymbolViewed, wasSymbolUnticked } from '../lib/file-view-progress';
 import { markReviewSymbols } from '../lib/symbol-file-sync';
-import { CODE_LINE_HEIGHT, HUNK_SLICE_SIZE } from '../lib/review-diff';
+import { CODE_LINE_HEIGHT, HUNK_SLICE_SIZE, SYNTAX_TOKENS } from '../lib/review-diff';
 import { definitionLines, type DefinitionReveal, type SyntaxDefinition } from '../lib/syntax-scope';
 import { ArrowRightLeft, BookOpen, ChevronRight } from 'lucide-react';
 import { markerWords, type ExplainedMarker } from '../lib/explained-markers';
@@ -1542,10 +1544,14 @@ export function ChangesDiff<A>({
     for (const key of noise.shown) kinds.delete(key);
     return kinds;
   }, [noise?.kinds, noise?.shown]);
+  // Changed syntax tokens inside changed lines (lib/token-diff.ts), from the file's compared blocks: Pierre draws
+  // them in place of its word marks (lib/token-marks-paint.ts), and keeps its word marks where there are none.
+  const syntaxTokens = !!(options as Record<string, unknown>)[SYNTAX_TOKENS];
+  const tokenMarks = useMemo(() => (syntaxTokens ? lineMarks(noise?.blocks) : undefined), [syntaxTokens, noise?.blocks]);
   const stableOptions = useStableOptions({
     ...options,
     // One text node per line (lib/diff-token-flatten.ts).
-    ...({ [FLAT_TOKENS]: true } as object),
+    ...({ [FLAT_TOKENS]: true, [TOKEN_MARKS]: tokenMarks } as object),
     hunkSeparators: 'simple',
     unsafeCSS: options.unsafeCSS ? `${options.unsafeCSS}\n${CHANGES_CSS}` : CHANGES_CSS,
     // Each rendered diff marks its rows for show scope's rails, its quiet, moved and written lines, and the "here" band.

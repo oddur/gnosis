@@ -25,6 +25,11 @@ export interface DiffAppearance {
    * is on.
    */
   sinceViewed?: boolean;
+  /**
+   * Marks the changed syntax tokens inside changed lines, across lines (lib/token-diff.ts), where Gnosis reads the
+   * language; other lines keep `inline`. Undefined is on; off with `inline: 'none'`.
+   */
+  syntaxTokens?: boolean;
 }
 export const DEFAULT_DIFF_APPEARANCE: DiffAppearance = {
   contextLines: 3,
@@ -34,7 +39,14 @@ export const DEFAULT_DIFF_APPEARANCE: DiffAppearance = {
   wrap: false,
   lineNumbers: true,
   sinceViewed: true,
+  syntaxTokens: true,
 };
+
+/** Set on a diff's options: mark changed syntax tokens (components/ChangesDiff.tsx reads it). */
+export const SYNTAX_TOKENS = 'gnosisSyntaxTokens';
+/** Whether a diff marks changed syntax tokens, for its options. */
+export const syntaxTokensOption = (appearance: Pick<DiffAppearance, 'inline' | 'syntaxTokens'>) =>
+  ({ [SYNTAX_TOKENS]: appearance.inline !== 'none' && appearance.syntaxTokens !== false }) as object;
 
 /**
  * What a diff hides as noise (lib/noise-switches.ts): each switch from the repository's setting, else the reader's,

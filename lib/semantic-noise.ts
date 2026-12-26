@@ -1,3 +1,4 @@
+import type { BlockMarks } from './token-diff';
 import { diffArrays } from 'diff';
 import type * as TreeSitter from 'web-tree-sitter';
 import type { SyntaxLanguage } from './syntax-scope';
@@ -70,6 +71,8 @@ export interface NoiseBlock extends ChangeBlock {
   switches?: BlockSwitch[];
   /** What a block kept open by a safety rule would have been: the ledger says what it kept open, and why. */
   kept?: NoiseKind;
+  /** The changed tokens on each of its lines (lib/token-diff.ts); absent when the diff keeps its word marks. */
+  marks?: BlockMarks;
 }
 /** A block with a bidirectional control or zero-width character: never quiet (lib/noise-safety.ts). */
 export const HIDDEN_CHARACTERS_REASON = 'hidden-characters';
@@ -216,7 +219,7 @@ export const COMMENTS: ReadonlySet<string> = new Set(['comment', 'line_comment',
 /** Extras that only join lines. Python's `\` continuation changes nothing once the tree is the same. */
 const LAYOUT_EXTRAS = new Set(['line_continuation']);
 
-const STRINGS = [
+export const STRINGS = [
   'string',
   'template_string',
   'string_literal',
@@ -889,7 +892,7 @@ function layout(text: string, lineStarts: readonly number[], row: number, count:
   }
   return result;
 }
-const starts = (text: string) => {
+export const starts = (text: string) => {
   const result = [0];
   for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) result.push(i + 1);
   return result;
