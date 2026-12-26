@@ -658,8 +658,10 @@ export function PrChangesView({
   const foldedAside = useRef(new Set<string>());
   useEffect(() => {
     if (!asideKeys) return;
-    const fresh = entries.filter((e) => isSetAside(e.key) && !foldedAside.current.has(viewKey(e))).map((e) => viewKey(e));
-    for (const key of fresh) foldedAside.current.add(key);
+    const aside = entries.filter((e) => isSetAside(e.key) && !foldedAside.current.has(viewKey(e)));
+    for (const e of aside) foldedAside.current.add(viewKey(e));
+    // The file the reader is on stays open: setting it aside moves it, and it stays selected (selectedEntry).
+    const fresh = aside.filter((e) => e.key !== entry?.key).map((e) => viewKey(e));
     if (fresh.length) foldFiles(foldScope, fresh, progress.isFileViewed);
   }, [asideKeys, foldScope]);
   const collapseRead = {

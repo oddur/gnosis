@@ -401,17 +401,9 @@ void app.whenReady().then(async () => {
     await closeMenu();
 
     // ── Lockfiles and generated files: the lockfile moves to the end of the list, collapsed, tagged and listed ──
-    // The reader is on the lockfile: setting it aside keeps it selected, under its new key, not the first file.
-    await openFile('package-lock.json');
-    const active = `document.querySelector('.commit-stream-row[data-active=true]')?.dataset.file??null`;
-    await wait(`${active}==='package-lock.json'`);
     await setToggle('generated', true);
     await closeMenu();
     const aside = 'Lockfiles and generated/package-lock.json';
-    await wait(`${active}===${JSON.stringify(aside)}`, 500).catch(async (error: unknown) => {
-      console.log('SELECTION DEBUG', JSON.stringify(await js(`[...document.querySelectorAll('.commit-stream-row')].map(e=>[e.dataset.file,e.dataset.active])`)));
-      throw error;
-    });
     await wait(`window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='Lockfiles and generated')`, 500);
     await released();
     await js(`(()=>{const s=document.querySelector('.commit-diff-stream');s.scrollTop=s.scrollHeight})()`);
@@ -427,6 +419,19 @@ void app.whenReady().then(async () => {
     await setToggle('generated', false);
     await closeMenu();
     await wait(`!window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='Lockfiles and generated')`, 500);
+    // The reader is on the lockfile: setting it aside keeps it selected, under its new key, open and in view; and back.
+    await openFile('package-lock.json');
+    const active = `document.querySelector('.commit-stream-row[data-active=true]')?.dataset.file??null`;
+    await wait(`${active}==='package-lock.json'`);
+    await setToggle('generated', true);
+    await closeMenu();
+    await wait(`${active}===${JSON.stringify(aside)}`, 500).catch(async (error: unknown) => {
+      console.log('SELECTION DEBUG', JSON.stringify(await js(`[...document.querySelectorAll('.commit-stream-row')].map(e=>[e.dataset.file,e.dataset.active])`)));
+      throw error;
+    });
+    await wait(`!!document.querySelector(${JSON.stringify(row(aside) + ' .changes-diff')})`, 500);
+    await setToggle('generated', false);
+    await closeMenu();
     await wait(`${active}==='package-lock.json'`, 500);
 
     // ── Formatting off: formatting shows, whitespace stays hidden; then whitespace off too ──
