@@ -53,6 +53,7 @@ import { diffThemeName } from '../lib/diff-worker-pool';
 import { applyCodePalette } from '../lib/diff-code-palette';
 import { keepInPlace } from '../lib/diff-layout';
 import { diffsDrawingAbove } from '../lib/diff-heights';
+import { noteLayout } from '../lib/test-settled';
 import type { Preferences } from '../lib/types';
 import type { usePrDiscussions } from '../lib/use-pr-discussions';
 import type { ReviewImageSide } from '../lib/review-images';
@@ -856,6 +857,8 @@ export function PrFileInspection({
     jumpTakesOff(jump);
     const asked = performance.now();
     let look: LineLook = { still: 0 };
+    let lastAction: string | undefined;
+    let lastDrawing: boolean | undefined;
     let frame = 0;
     let claimed = false;
     let ended = false;
@@ -879,6 +882,7 @@ export function PrFileInspection({
       for (const type of SOURCE_JUMP_STOPS) document.removeEventListener(type, readerStops, { capture: true });
       if (seek.current?.location === location) seek.current = undefined;
       if (sourceJump.current === location) sourceJump.current = undefined;
+      noteLayout({ kind: 'source-jump', where: key, scrollTop: -1, detail: `end: ${how}` });
       jumpEnds(jump, how);
     };
     // The stream stops holding the file's top once the line shows (CommitDiffStream's onFocusCapture).
@@ -910,6 +914,11 @@ export function PrFileInspection({
         read = { top: box.top, inView: lineInView(box, view), drawingAbove: !!scroller && diffsDrawingAbove(scroller, box.top) };
       }
       const next = lookForLine(look, read, performance.now() - asked);
+      if (next.action !== lastAction || read?.drawingAbove !== lastDrawing) {
+        lastAction = next.action;
+        lastDrawing = read?.drawingAbove;
+        noteLayout({ kind: 'source-jump', where: key, scrollTop: -1, detail: `${next.action}${read ? ` line at ${Math.round(read.top)}, in view ${read.inView}, drawing above ${read.drawingAbove}` : ''}` });
+      }
       look = next.look;
       if (next.action === 'over') {
         end('over');
