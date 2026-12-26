@@ -1,7 +1,7 @@
 import { contentHasDiffMarkers, parseDiffLines } from './diff-lines';
 import type { DiffHunk, FileMetadata } from './types';
 import { noiseFilterOn } from './semantic-noise';
-import { DEFAULT_SWITCHES, NOISE_SWITCHES, NO_SWITCHES, noiseSwitchesOf, ownSwitchesAfter, savedSwitches, type LegacyQuietToggles, type NoiseSwitches, type SavedNoiseSwitches } from './noise-switches';
+import { DEFAULT_SWITCHES, NOISE_SWITCHES, NO_SWITCHES, noiseSwitchesOf, savedSwitches, type LegacyQuietToggles, type NoiseSwitches, type SavedNoiseSwitches } from './noise-switches';
 
 export interface DiffAppearance {
   contextLines?: number;
@@ -125,30 +125,59 @@ export function toggledQuietChanges(appearance: QuietToggles, last?: NoiseSwitch
   return { hide: savedSwitches(last ?? { ...DEFAULT_SWITCHES, moves: filter.moves }) };
 }
 
-/** What `w` does: the reader's own switches to save, a repository's switches for the session, and whether noise hides. */
+/** A repository's switches as `w` reads them (lib/noise-session.ts). */
+export interface RepositoryNoise {
+  /** Saved in Settings › Repositories. */
+  saved?: SavedNoiseSwitches;
+  /** Set by `w` for this session. */
+  session?: SavedNoiseSwitches;
+  /** What this session had before the `w` that turned them off: the next `w` brings it back. */
+  remembered?: SavedNoiseSwitches;
+}
+/** What `w` does: the reader's own switches to save, and the repository's part, kept apart. */
 export interface NoiseToggle {
   own: { hide: Record<string, boolean> };
-  /** The repository's own switches for the session, when it sets any (lib/noise-session.ts). */
-  repository?: SavedNoiseSwitches;
+  /**
+   * The repository's switches for the session: a value to set, `null` to drop this session's and use its saved ones
+   * again, or undefined to leave them.
+   */
+  session?: SavedNoiseSwitches | null;
   /** Noise hides after the toggle. */
   on: boolean;
-  /** The switches as they were, when this toggle hid nothing: the next `w` brings them back. */
-  remember?: NoiseSwitches;
+  /** The reader's own switches before a `w` that turned noise off: the next `w` brings them back. */
+  rememberOwn?: NoiseSwitches;
+  /** The repository's switches before that `w`, kept per repository. */
+  rememberRepository?: SavedNoiseSwitches;
 }
 /**
- * `w` with what the reader sees: their own switches and the repository's (`repository`, this session's or saved). All
- * that hide lines go off when any is on, else back to `last` or the defaults; moved code keeps its setting. A switch the
- * repository sets changes for the session only, never in its saved settings, nor in the reader's own.
+ * `w` with what the reader sees: their own switches and the repository's (this session's, else saved). All that hide
+ * lines go off when any is on; otherwise each part comes back as it was, the reader's own from `lastOwn` (or the
+ * defaults) and the repository's from what it remembered. Moved code keeps its setting. The reader's own switches are
+ * read and saved alone, so a repository's choice never becomes the reader's everywhere; the repository's part changes
+ * for the session only.
  */
-export function toggledNoise(appearance: QuietToggles, repository?: SavedNoiseSwitches, last?: NoiseSwitches): NoiseToggle {
-  const filter = noiseFilterOf(appearance, repository);
-  const wasOn = noiseFilterOn(filter);
-  const next: NoiseSwitches = wasOn ? { ...NO_SWITCHES, moves: filter.moves } : (last ?? { ...DEFAULT_SWITCHES, moves: filter.moves });
-  const set = NOISE_SWITCHES.filter((info) => typeof repository?.[info.key] === 'boolean');
+export function toggledNoise(appearance: QuietToggles, repository: RepositoryNoise = {}, lastOwn?: NoiseSwitches): NoiseToggle {
+  const own = noiseSwitchesOf(appearance);
+  const current = repository.session ?? repository.saved;
+  const wasOn = noiseFilterOn(noiseFilterOf(appearance, current));
+  const set = NOISE_SWITCHES.filter((info) => typeof current?.[info.key] === 'boolean');
+  let nextOwn: NoiseSwitches;
+  let session: SavedNoiseSwitches | null | undefined;
+  if (wasOn) {
+    nextOwn = { ...NO_SWITCHES, moves: own.moves };
+    session = set.length ? Object.fromEntries(set.map((info) => [info.key, info.id === 'moves' ? !!current?.[info.key] : false])) : undefined;
+  } else {
+    nextOwn = lastOwn ?? { ...DEFAULT_SWITCHES, moves: own.moves };
+    session = repository.session ? (repository.remembered ?? null) : undefined;
+  }
+  const after = session === null ? repository.saved : (session ?? current);
+  const saved = savedSwitches(nextOwn);
   return {
-    own: { hide: ownSwitchesAfter(next, appearance, repository) },
-    repository: set.length ? Object.fromEntries(set.map((info) => [info.key, next[info.id]])) : undefined,
-    on: noiseFilterOn(next),
-    remember: wasOn ? filter : undefined,
+    own: { hide: saved },
+    session,
+    on: noiseFilterOn(noiseFilterOf({ hide: saved }, after)),
+    rememberOwn: wasOn ? own : undefined,
+    // A repository whose switches are all off already keeps what it remembered: the next `w` brings that back.
+    rememberRepository: wasOn && set.some((info) => current?.[info.key] === true) ? current : undefined,
   };
 }

@@ -1,7 +1,6 @@
 import { useEffect, useMemo } from 'react';
-import { DEFAULT_DIFF_APPEARANCE, toggledNoise, type QuietToggles } from './review-diff';
-import { repositorySwitchesNow, setSessionSwitches } from './noise-session';
-import type { NoiseSwitches } from './noise-switches';
+import { DEFAULT_DIFF_APPEARANCE, type QuietToggles } from './review-diff';
+import { toggleNoise } from './noise-session';
 import { publishDiffAppearance, currentDiffAppearance } from './use-diff-appearance';
 import { keepDiffLineInView } from './diff-layout';
 import { useKeyboardShortcuts } from './use-keyboard-shortcuts';
@@ -16,8 +15,6 @@ import { toast } from '../components/ui/toast';
  */
 export const QUIET_CHANGES_KEY = 'w';
 
-/** What `w` turned off, so the next `w` brings back the reader's own choice rather than the defaults. */
-let remembered: NoiseSwitches | undefined;
 
 /**
  * Keeps the reader's line where it is while quiet changes collapse or open above it: the file diff that holds the top
@@ -58,16 +55,13 @@ const repositoryOnScreen = () =>
     .noiseRepo;
 
 function toggle() {
-  const appearance = currentDiffAppearance();
   const repo = repositoryOnScreen();
-  const result = toggledNoise(appearance, repo ? repositorySwitchesNow(repo) : undefined, remembered);
-  if (result.remember) remembered = result.remember;
-  if (repo && result.repository) setSessionSwitches(repo, result.repository);
+  const result = toggleNoise(currentDiffAppearance(), repo);
   saveQuietChanges(result.own);
   const words = `Press ${QUIET_CHANGES_KEY} to ${result.on ? 'show' : 'hide'} them.`;
   toast.add({
     title: result.on ? 'Noise hidden' : 'Every change shown',
-    description: repo && result.repository ? `${words} This also covers the switches ${repo} sets, until you quit Gnosis.` : words,
+    description: repo && result.session !== undefined ? `${words} This also covers the switches ${repo} sets, until you quit Gnosis.` : words,
   });
 }
 

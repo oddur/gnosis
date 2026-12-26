@@ -2,7 +2,7 @@ import { prepareFileTreeInput, type FileTreeSortEntry } from '@pierre/trees';
 
 import { SET_ASIDE_FOLDER } from './set-aside-keys';
 
-export { SET_ASIDE_FOLDER, isSetAside, movedKey } from './set-aside-keys';
+export { SET_ASIDE_FOLDER, isSetAside, movedKey, selectedEntry } from './set-aside-keys';
 
 const DIGITS = /(\d+)/;
 /** A name's natural order: case left out, numbers by value ("file2" before "file10"). */

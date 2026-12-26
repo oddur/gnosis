@@ -2,35 +2,53 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { toggledNoise, noiseFilterOf } from '../lib/review-diff';
 import { DEFAULT_SWITCHES, NO_SWITCHES, savedSwitches } from '../lib/noise-switches';
-import { noteRepositorySwitches, repositorySwitchesNow, resetSessionSwitches, sessionSwitches, setSessionSwitches } from '../lib/noise-session';
+import { noteRepositorySwitches, repositorySwitchesNow, resetSessionSwitches, sessionSwitches, setSessionSwitches, toggleNoise } from '../lib/noise-session';
 import { keepDiff, keptDiff, keptNoiseRevision, onKeptNoise, resetKeptDiffs } from '../lib/diff-file-memory';
 import { readingInputs, readingLoad, type ReadingListFile } from '../lib/reading-load';
-import { movedKey, SET_ASIDE_FOLDER } from '../lib/set-aside-keys';
+import { movedKey, selectedEntry, SET_ASIDE_FOLDER } from '../lib/set-aside-keys';
 import type { MoveMark } from '../lib/moved-symbols-core';
 
 void describe('w in a repository with its own switches', () => {
   const repository = { 'diff.hide.generated': true, 'diff.hide.comments': true };
   const appearance = { hide: savedSwitches(DEFAULT_SWITCHES) };
   void test('w decides from what the reader sees, and turns the repository’s switches off for the session', () => {
-    const off = toggledNoise(appearance, repository);
+    const off = toggledNoise(appearance, { saved: repository });
     assert.equal(off.on, false);
-    assert.deepEqual(off.repository, { 'diff.hide.generated': false, 'diff.hide.comments': false }, 'The repository’s switches, for the session');
-    assert.equal(off.own.hide['diff.hide.generated'], false, 'The reader’s own value stays theirs');
+    assert.deepEqual(off.session, { 'diff.hide.generated': false, 'diff.hide.comments': false }, 'The repository’s switches, for the session');
+    assert.deepEqual(off.rememberOwn, DEFAULT_SWITCHES, 'Only the reader’s own switches are remembered');
+    assert.deepEqual(off.rememberRepository, repository);
     assert.equal(off.own.hide['diff.hide.comments'], false);
-    assert.equal(noiseFilterOf(off.own, off.repository).generated, false, 'Nothing set aside after w');
-    const back = toggledNoise(off.own, off.repository, off.remember);
+    assert.equal(noiseFilterOf(off.own, off.session ?? undefined).generated, false, 'Nothing set aside after w');
+    const back = toggledNoise(off.own, { saved: repository, session: off.session ?? undefined, remembered: off.rememberRepository }, off.rememberOwn);
     assert.equal(back.on, true);
-    assert.deepEqual(back.repository, repository, 'The next w brings the repository’s switches back');
-  });
-  void test('a repository with only switches off still counts as on when the reader’s are on', () => {
-    const result = toggledNoise(appearance, { 'diff.hide.whitespace': false });
-    assert.equal(result.on, false);
-    assert.deepEqual(result.repository, { 'diff.hide.whitespace': false });
+    assert.deepEqual(back.session, repository, 'The next w brings the repository’s switches back');
+    assert.equal(back.own.hide['diff.hide.comments'], false, 'The reader’s own comments switch stays theirs');
   });
   void test('with no repository switches, w changes only the reader’s own', () => {
     const result = toggledNoise({ hide: savedSwitches(NO_SWITCHES) });
-    assert.equal(result.repository, undefined);
+    assert.equal(result.session, undefined);
     assert.equal(result.on, true);
+  });
+  void test('w in repo A, which hides comments, then in repo B, which sets nothing, leaves the reader’s comments switch as it was', () => {
+    resetSessionSwitches();
+    noteRepositorySwitches('acme/a', { 'diff.hide.comments': true });
+    noteRepositorySwitches('acme/b', undefined);
+    let own: { hide: Record<string, boolean> } = { hide: savedSwitches(DEFAULT_SWITCHES) };
+    const inA = toggleNoise(own, 'acme/a');
+    assert.equal(inA.on, false);
+    own = inA.own;
+    assert.deepEqual(sessionSwitches('acme/a'), { 'diff.hide.comments': false });
+    const inB = toggleNoise(own, 'acme/b');
+    assert.equal(inB.on, true);
+    assert.equal(inB.own.hide['diff.hide.comments'], false, 'Repo A’s comments switch never becomes the reader’s own');
+    assert.equal(noiseFilterOf(inB.own).comments, false);
+    assert.equal(sessionSwitches('acme/b'), undefined, 'Repo B has no switches of its own');
+    // Back in repo A, w brings its own switches back.
+    const backInA = toggleNoise(inB.own, 'acme/a');
+    assert.equal(backInA.on, false, 'Noise is on for the reader, so w turns everything off here');
+    const again = toggleNoise(backInA.own, 'acme/a');
+    assert.deepEqual(sessionSwitches('acme/a'), { 'diff.hide.comments': true }, 'Repo A’s switches come back');
+    assert.equal(again.own.hide['diff.hide.comments'], false);
   });
   void test('the session store comes before the repository’s saved switches, for this session only', () => {
     resetSessionSwitches();
@@ -38,7 +56,8 @@ void describe('w in a repository with its own switches', () => {
     assert.deepEqual(repositorySwitchesNow('acme/app'), repository);
     setSessionSwitches('acme/app', { 'diff.hide.generated': false });
     assert.deepEqual(repositorySwitchesNow('Acme/App'), { 'diff.hide.generated': false });
-    assert.deepEqual(sessionSwitches('ACME/APP'), { 'diff.hide.generated': false });
+    setSessionSwitches('acme/app', null);
+    assert.deepEqual(repositorySwitchesNow('acme/app'), repository, 'Dropped: the saved switches apply again');
     resetSessionSwitches();
     assert.equal(sessionSwitches('acme/app'), undefined);
   });
@@ -82,5 +101,15 @@ void describe('a selected file that moves aside', () => {
     assert.equal(movedKey(aside, ['src/a.ts', 'package-lock.json']), 'package-lock.json');
     assert.equal(movedKey('src/a.ts', ['src/a.ts', aside]), undefined, 'A key still there stays');
     assert.equal(movedKey('gone.ts', ['src/a.ts']), undefined);
+  });
+  void test('a selected lockfile stays selected when it moves aside and back, not the first file', () => {
+    const before = [{ key: 'package-lock.json' }, { key: 'src/a.ts' }, { key: 'src/b.ts' }];
+    const after = [{ key: 'src/a.ts' }, { key: 'src/b.ts' }, { key: `${SET_ASIDE_FOLDER}/package-lock.json` }];
+    assert.deepEqual(selectedEntry(before, before, 'package-lock.json').entry, { key: 'package-lock.json' });
+    const moved = selectedEntry(after, after, 'package-lock.json');
+    assert.deepEqual(moved, { key: `${SET_ASIDE_FOLDER}/package-lock.json`, entry: { key: `${SET_ASIDE_FOLDER}/package-lock.json` } });
+    assert.deepEqual(selectedEntry(before, before, `${SET_ASIDE_FOLDER}/package-lock.json`).entry, { key: 'package-lock.json' }, 'And back');
+    assert.deepEqual(selectedEntry(after.slice(0, 2), after, 'src/a.ts').entry, { key: 'src/a.ts' });
+    assert.deepEqual(selectedEntry([{ key: 'src/b.ts' }], after, 'src/a.ts').entry, { key: 'src/b.ts' }, 'A hidden file falls to the next visible one');
   });
 });

@@ -95,7 +95,7 @@ import { readingSymbol, rowDestination, type TopLevelChanges, type TreeSymbolNod
 import type { FileSymbols } from '../lib/tree-symbol-paths';
 import { toast } from './ui/toast';
 import { TOP_LEVEL_ID, type ChangedSymbol } from '../lib/symbol-outline';
-import { inTreeOrder, isSetAside, movedKey, SET_ASIDE_FOLDER } from '../lib/tree-file-order';
+import { inTreeOrder, isSetAside, SET_ASIDE_FOLDER, selectedEntry } from '../lib/tree-file-order';
 import { ChangesFileResize } from './ChangesFileResize';
 import { patchBounds, patchExcerpt } from '../lib/chat-citations';
 import type { ChatCitationSource } from './ChatCitation';
@@ -537,11 +537,6 @@ export function PrChangesView({
       (entry) => entry.key
     );
   }, [treeEntriesInOrder, asideKeys]);
-  // The selected file follows its key when it moves into or out of the set-aside folder.
-  useEffect(() => {
-    const moved = movedKey(selected, entries.map((e) => e.key));
-    if (moved) setSelected(moved);
-  }, [entries]);
   const asideFor = (e: Entry) => asideOf.get(isSetAside(e.key) ? e.key.slice(SET_ASIDE_FOLDER.length + 1) : e.key);
   const incomplete = snapshots.some(s => s.filesTruncated) || loadErrors.length > 0 ||
     (!commit && !supplied && snapshots.length < subject.members.length);
@@ -600,13 +595,10 @@ export function PrChangesView({
       (!unviewed || !progress.isFileViewed(viewKey(e)) || heldFiles.has(viewKey(e))) &&
       (!changedSince || sinceReview?.fileChanged(e.snapshot.url, e.file.path, e.file.previousPath))
   );
-  const selectionIndex = entries.findIndex((e) => e.key === selected);
-  const visibleKeys = new Set(visible.map((e) => e.key));
-  const entry =
-    visible.find((e) => e.key === selected) ??
-    (!position.selected && preferredPath ? visible.find(e => e.file.path === preferredPath) : undefined) ??
-    entries.slice(selectionIndex + 1).find((e) => visibleKeys.has(e.key)) ??
-    visible.at(0);
+  // The selected file, followed into or out of the set-aside folder when Lockfiles and generated files moves it.
+  const { key: selectedKey, entry } = selectedEntry(visible, entries, selected, () =>
+    !position.selected && preferredPath ? visible.find((e) => e.file.path === preferredPath) : undefined
+  );
   const activeKey = entry ? viewKey(entry) : '';
   // Use as suggestion: an offer is for the file it jumped to; moving to another file drops it.
   const suggestionKey = useSuggestionKey();
@@ -755,20 +747,21 @@ export function PrChangesView({
   useKeyboardShortcuts({
     c: () => { if (entry) openFileChat(entry); },
   }, { enabled: !!entry, capture: true, scope: workspace });
-  const awaitingSelection = loading && !!selected && !entries.some(e => e.key === selected);
+  const awaitingSelection = loading && !!selected && !entries.some(e => e.key === selectedKey);
   const wasAwaiting = useRef(false);
   useEffect(() => {
-    if (wasAwaiting.current && !awaitingSelection && entries.some(e => e.key === selected)) stream.current?.scrollToFile(selected);
+    if (wasAwaiting.current && !awaitingSelection && selectedKey && entries.some(e => e.key === selectedKey)) stream.current?.scrollToFile(selectedKey);
     wasAwaiting.current = awaitingSelection;
   }, [awaitingSelection]);
   const visibleSignature = visible.map((e) => e.key).join('\n');
   useEffect(() => {
+    // A file that moved aside is `entry` already: it stays selected, and in view.
     if (!awaitingSelection && entry && !visible.some((e) => e.key === selected)) {
       setSelected(entry.key);
       // A fresh commit opens at its message; filter fallbacks still jump to the next file.
       if (selected || !commit?.header) stream.current?.scrollToFile(entry.key);
     }
-  }, [visibleSignature, awaitingSelection]);
+  }, [visibleSignature, awaitingSelection, entry?.key]);
   const reveal = async () => {
     setUnviewed(false);
     setTagOnly(undefined);
@@ -1744,7 +1737,7 @@ export function PrChangesView({
     enabled: !commit && !supplied,
     snapshot: commit || combined
       ? undefined
-      : (entry?.snapshot ?? entries.find((e) => e.key === selected)?.snapshot ?? snapshots.at(0)),
+      : (entry?.snapshot ?? entries.find((e) => e.key === selectedKey)?.snapshot ?? snapshots.at(0)),
     path: entry?.file.path,
     activeKey,
     onOpenFeedback,
