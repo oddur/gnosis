@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
-import { DEFAULT_DIFF_APPEARANCE, noiseFilterOf, toggledQuietChanges, type QuietToggles } from './review-diff';
-import { noiseFilterOn } from './semantic-noise';
+import { DEFAULT_DIFF_APPEARANCE, toggledNoise, type QuietToggles } from './review-diff';
+import { repositorySwitchesNow, setSessionSwitches } from './noise-session';
 import type { NoiseSwitches } from './noise-switches';
 import { publishDiffAppearance, currentDiffAppearance } from './use-diff-appearance';
 import { keepDiffLineInView } from './diff-layout';
@@ -52,14 +52,23 @@ export function saveQuietChanges(next: QuietToggles) {
 const diffOnScreen = () =>
   [...activeWorkspaceRoot().querySelectorAll<HTMLElement>('[data-diff-layout]')].some((element) => element.checkVisibility());
 
+/** The repository of the diff view on screen: Changes marks its root with `data-noise-repo`. */
+const repositoryOnScreen = () =>
+  [...activeWorkspaceRoot().querySelectorAll<HTMLElement>('[data-diff-layout][data-noise-repo]')].find((element) => element.checkVisibility())?.dataset
+    .noiseRepo;
+
 function toggle() {
   const appearance = currentDiffAppearance();
-  const next = toggledQuietChanges(appearance, remembered);
-  const filter = noiseFilterOf(appearance);
-  if (noiseFilterOn(filter)) remembered = filter;
-  saveQuietChanges(next);
-  const on = noiseFilterOn(noiseFilterOf(next));
-  toast.add({ title: on ? 'Noise hidden' : 'Every change shown', description: `Press ${QUIET_CHANGES_KEY} to ${on ? 'show' : 'hide'} them.` });
+  const repo = repositoryOnScreen();
+  const result = toggledNoise(appearance, repo ? repositorySwitchesNow(repo) : undefined, remembered);
+  if (result.remember) remembered = result.remember;
+  if (repo && result.repository) setSessionSwitches(repo, result.repository);
+  saveQuietChanges(result.own);
+  const words = `Press ${QUIET_CHANGES_KEY} to ${result.on ? 'show' : 'hide'} them.`;
+  toast.add({
+    title: result.on ? 'Noise hidden' : 'Every change shown',
+    description: repo && result.repository ? `${words} This also covers the switches ${repo} sets, until you quit Gnosis.` : words,
+  });
 }
 
 /** `w` wherever a diff is on screen, and the same in the command palette. */

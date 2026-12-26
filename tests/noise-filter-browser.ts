@@ -538,6 +538,11 @@ void app.whenReady().then(async () => {
     await wait(`![...document.querySelectorAll(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-bar]')})].some(e=>e.getAttribute('data-noise-bar')==='Quote style only')`, 500);
     await js(`document.querySelector('.quiet-popover')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
     await wait(`!document.querySelector('.quiet-popover')`);
+    // Opened, it is off the list: the list opened again no longer names it.
+    await wait(`(()=>{if(!document.querySelector('.quiet-popover'))document.querySelector('[data-noise-ledger-chip]').click();return !!document.querySelector('.quiet-popover [data-reading-load]')})()`);
+    await wait(`!document.querySelector('.quiet-popover [data-ledger-category=quotes] [data-ledger-path="src/noise/mixed.ts"]')`, 300);
+    await js(`document.querySelector('.quiet-popover')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+    await wait(`!document.querySelector('.quiet-popover')`);
     // Show, from the file's own list, opens the comment-only hunk.
     await js(`document.querySelector(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-ledger=file] > summary')}).click()`);
     await wait(`!!document.querySelector(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-ledger=file][open] [data-ledger-entry=comments] [data-ledger-show]')})`);

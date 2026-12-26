@@ -120,7 +120,6 @@ export const LOCKFILE_NAMES: ReadonlySet<string> = new Set([
 ]);
 export const isLockfile = (path: string) => LOCKFILE_NAMES.has((path.split('/').at(-1) ?? '').toLowerCase());
 
-const HASH = /sha(?:1|256|384|512)-[A-Za-z0-9+/=]+|h1:[A-Za-z0-9+/=]+|\b[a-f0-9]{40,128}\b/g;
 const HASH_LINE = /integrity|checksum|sha(?:1|256|384|512)-|h1:|\b[a-f0-9]{40,128}\b/;
 const URL_HOST = /\b(?:https?|git\+https?|git\+ssh|ssh):\/\/(?:[^@/\s"']+@)?([^/\s"':]+)/g;
 const GIT_SOURCE = /\b(?:git\+|github:|gitlab:|bitbucket:)|\.git(?:#|"|$)/;
@@ -152,6 +151,53 @@ function packageName(text: string): string | undefined {
   return undefined;
 }
 
+const VERSION_LINE = /^\s*"?version"?\s*[:=]|^\s+version\s+"/;
+const GO_SUM = /^(\S+)\s+(v\S+)\s+h1:/;
+
+/**
+ * Whether a lockfile's patch changes a hash or checksum for a package whose version did not change. Each hash is read
+ * with its package entry: the lines from the entry's name (or header) to the next one, a blank line or a new hunk,
+ * changed or not. An entry whose version line, or versioned header, changed too is a normal bump. go.sum keeps the
+ * module and version on the hash's own line: the same module and version with another hash is a change.
+ */
+export function sameVersionHash(patch: string): boolean {
+  const entries: { hash: boolean; version: boolean }[] = [];
+  let entry = { hash: false, version: false };
+  const close = () => {
+    entries.push(entry);
+    entry = { hash: false, version: false };
+  };
+  const goRemoved = new Map<string, string>(),
+    goAdded = new Map<string, string>();
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('@@')) {
+      close();
+      continue;
+    }
+    const sign = line[0];
+    if (sign !== ' ' && sign !== '+' && sign !== '-') continue;
+    if (line.startsWith('+++ ') || line.startsWith('--- ')) continue;
+    const text = line.slice(1);
+    const go = GO_SUM.exec(text);
+    if (go) {
+      if (sign !== ' ') (sign === '+' ? goAdded : goRemoved).set(`${go[1]} ${go[2]}`, text);
+      continue;
+    }
+    if (!text.trim()) {
+      close();
+      continue;
+    }
+    const header = /^\s*\[\[package\]\]/.test(text) || packageName(text) !== undefined;
+    if (header && !/^\s*name\s*=/.test(text)) close();
+    if (sign === ' ') continue;
+    if (header || VERSION_LINE.test(text)) entry.version = true;
+    if (HASH_LINE.test(text)) entry.hash = true;
+  }
+  close();
+  for (const [key, text] of goAdded) if (goRemoved.has(key) && goRemoved.get(key) !== text) return true;
+  return entries.some((item) => item.hash && !item.version);
+}
+
 /**
  * What in a lockfile's patch must stay open: each reason once, in plain words. Empty when the change is only versions
  * of packages already locked, from the same sources. No patch (GitHub sends none for a very large diff) cannot be
@@ -172,21 +218,7 @@ export function lockfileRisks(patch: string | undefined): string[] {
   const oldNames = new Set(removed.map((row) => packageName(row.text)).filter((name): name is string => !!name));
   const newNames = [...new Set(added.map((row) => packageName(row.text)).filter((name): name is string => !!name))].filter((name) => !oldNames.has(name));
   if (newNames.length) reasons.add(`Adds ${newNames.length === 1 ? 'a package' : `${newNames.length} packages`}: ${newNames.slice(0, 3).join(', ')}${newNames.length > 3 ? '…' : ''}`);
-  // An integrity hash or checksum that changed while nothing else in its block did: the same version, other bytes.
-  const blocks = new Map<number, { added: string[]; removed: string[] }>();
-  for (const row of rows) {
-    const block = blocks.get(row.block) ?? { added: [], removed: [] };
-    (row.sign === '+' ? block.added : block.removed).push(row.text);
-    blocks.set(row.block, block);
-  }
-  for (const block of blocks.values()) {
-    if (!block.added.some((text) => HASH_LINE.test(text)) || !block.removed.some((text) => HASH_LINE.test(text))) continue;
-    const strip = (list: string[]) => list.map((text) => text.replace(HASH, '#')).sort().join('\n');
-    if (strip(block.added) === strip(block.removed)) {
-      reasons.add('Changes an integrity hash for the same version');
-      break;
-    }
-  }
+  if (sameVersionHash(patch)) reasons.add('Changes an integrity hash for the same version');
   return [...reasons];
 }
 

@@ -1,11 +1,8 @@
 import { prepareFileTreeInput, type FileTreeSortEntry } from '@pierre/trees';
 
-/**
- * The folder that lockfiles and generated files go into when Lockfiles and generated files is on (lib/noise-switches.ts):
- * a top-level folder of the file tree that always comes last, so the files the reviewer reads come first.
- */
-export const SET_ASIDE_FOLDER = 'Lockfiles and generated';
-export const isSetAside = (key: string) => key.startsWith(`${SET_ASIDE_FOLDER}/`);
+import { SET_ASIDE_FOLDER } from './set-aside-keys';
+
+export { SET_ASIDE_FOLDER, isSetAside, movedKey } from './set-aside-keys';
 
 const DIGITS = /(\d+)/;
 /** A name's natural order: case left out, numbers by value ("file2" before "file10"). */
@@ -48,3 +45,4 @@ export function inTreeOrder<T>(items: readonly T[], path: (item: T) => string): 
   const rank = new Map(prepareFileTreeInput(items.map(path), { sort: treeCompare }).paths.map((value, index) => [value, index]));
   return [...items].sort((a, b) => (rank.get(path(a)) ?? 0) - (rank.get(path(b)) ?? 0));
 }
+

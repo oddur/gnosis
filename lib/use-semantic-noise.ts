@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react';
 import { useRepositorySettings } from './use-repository-settings';
 import { repositoryKey } from './repository-settings';
+import { noteRepositorySwitches, useSessionSwitches } from './noise-session';
 import { BLOCK_SWITCHES, switchesSignature, type BlockSwitch, type QuietClass } from './noise-switches';
 import { syntaxLanguage } from './syntax-scope';
 import type { RowHunk } from './explanation-noise';
@@ -26,7 +27,10 @@ export function repositoryOfUrl(url: string | undefined): string | undefined {
  */
 export function useNoiseFilter(appearance?: QuietToggles, url?: string): NoiseFilter {
   const repo = repositoryOfUrl(url);
-  const repository = useRepositorySettings().settings[repo ? repositoryKey(repo) : '']?.noiseSwitches;
+  const saved = useRepositorySettings().settings[repo ? repositoryKey(repo) : '']?.noiseSwitches;
+  if (repo) noteRepositorySwitches(repo, saved);
+  // `w` can change a repository's own switches for the session (lib/noise-session.ts).
+  const repository = useSessionSwitches(repo) ?? saved;
   const filter = noiseFilterOf(appearance, repository);
   const signature = switchesSignature(filter);
   return useMemo(() => filter, [signature]);

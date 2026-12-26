@@ -1,7 +1,7 @@
 import { contentHasDiffMarkers, parseDiffLines } from './diff-lines';
 import type { DiffHunk, FileMetadata } from './types';
 import { noiseFilterOn } from './semantic-noise';
-import { DEFAULT_SWITCHES, NO_SWITCHES, noiseSwitchesOf, savedSwitches, type LegacyQuietToggles, type NoiseSwitches, type SavedNoiseSwitches } from './noise-switches';
+import { DEFAULT_SWITCHES, NOISE_SWITCHES, NO_SWITCHES, noiseSwitchesOf, ownSwitchesAfter, savedSwitches, type LegacyQuietToggles, type NoiseSwitches, type SavedNoiseSwitches } from './noise-switches';
 
 export interface DiffAppearance {
   contextLines?: number;
@@ -123,4 +123,32 @@ export function toggledQuietChanges(appearance: QuietToggles, last?: NoiseSwitch
   const filter = noiseFilterOf(appearance);
   if (noiseFilterOn(filter)) return { hide: savedSwitches({ ...NO_SWITCHES, moves: filter.moves }) };
   return { hide: savedSwitches(last ?? { ...DEFAULT_SWITCHES, moves: filter.moves }) };
+}
+
+/** What `w` does: the reader's own switches to save, a repository's switches for the session, and whether noise hides. */
+export interface NoiseToggle {
+  own: { hide: Record<string, boolean> };
+  /** The repository's own switches for the session, when it sets any (lib/noise-session.ts). */
+  repository?: SavedNoiseSwitches;
+  /** Noise hides after the toggle. */
+  on: boolean;
+  /** The switches as they were, when this toggle hid nothing: the next `w` brings them back. */
+  remember?: NoiseSwitches;
+}
+/**
+ * `w` with what the reader sees: their own switches and the repository's (`repository`, this session's or saved). All
+ * that hide lines go off when any is on, else back to `last` or the defaults; moved code keeps its setting. A switch the
+ * repository sets changes for the session only, never in its saved settings, nor in the reader's own.
+ */
+export function toggledNoise(appearance: QuietToggles, repository?: SavedNoiseSwitches, last?: NoiseSwitches): NoiseToggle {
+  const filter = noiseFilterOf(appearance, repository);
+  const wasOn = noiseFilterOn(filter);
+  const next: NoiseSwitches = wasOn ? { ...NO_SWITCHES, moves: filter.moves } : (last ?? { ...DEFAULT_SWITCHES, moves: filter.moves });
+  const set = NOISE_SWITCHES.filter((info) => typeof repository?.[info.key] === 'boolean');
+  return {
+    own: { hide: ownSwitchesAfter(next, appearance, repository) },
+    repository: set.length ? Object.fromEntries(set.map((info) => [info.key, next[info.id]])) : undefined,
+    on: noiseFilterOn(next),
+    remember: wasOn ? filter : undefined,
+  };
 }

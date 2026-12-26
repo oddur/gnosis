@@ -22,7 +22,7 @@ import { engineForBench } from './noise-audit-core';
 import { syntaxLanguage } from '../lib/syntax-scope';
 import { keptOpen, patchHunks, SENSITIVE_REASON, type NoiseBlock } from '../lib/semantic-noise';
 import { sensitiveChange, setAsideOf } from '../lib/noise-safety';
-import { generatedHeader, minifiedText, pathFileKinds } from '../lib/file-kinds';
+import { pathFileKinds } from '../lib/file-kinds';
 import { readingLoad, type ReadingFile } from '../lib/reading-load';
 import { DEFAULT_SWITCHES, NOISE_SWITCHES, NO_SWITCHES, type NoiseSwitches } from '../lib/noise-switches';
 
@@ -105,12 +105,8 @@ async function measure(spec: string) {
         if (blocks && sensitive) blocks = keptOpen(blocks, SENSITIVE_REASON);
       }
     }
-    const kinds = pathFileKinds(file.filename);
-    const generated =
-      !kinds.generated.value && text !== undefined && (generatedHeader(text) || minifiedText(text))
-        ? { value: true, reason: minifiedText(text) ? 'Minified file' : 'Generated-code header' }
-        : kinds.generated;
-    const aside = setAsideOf(file.filename, generated, file.patch);
+    // Path signals only: the app also needs a header or minified signal on the base side, which the script does not read.
+    const aside = setAsideOf(file.filename, pathFileKinds(file.filename).generated, file.patch);
     reading.push({ key: file.filename, path: file.filename, additions: file.additions, deletions: file.deletions, blocks, setAside: aside.reason, keptOpen: aside.keptOpen });
   }
   const off = readingLoad(reading, NO_SWITCHES);

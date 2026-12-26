@@ -90,15 +90,20 @@ export function generatedHeader(text: string): boolean {
         )
     );
 }
+/** Files a bundler or minifier writes: the only ones the minified test reads. */
+const BUNDLE = /\.(?:js|mjs|cjs|css|map)$/i;
 /**
- * Whether a file's text is minified: a line over 5,000 characters, or lines over 500 characters long on average, in its
- * first 64 kB. Source maps and bundles read this way; hand-written code does not.
+ * Whether a file is minified: a bundle or source map (.js, .mjs, .cjs, .css, .map) whose first 64 kB average over 500
+ * characters a line, or whose lines are mostly over 1,000 characters. One long line (a data URI, a table) is not enough,
+ * and source in any other language is never minified by this test.
  */
-export function minifiedText(text: string): boolean {
+export function minifiedText(text: string, path: string): boolean {
+  if (!BUNDLE.test(path)) return false;
   const head = text.slice(0, 65_536);
-  const lines = head.split('\n');
-  if (lines.some((line) => line.length > 5_000)) return true;
-  return head.length >= 2_000 && head.length / lines.length > 500;
+  const lines = head.split('\n').filter((line) => line.length > 0);
+  if (!lines.length || head.length < 2_000) return false;
+  const long = lines.filter((line) => line.length > 1_000).length;
+  return head.length / lines.length > 500 || long / lines.length >= 0.5;
 }
 /** The reason an override gives, so callers can tell the reader's choice from a detected signal. */
 export const OVERRIDE_REASON = 'Your override for this repository and path';

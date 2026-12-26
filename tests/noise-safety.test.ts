@@ -77,6 +77,70 @@ void describe('noise safety: lockfiles', () => {
     assert.ok(lockfileRisks(patch('+[[package]]', '+name = "serde_evil"', '+version = "1.0.0"')).some((r) => /serde_evil/.test(r)), 'Cargo.lock');
     assert.ok(lockfileRisks(patch('+"left-pad@^1.0.0":', '+  version "1.0.0"')).some((r) => /left-pad/.test(r)), 'yarn.lock');
   });
+  void test('a bump reads each hash with its package entry: a new version with a new hash is a normal bump', () => {
+    const cargo = [
+      '@@ -10,9 +10,9 @@',
+      ' [[package]]',
+      ' name = "serde"',
+      '-version = "1.0.200"',
+      '+version = "1.0.201"',
+      ' source = "registry+https://github.com/rust-lang/crates.io-index"',
+      '-checksum = "ddc6f9cc94d67c0e21aaf7eda3a010fd3af78ebf6e096aa6e2e13c79749cce4f"',
+      '+checksum = "780f1cebed1629e4753a1a38a3c72d30b97ec044f0aef68cb26650a3c5cf363c"',
+      ' dependencies = [',
+      '  "serde_derive",',
+      ' ]',
+    ].join('\n');
+    assert.deepEqual(lockfileRisks(cargo), [], 'Cargo.lock');
+    const composer = [
+      '@@ -20,14 +20,14 @@',
+      '         {',
+      '             "name": "monolog/monolog",',
+      '-            "version": "3.5.0",',
+      '+            "version": "3.6.0",',
+      '             "source": {',
+      '                 "type": "git",',
+      '                 "url": "https://github.com/Seldaek/monolog.git",',
+      '-                "reference": "c915e2634718dbc8a4a15c61b0e62e7a44e14448"',
+      '+                "reference": "4b18b21a5527a3d5ffdac2fd35d3ab25a9597654"',
+      '             },',
+      '             "dist": {',
+      '                 "type": "zip",',
+      '-                "url": "https://api.github.com/repos/Seldaek/monolog/zipball/c915e2634718dbc8a4a15c61b0e62e7a44e14448",',
+      '+                "url": "https://api.github.com/repos/Seldaek/monolog/zipball/4b18b21a5527a3d5ffdac2fd35d3ab25a9597654",',
+      '-                "shasum": ""',
+      '+                "shasum": ""',
+    ].join('\n');
+    assert.deepEqual(lockfileRisks(composer), [], 'composer.lock');
+    const berry = [
+      '@@ -40,10 +40,10 @@',
+      ' "lodash@npm:^4.17.0":',
+      '-  version: 4.17.20',
+      '-  resolution: "lodash@npm:4.17.20"',
+      '+  version: 4.17.21',
+      '+  resolution: "lodash@npm:4.17.21"',
+      '   dependencies:',
+      '     a: 1',
+      '     b: 2',
+      '     c: 3',
+      '-  checksum: 10c0/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      '+  checksum: 10c0/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      '   languageName: node',
+    ].join('\n');
+    assert.deepEqual(lockfileRisks(berry), [], 'Yarn 2+');
+    assert.deepEqual(setAsideOf('Cargo.lock', { value: true, reason: 'Known lockfile: Cargo.lock' }, cargo), { reason: 'Known lockfile: Cargo.lock' }, 'A bump is set aside');
+    const sameVersion = [
+      '@@ -10,6 +10,6 @@',
+      ' [[package]]',
+      ' name = "serde"',
+      ' version = "1.0.200"',
+      ' source = "registry+https://github.com/rust-lang/crates.io-index"',
+      '-checksum = "ddc6f9cc94d67c0e21aaf7eda3a010fd3af78ebf6e096aa6e2e13c79749cce4f"',
+      '+checksum = "0000000000000000000000000000000000000000000000000000000000000000"',
+    ].join('\n');
+    assert.ok(lockfileRisks(sameVersion).some((reason) => /same version/.test(reason)), 'A same-version checksum change stays open');
+    assert.ok(setAsideOf('Cargo.lock', { value: true, reason: 'Known lockfile: Cargo.lock' }, sameVersion).keptOpen?.length);
+  });
   void test('a lockfile with no patch cannot be checked, so it stays open', () => {
     assert.deepEqual(lockfileRisks(undefined), ['The diff is too large to check']);
   });

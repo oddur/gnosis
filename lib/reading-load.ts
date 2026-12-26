@@ -1,4 +1,6 @@
 import { blockKey, hidden, type NoiseBlock } from './semantic-noise';
+import { movedLineKeys } from './moved-symbols-view';
+import type { KeptDiff } from './diff-file-memory';
 import { blockSwitches, leadSwitch, switchesLabel, type BlockSwitch, type NoiseSwitch, type NoiseSwitches } from './noise-switches';
 
 /**
@@ -145,4 +147,29 @@ export function readingLoad(files: readonly ReadingFile[], switches: NoiseSwitch
 /** "You read 412 of 1,280 changed lines." */
 export function readingSentence(load: Pick<ReadingLoad, 'changed' | 'toRead'>): string {
   return `You read ${load.toRead.toLocaleString('en-US')} of ${load.changed.toLocaleString('en-US')} changed ${load.changed === 1 ? 'line' : 'lines'}.`;
+}
+
+/** A file of a view's list, before its comparison and openings are read. */
+export interface ReadingListFile extends Omit<ReadingFile, 'blocks' | 'moved' | 'shown'> {
+  /** Its revision key (`changeFileKey`): comparisons, moves and openings are kept under it. */
+  fileKey: string;
+}
+
+/** Where a file's comparison, moves and openings are read from: the app's stores, or a test's. */
+export interface ReadingStores {
+  blocks: (fileKey: string) => ReadingFile['blocks'];
+  marks: (fileKey: string) => Parameters<typeof movedLineKeys>[0] | undefined;
+  opened: (fileKey: string) => KeptDiff | undefined;
+}
+
+/**
+ * Each file as the count reads it: its blocks, the blocks and moved code the reader opened (Show takes them off the
+ * list, lib/diff-file-memory.ts), and the lines moves dim.
+ */
+export function readingInputs(files: readonly ReadingListFile[], stores: ReadingStores): ReadingFile[] {
+  return files.map(({ fileKey, ...file }) => {
+    const marks = stores.marks(fileKey);
+    const opened = stores.opened(fileKey);
+    return { ...file, blocks: stores.blocks(fileKey), shown: opened?.noise, moved: marks?.length && !opened?.moves ? movedLineKeys(marks) : undefined };
+  });
 }

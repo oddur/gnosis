@@ -173,8 +173,14 @@ export function createFileClassificationService(
     async observe(client: Octokit, snapshot: PrChanges, file: PrChangeFile, contents: PrFileContents) {
       const side = file.status === 'deleted' ? contents.before : contents.after;
       if (side.kind !== 'text') return;
-      const minified = minifiedText(side.content);
-      if (!minified && !generatedHeader(side.content)) return;
+      // The base side must carry the signal too: a PR that adds `@generated` to its own file, or adds a file that
+      // says so, must not set it aside (lib/noise-safety.ts). A deleted file's side is its base.
+      const base = contents.before;
+      if (base.kind !== 'text') return;
+      const signal = (text: string) => (minifiedText(text, file.path) ? 'Minified file' : generatedHeader(text) ? 'Generated-code header' : undefined);
+      const reason = signal(side.content);
+      if (!reason || !signal(base.content)) return;
+      const minified = reason === 'Minified file';
       const version = githubCacheFor(client)?.version(),
         value = await record(client, snapshot);
       if (value.headers[file.path]) return;

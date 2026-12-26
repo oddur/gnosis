@@ -1677,9 +1677,8 @@ export function ChangesDiff<A>({
   // Each move's note heads its symbol (lib/moved-symbols-view.ts); only a symbol with a note shows as moved.
   const noteLines = useMemo(() => moveNoteLines(parts, moves?.marks ?? [], split), [parts, moves?.marks, split]);
   // Lines each move carried over unchanged: dimmed, so its real edits read first.
-  // The file's Hidden list can show them again for the session (`movedShown`); Moved code off never dims them.
-  const [movedShown, setMovedShown] = useState(false);
-  const dimMoved = moves?.dim !== false && !movedShown;
+  // Moved code off, or shown from the file's Hidden list for the session (useDiffFileModel), never dims them.
+  const dimMoved = moves?.dim !== false;
   const movedLines = useMemo(() => (dimMoved ? movedLineKeys([...noteLines.keys()]) : new Set<string>()), [noteLines, dimMoved]);
   const latestMovedLines = useRef(movedLines);
   latestMovedLines.current = movedLines;
@@ -1694,7 +1693,7 @@ export function ChangesDiff<A>({
     [file.name, noise?.blocks, noise?.shown, noise && switchesSignature(noise.filter), movedLines]
   );
   const showLedgerEntry = (entry: LedgerEntry) => {
-    if (entry.category === 'moves') setMovedShown(true);
+    if (entry.category === 'moves') moves?.show();
     else if (entry.block) noise?.show([entry.block]);
   };
   // Notes with no row above them in their hunk, by hunk: they head its code.

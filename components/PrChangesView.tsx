@@ -94,7 +94,7 @@ import { readingSymbol, rowDestination, type TopLevelChanges, type TreeSymbolNod
 import type { FileSymbols } from '../lib/tree-symbol-paths';
 import { toast } from './ui/toast';
 import { TOP_LEVEL_ID, type ChangedSymbol } from '../lib/symbol-outline';
-import { inTreeOrder, isSetAside, SET_ASIDE_FOLDER } from '../lib/tree-file-order';
+import { inTreeOrder, isSetAside, movedKey, SET_ASIDE_FOLDER } from '../lib/tree-file-order';
 import { ChangesFileResize } from './ChangesFileResize';
 import { patchBounds, patchExcerpt } from '../lib/chat-citations';
 import type { ChatCitationSource } from './ChatCitation';
@@ -536,6 +536,11 @@ export function PrChangesView({
       (entry) => entry.key
     );
   }, [treeEntriesInOrder, asideKeys]);
+  // The selected file follows its key when it moves into or out of the set-aside folder.
+  useEffect(() => {
+    const moved = movedKey(selected, entries.map((e) => e.key));
+    if (moved) setSelected(moved);
+  }, [entries]);
   const asideFor = (e: Entry) => asideOf.get(isSetAside(e.key) ? e.key.slice(SET_ASIDE_FOLDER.length + 1) : e.key);
   const incomplete = snapshots.some(s => s.filesTruncated) || loadErrors.length > 0 ||
     (!commit && !supplied && snapshots.length < subject.members.length);
@@ -862,14 +867,18 @@ export function PrChangesView({
     publishDiffAppearance(diffAppearance);
     savePreferences({ diffAppearance });
   };
+  // The link's jump is handled once: files that move later (Lockfiles and generated files) must not send the reader back.
+  const handledInitial = useRef<ChangesInitialFile>(undefined);
   useEffect(() => {
-    if (!initialFile || initialFile.dependencies) return;
+    if (!initialFile || initialFile.dependencies || handledInitial.current === initialFile) return;
     const match = entries.find(
       (e) =>
         // The combined diff has one source; its tip may have changed since a brief comment was written.
         (!!supplied || e.snapshot.url === initialFile.url) &&
         (e.file.path === initialFile.path || e.file.previousPath === initialFile.path)
     );
+    // Not found yet: a later load may bring it, and the error says so meanwhile.
+    if (match) handledInitial.current = initialFile;
     if (match && !initialFile.view && initialFile.headSha && match.snapshot.metadata.headSha !== initialFile.headSha) {
       setError('This annotation belongs to an older commit. Open its source on GitHub from Checks.');
     } else if (match && initialFile.item) goToLinkedItem(match, initialFile.item, initialFile.itemAt);
@@ -1891,6 +1900,7 @@ export function PrChangesView({
       ref={workspace}
       className="pr-changes"
       data-diff-layout={layout}
+      data-noise-repo={repositoryOfUrl(noiseUrl)}
       aria-label={commit ? 'Commit changes' : local ? 'Local changes' : 'PR changes'}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && threadsOpen && !e.defaultPrevented && !(e.target as HTMLElement).closest('textarea, input, [contenteditable=true]')) {
