@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import {
   afterLines,
   diffGaps,
@@ -52,7 +52,7 @@ import { useFileMoves } from '../lib/use-moved-symbols';
 import type { MoveMark } from '../lib/moved-symbols-store';
 import { blockKey, fileNoise, patchHunks, quietLines as quietNoiseLines, type FileNoise, type NoiseBlock, type NoiseFilter } from '../lib/semantic-noise';
 import { switchesSignature, type QuietClass } from '../lib/noise-switches';
-import { keepDiff, keptDiff } from '../lib/diff-file-memory';
+import { keepDiff, keptDiff, onKeptNoise, showNoiseBlocks } from '../lib/diff-file-memory';
 import { keepDiffLineInView } from '../lib/diff-layout';
 import { inspectionFiles } from '../lib/inspection-cache';
 import { traceStructure } from '../lib/structure-trace';
@@ -346,25 +346,21 @@ export function useDiffFileModel({
   // Moved and renamed symbols (#398): the PR's moves land for every view of the file revision at once.
   const fileMoves = useFileMoves(fileKey, structure || pathEnabled(codeSettings, previousPath ?? path));
   // Moved code the file's Hidden list showed stays undimmed for the session, though the diff unmounts.
-  const [movesShown, setMovesShown] = useState<{ key: string; value: boolean }>();
-  const movedShown = movesShown?.key === revealKey ? movesShown.value : !!seed?.moves;
+  const movedShown = useSyncExternalStore(onKeptNoise, () => !!keptDiff(revealKey)?.moves);
   const moves = useMemo(
     (): DiffMoves | undefined =>
       fileMoves?.marks.length
         ? {
             marks: fileMoves.marks,
             dim: noiseFilter.moves && !movedShown,
-            show: () => {
-              keepDiff(revealKey, { moves: true });
-              setMovesShown({ key: revealKey, value: true });
-            },
+            show: () => keepDiff(revealKey, { moves: true }),
           }
         : undefined,
     [fileMoves, noiseFilter.moves, movedShown, revealKey]
   );
   // What the reader opened stays open for the session, though the file's diff unmounts as it scrolls away.
-  const [shownNoise, setShownNoise] = useState<{ key: string; value: ReadonlySet<string> }>();
-  const noiseShown = shownNoise?.key === revealKey ? shownNoise.value : (seed?.noise ?? NO_SHOWN_NOISE);
+  // Read live from the session's store: the PR's Hidden list can open a block of a file before or while it shows.
+  const noiseShown = useSyncExternalStore(onKeptNoise, () => keptDiff(revealKey)?.noise ?? NO_SHOWN_NOISE);
   // Changed lines the reader hides and has not opened: the outline leaves them out.
   const quietLines = useMemo(() => (noise.blocks ? quietNoiseLines(noise.blocks, noiseFilter, noiseShown) : undefined), [noise.blocks, filterKey, noiseShown]);
   const diffNoise = useMemo((): DiffNoise | undefined => {
@@ -376,9 +372,7 @@ export function useDiffFileModel({
       shown: noiseShown,
       show: (keys, anchor = true) => {
         if (anchor && sectionRef.current) keepDiffLineInView(sectionRef.current);
-        const value = new Set([...noiseShown, ...keys]);
-        keepDiff(revealKey, { noise: value });
-        setShownNoise({ key: revealKey, value });
+        showNoiseBlocks(revealKey, keys);
       },
       file,
       fileHidden: !!file?.all && !noise.blocks?.some((block) => noiseShown.has(blockKey(block))),

@@ -42,6 +42,13 @@ export function keepDiff(key: string, change: KeptDiff) {
   }
 }
 
+/** Opens quiet blocks of the diff under `key`, by `blockKey`: every view of it, and the PR's Hidden list, read it. */
+export function showNoiseBlocks(key: string, blocks: readonly string[]) {
+  const shown = kept.get(key)?.noise;
+  if (blocks.every((block) => shown?.has(block))) return;
+  keepDiff(key, { noise: new Set([...(shown ?? []), ...blocks]) });
+}
+
 /** Tells `listener` when the reader opens noise or moved code anywhere; the return stops it. */
 export function onKeptNoise(listener: () => void): () => void {
   listeners.add(listener);

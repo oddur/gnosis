@@ -41,6 +41,7 @@ import { MoveNavigation, type MoveTarget } from '../lib/use-moved-symbols';
 import { NO_SWITCHES, ownSwitchesAfter, type NoiseSwitches } from '../lib/noise-switches';
 import { setAsideOf } from '../lib/noise-safety';
 import { useReadingLoad } from '../lib/use-reading-load';
+import { keepDiff, showNoiseBlocks } from '../lib/diff-file-memory';
 import { useRepositorySettings } from '../lib/use-repository-settings';
 import { repositoryKey } from '../lib/repository-settings';
 import { repositoryOfUrl, useNoiseFilter, useQuietSummary } from '../lib/use-semantic-noise';
@@ -2018,8 +2019,11 @@ export function PrChangesView({
             onChange={changeQuiet}
             onShow={(item) => {
               const target = entries.find((e) => e.key === item.key);
-              if (target)
-                void select(item.key, { url: target.snapshot.url, path: target.file.path, headSha: target.snapshot.metadata.headSha, line: item.line, side: item.side });
+              if (!target) return;
+              // Open it for the session first, so it stays open after the jump lands, and leaves the list.
+              if (item.block) showNoiseBlocks(viewKey(target), [item.block]);
+              if (item.category === 'moves') keepDiff(viewKey(target), { moves: true });
+              void select(item.key, { url: target.snapshot.url, path: target.file.path, headSha: target.snapshot.metadata.headSha, line: item.line, side: item.side });
             }}
           />
         )}
