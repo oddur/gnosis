@@ -988,6 +988,21 @@ void app.whenReady().then(async () => {
     await wait(`(()=>{const r=${source}.getBoundingClientRect(),c=document.querySelector('.explanation-document').getBoundingClientRect();return r.top>=c.top-1&&r.bottom<=c.bottom+1})()`);
     await click('Close chat');
     await wait("!document.querySelector('.chat-sheet textarea')");
+    // Asked from the command palette: the palette hands focus back to the page as it closes, after the chat opened.
+    // That is not the reader moving focus on, so the composer still takes it.
+    const key = (keyCode: string, modifiers: Electron.KeyboardInputEvent['modifiers'] = []) => {
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+    };
+    key('k', ['meta']);
+    await wait("!!document.querySelector('.global-command-dialog input[role=combobox]') && document.activeElement?.matches('.global-command-dialog input')");
+    await js(`(()=>{const e=document.querySelector('.global-command-dialog input[role=combobox]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'Ask about this topic');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await wait("document.querySelector('.global-command-results [cmdk-item][aria-selected=true]')?.textContent.includes('Ask about this topic')");
+    key('Return');
+    await wait("!document.querySelector('.global-command-dialog') && document.activeElement?.matches('.chat-sheet textarea')", `{
+      active:document.activeElement?.outerHTML.slice(0,160),calls:${callLogExpression}}`);
+    await click('Close chat');
+    await wait("!document.querySelector('.chat-sheet textarea')");
     await waitSettled(win.webContents, 'explanation-scroll');
     await js(`${source}.focus({preventScroll:true})`);
     await wait(`document.activeElement===${source} && window.deepAll('[data-check-preview]').some(row=>row.dataset.lineNumber==='6')`);

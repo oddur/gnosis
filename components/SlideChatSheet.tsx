@@ -125,26 +125,37 @@ export function SlideChatSheet({
     // A palette opened during the sheet animation owns keyboard focus now.
     if (!topDialog || topDialog.contains(target)) target.focus();
   }, []);
-  // Where focus was when the sheet was asked to open. The composer takes focus later (after the sheet animation, or once
-  // it loads), and only if the reader has not put it elsewhere since: "Back to explanation" pressed meanwhile focuses
-  // the citation it returns to, and the late focus must not take it back to the composer.
-  const focusFrom = useRef<Element | null>(null);
+  // The composer takes focus late (after the sheet animation, or once it loads), unless the reader has since put focus
+  // elsewhere themselves: "Back to explanation" pressed meanwhile focuses the citation it returns to, and the late focus
+  // must not take it back. Only the reader's own press or key counts. Focus a palette or menu hands back as it closes
+  // (a chat asked for from the command palette) is not theirs, and the composer still takes it.
+  const readerMoved = useRef(false);
   const focusComposerIfStill = useCallback(() => {
     const active = document.activeElement;
     const sheet = textareaRef.current?.closest('.chat-sheet');
-    if (active && active !== focusFrom.current && active !== document.body && !sheet?.contains(active)) {
+    if (readerMoved.current && active && active !== document.body && !sheet?.contains(active)) {
       focusPending.current = false;
       return;
     }
     focusComposer();
   }, [focusComposer]);
   useEffect(() => {
-    if (open) {
-      focusPending.current = true;
-      focusFrom.current = document.activeElement;
-      const timer = setTimeout(focusComposerIfStill, 300);
-      return () => clearTimeout(timer);
-    }
+    if (!open) return;
+    focusPending.current = true;
+    readerMoved.current = false;
+    const moved = (event: Event) => {
+      if (!(event.target instanceof Node) || !textareaRef.current?.closest('.chat-sheet')?.contains(event.target)) readerMoved.current = true;
+    };
+    document.addEventListener('pointerdown', moved, true);
+    document.addEventListener('mousedown', moved, true);
+    document.addEventListener('keydown', moved, true);
+    const timer = setTimeout(focusComposerIfStill, 300);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('pointerdown', moved, true);
+      document.removeEventListener('mousedown', moved, true);
+      document.removeEventListener('keydown', moved, true);
+    };
   }, [open, focusRequest, focusComposerIfStill]);
 
   const finishResize = useCallback(() => {
