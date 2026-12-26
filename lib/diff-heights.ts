@@ -157,17 +157,23 @@ function drawing(element: Element) {
 }
 
 /**
- * Whether a diff part in the view above viewport y, or across the view's top edge, has not drawn yet (a slice, or a
- * diff host Pierre has not filled). It shows a placeholder height until it draws; then it takes its real height and
- * pushes whatever is below it down, which the virtualizer makes up for only above the view.
+ * Whether the layout above viewport y in the view, or across the view's top edge, is still to change: a diff part not
+ * drawn yet (a slice, or a diff host Pierre has not filled), which shows a placeholder height until it draws, or a file
+ * row of the Changes stream whose height the stream has not placed the next row for yet. The virtualizer places the
+ * next row only once the row's resize is delivered and React has rendered, which can be frames after the diff drew.
+ * Either way, what is below it is about to move down, and the virtualizer makes up for that only above the view.
  */
-export function diffsDrawingAbove(scroller: Element, y: number): boolean {
+export function diffLayoutPendingAbove(scroller: Element, y: number): boolean {
   const top = scroller.getBoundingClientRect().top;
-  for (const part of scroller.querySelectorAll('.changes-slice, diffs-container')) {
-    if (!part.getClientRects().length || !drawing(part)) continue;
-    const rect = part.getBoundingClientRect();
-    if (rect.bottom > top && rect.top < y) return true;
-  }
+  const above = (rect: DOMRect) => rect.bottom > top && rect.top < y;
+  for (const part of scroller.querySelectorAll('.changes-slice, diffs-container'))
+    if (part.getClientRects().length && drawing(part) && above(part.getBoundingClientRect())) return true;
+  // Rows are absolutely placed one after another: a row and the next one apart or overlapping wait to be placed again.
+  const rows = [...scroller.querySelectorAll<HTMLElement>('.commit-stream-row[data-index]:not([hidden])')]
+    .map((row) => ({ index: Number(row.dataset.index), rect: row.getBoundingClientRect() }))
+    .sort((a, b) => a.index - b.index);
+  for (let i = 0; i + 1 < rows.length; i++)
+    if (rows[i + 1].index === rows[i].index + 1 && above(rows[i].rect) && Math.abs(rows[i].rect.bottom - rows[i + 1].rect.top) >= 1) return true;
   return false;
 }
 

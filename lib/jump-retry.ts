@@ -81,16 +81,17 @@ export interface LineLook {
   still: number;
 }
 /**
- * The jump's line on this frame: its top, and whether it is in view. Undefined while it is not rendered. `drawingAbove`:
- * a diff between the view's top and the line has not drawn yet, so it will push the line down when it does.
+ * The jump's line on this frame: its top, and whether it is in view. Undefined while it is not rendered. `settlingAbove`:
+ * the layout between the view's top and the line is still to change (a diff not drawn yet, a row not placed again yet),
+ * so the line will move down when it does (lib/diff-heights.ts `diffLayoutPendingAbove`).
  */
-export type LineRead = { top: number; inView: boolean; drawingAbove?: boolean } | undefined;
+export type LineRead = { top: number; inView: boolean; settlingAbove?: boolean } | undefined;
 /**
  * - `wait`: the line is not rendered yet; look again when the diff renders more.
  * - `scroll`: the line is rendered but out of view; scroll to it, then look again next frame.
- * - `hold`: in view, but it moved since the last frame (late rows above it), or a diff above it has still to draw; look
- *   again next frame.
- * - `landed`: in view at the same place two frames running, with nothing above it still to draw.
+ * - `hold`: in view, but it moved since the last frame (late rows above it), or the layout above it is still to change;
+ *   look again next frame.
+ * - `landed`: in view at the same place two frames running, with the layout above it at rest.
  * - `over`: JUMP_CEILING_MS passed first.
  */
 export type LineAction = 'wait' | 'scroll' | 'hold' | 'landed' | 'over';
@@ -100,7 +101,7 @@ export function lookForLine(look: LineLook, read: LineRead, elapsed: number): { 
   if (read?.inView) {
     const same = look.top !== undefined && Math.abs(read.top - look.top) < 1;
     const still = same ? look.still + 1 : 1;
-    if (still >= 2 && !read.drawingAbove) return { action: 'landed', look: { top: read.top, still } };
+    if (still >= 2 && !read.settlingAbove) return { action: 'landed', look: { top: read.top, still } };
     if (jumpOutOfTime(elapsed)) return { action: 'over', look: { top: read.top, still } };
     return { action: 'hold', look: { top: read.top, still } };
   }
