@@ -210,7 +210,7 @@ export function NoiseLedgerList({
             </h4>
             <ul className="noise-ledger-entries">
               {list.slice(0, ENTRY_LIMIT).map((entry, index) => (
-                <li key={`${entry.key}:${entry.block ?? entry.category}:${index}`} className="noise-ledger-entry" data-ledger-entry={entry.category}>
+                <li key={`${entry.key}:${entry.block ?? entry.category}:${index}`} className="noise-ledger-entry" data-ledger-entry={entry.category} data-ledger-path={entry.path}>
                   {showPath && (
                     <span className="noise-ledger-path" title={entry.path}>
                       {entry.path.split('/').at(-1)}

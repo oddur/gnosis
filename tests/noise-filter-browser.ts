@@ -534,7 +534,7 @@ void app.whenReady().then(async () => {
     assert.ok(changesLedger && changesLedger.total > 0 && changesLedger.entries.includes('quotes') && changesLedger.entries.includes('comments'), 'The file lists its hidden pieces');
     // Show, from the PR's Hidden list, goes to the quote-style hunk and opens it.
     // Opened, found and clicked in one go: a popover the page closes meanwhile (focus moving on a slow runner) opens again.
-    await wait(`(()=>{if(!document.querySelector('.quiet-popover'))document.querySelector('[data-noise-ledger-chip]').click();const b=document.querySelector('.quiet-popover [data-ledger-category=quotes] [data-ledger-show]');b?.click();return !!b})()`);
+    await wait(`(()=>{if(!document.querySelector('.quiet-popover'))document.querySelector('[data-noise-ledger-chip]').click();const b=document.querySelector('.quiet-popover [data-ledger-category=quotes] [data-ledger-path="src/noise/mixed.ts"] [data-ledger-show]');b?.click();return !!b})()`, 500);
     await wait(`![...document.querySelectorAll(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-bar]')})].some(e=>e.getAttribute('data-noise-bar')==='Quote style only')`, 500);
     await js(`document.querySelector('.quiet-popover')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
     await wait(`!document.querySelector('.quiet-popover')`);
