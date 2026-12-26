@@ -89,7 +89,7 @@ import { useCommandCenter, type AppCommand } from '../lib/command-center';
 import { inFrontPanel } from './GitHubReviewThread';
 import { firstChangedLine, openInEditor, prRepository, useOpenInEditorLabel } from '../lib/open-in-editor';
 import { patchHunks } from '../lib/semantic-noise';
-import { collapseTargets, foldFiles, syncFolds, useOpenViewed, type CollapseKind } from '../lib/changes-folds';
+import { collapseTargets, foldFiles, syncFolds, unfoldFile, useOpenViewed, type CollapseKind } from '../lib/changes-folds';
 import { markReviewSymbols, registerCountedSymbols, releaseHeld, setBeforeCollapse, useHeldFiles } from '../lib/symbol-file-sync';
 import { readingSymbol, rowDestination, type TopLevelChanges, type TreeSymbolNode } from '../lib/tree-symbols';
 import type { FileSymbols } from '../lib/tree-symbol-paths';
@@ -654,9 +654,16 @@ export function PrChangesView({
   const foldScope = useId();
   // Collapse viewed files folds the Viewed files that show open now; the others are collapsed already.
   const openViewed = useOpenViewed(foldScope);
-  // A file set aside starts collapsed, once: opening it, or a jump to it, keeps it open.
+  // A file set aside starts collapsed, once: opening it, or a jump to it, keeps it open. A file no longer set aside (the
+  // switch off) opens again, and folds again when it is set aside next.
   const foldedAside = useRef(new Set<string>());
   useEffect(() => {
+    const now = new Set(entries.filter((e) => isSetAside(e.key)).map((e) => viewKey(e)));
+    for (const key of [...foldedAside.current])
+      if (!now.has(key)) {
+        foldedAside.current.delete(key);
+        unfoldFile(foldScope, key);
+      }
     if (!asideKeys) return;
     const aside = entries.filter((e) => isSetAside(e.key) && !foldedAside.current.has(viewKey(e)));
     for (const e of aside) foldedAside.current.add(viewKey(e));
