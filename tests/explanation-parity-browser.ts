@@ -1,5 +1,7 @@
 import { clickControl } from './workbench-controls';
-import { DIFF_LAYOUT_KEYS, loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { DIFF_LAYOUT_KEYS, loadWorkbenchPage, screenshotsEnabled, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import fs from 'node:fs';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { scopeAfter, scopeBefore } from './fixtures/syntax-scope';
@@ -145,6 +147,39 @@ void app.whenReady().then(async () => {
     }
     await js(`document.documentElement.classList.toggle('dark',false)`);
     await settle();
+  };
+  /**
+   * With screenshots on: the hunk of `total += 30 * 2;` in Changes, light and dark, with Syntax tokens on (after) and
+   * off (before, Pierre's word marks), written to GNOSIS_SCREENSHOT_DIR as token-diff-<before|after>-<theme>.png.
+   */
+  const tokenShots = async () => {
+    const dir = process.env.GNOSIS_SCREENSHOT_DIR ?? path.resolve('.impeccable/review/explanation-parity');
+    fs.mkdirSync(dir, { recursive: true });
+    const row = `window.deepAll('[data-line]',document.querySelector('.commit-stream-row[data-file="src/scope.ts"]')).find(e=>e.dataset.lineType==='change-addition'&&e.textContent.trim()==='total += 30 * 2;')`;
+    const shoot = async (label: string) => {
+      await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const r=${row};s.scrollTop+=r.getBoundingClientRect().top-s.getBoundingClientRect().top-160})()`);
+      for (const dark of [false, true]) {
+        await js(`document.documentElement.classList.toggle('dark',${dark})`);
+        await settle();
+        const r = await js<{ x: number; y: number; width: number; height: number }>(region('.commit-diff-stream', 60, 240));
+        fs.writeFileSync(path.join(dir, `token-diff-${label}-${dark ? 'dark' : 'light'}.png`), (await win.webContents.capturePage(r)).toPNG());
+      }
+      await js(`document.documentElement.classList.toggle('dark',false)`);
+      await settle();
+    };
+    const toggle = async (on: boolean) => {
+      const button = `[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.getAttribute('title')==='Diff appearance'||e.textContent.trim()==='Diff appearance'))`;
+      await wait(`!!${button}`);
+      await js(`(()=>{const e=${button};e.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));e.click()})()`);
+      await wait(`!!document.querySelector('[data-syntax-tokens-toggle]')`);
+      await js(`(()=>{const e=document.querySelector('[data-syntax-tokens-toggle]');if(e.checked!==${on})e.click()})()`);
+      await js(`document.querySelector('[role=dialog]')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+      await wait(`!!${row}&&${row}.hasAttribute('data-token-diff')===${on}`);
+    };
+    await shoot('after');
+    await toggle(false);
+    await shoot('before');
+    await toggle(true);
   };
   /** A region of a scroller: its full width, from `top` px below its top edge, `height` tall. */
   const region = (scroller: string, top: number, height: number) =>
@@ -307,6 +342,7 @@ void app.whenReady().then(async () => {
       return found;
     };
     const changesTokens = await tokenCheck('Changes', changesRow);
+    if (screenshotsEnabled()) await tokenShots();
     await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const h=document.querySelector(${JSON.stringify(changesRow)}+' [data-show-definition]').closest('.diff-gap');s.scrollTop+=h.getBoundingClientRect().top-s.getBoundingClientRect().top-140})()`);
     await capture('changes-unpinned', region('.commit-diff-stream', 0, 420));
     if (shots) {
