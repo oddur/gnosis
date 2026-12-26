@@ -125,13 +125,27 @@ export function SlideChatSheet({
     // A palette opened during the sheet animation owns keyboard focus now.
     if (!topDialog || topDialog.contains(target)) target.focus();
   }, []);
+  // Where focus was when the sheet was asked to open. The composer takes focus later (after the sheet animation, or once
+  // it loads), and only if the reader has not put it elsewhere since: "Back to explanation" pressed meanwhile focuses
+  // the citation it returns to, and the late focus must not take it back to the composer.
+  const focusFrom = useRef<Element | null>(null);
+  const focusComposerIfStill = useCallback(() => {
+    const active = document.activeElement;
+    const sheet = textareaRef.current?.closest('.chat-sheet');
+    if (active && active !== focusFrom.current && active !== document.body && !sheet?.contains(active)) {
+      focusPending.current = false;
+      return;
+    }
+    focusComposer();
+  }, [focusComposer]);
   useEffect(() => {
     if (open) {
       focusPending.current = true;
-      const timer = setTimeout(focusComposer, 300);
+      focusFrom.current = document.activeElement;
+      const timer = setTimeout(focusComposerIfStill, 300);
       return () => clearTimeout(timer);
     }
-  }, [open, focusRequest, focusComposer]);
+  }, [open, focusRequest, focusComposerIfStill]);
 
   const finishResize = useCallback(() => {
     const drag = dragging.current;
@@ -259,7 +273,7 @@ export function SlideChatSheet({
           onRemoveQuote={onQuotedCodeConsumed}
           textareaRef={textareaRef}
           onReady={() => {
-            if (focusPending.current) focusComposer();
+            if (focusPending.current) focusComposerIfStill();
           }}
         />
       </Suspense>
