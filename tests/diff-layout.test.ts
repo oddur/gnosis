@@ -333,6 +333,23 @@ void test('readerLineCorrection scrolls by how far the reader’s line moved ins
   assert.equal(readerLineCorrection(undefined, 580, false), 0);
 });
 
+void test('keepsPlaceOnRowResize keeps the view in place for rows above it, and for a drawing row across its top', async () => {
+  const { keepsPlaceOnRowResize } = await import('../lib/diff-layout');
+  const view = { top: 633, backward: false, drawingAtTop: false };
+  // A row in or below the view changed below the top: the view stays where it is.
+  assert.equal(keepsPlaceOnRowResize({ start: 740, end: 854, measured: true }, view), false);
+  assert.equal(keepsPlaceOnRowResize({ start: 633, end: 747, measured: true }, view), false);
+  // A row wholly above the view moves what is in it, except while the reader scrolls back up.
+  assert.equal(keepsPlaceOnRowResize({ start: 480, end: 594, measured: true }, view), true);
+  assert.equal(keepsPlaceOnRowResize({ start: 480, end: 594, measured: true }, { ...view, backward: true }), false);
+  // A row's first size corrects its estimate wherever its top is above the view's.
+  assert.equal(keepsPlaceOnRowResize({ start: 594, end: 834, measured: false }, view), true);
+  // Across the top edge: the reader-line correction keeps a line the reader sees; a row still drawing under its first
+  // pixels pushes the next file down, so the view follows.
+  assert.equal(keepsPlaceOnRowResize({ start: 594, end: 740, measured: true }, view), false);
+  assert.equal(keepsPlaceOnRowResize({ start: 594, end: 740, measured: true }, { ...view, drawingAtTop: true }), true);
+});
+
 /** A diff (`block`) in `page`'s scroller, its top above the view, with one line 20 px into the view. */
 function keptLinePage(page: ReturnType<typeof followPage>) {
   const line = {
