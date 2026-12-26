@@ -113,7 +113,7 @@ export function diffLayoutHistoryExpression(keys: readonly string[] = DIFF_LAYOU
 export const installCallLogExpression = `(()=>{if(window.__callLog)return;const log=window.__callLog=[];
   const stack=()=>new Error().stack.split('\\n').slice(3,9).map(s=>s.trim().replace(/^at /,'').replace(/https?:\\/\\/[^/]+/g,'').replace(/\\?[^:)]*/g,'')).join(' < ');
   const name=e=>e?(e.localName+(e.className&&typeof e.className==='string'?'.'+e.className.split(' ').slice(0,2).join('.'):'')+(e.dataset?.lineNumber?'#L'+e.dataset.lineNumber:'')):String(e);
-  const push=n=>{log.push({t:Math.round(performance.now()),...n});if(log.length>80)log.shift()};
+  const push=n=>{log.push({t:Math.round(performance.now()),...n});if(log.length>150)log.shift()};
   const scrollers='.commit-diff-stream, .explanation-document, [data-diff-scroller]';
   const d=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
   Object.defineProperty(Element.prototype,'scrollTop',{configurable:true,get(){return d.get.call(this)},set(v){if(this.matches(scrollers))push({kind:'scrollTop=',el:name(this),from:Math.round(d.get.call(this)),to:Math.round(v),stack:stack()});d.set.call(this,v)}});
@@ -123,6 +123,11 @@ export const installCallLogExpression = `(()=>{if(window.__callLog)return;const 
   document.addEventListener('scroll',e=>{const el=e.target;if(el instanceof Element&&el.matches(scrollers))push({kind:'scrolled',el:name(el),top:Math.round(el.scrollTop)})},{capture:true,passive:true});
   window.addEventListener('blur',()=>push({kind:'window-blur'}));window.addEventListener('focus',()=>push({kind:'window-focus'}));
   document.addEventListener('visibilitychange',()=>push({kind:'visibility',state:document.visibilityState}));
+  // Each file row's size in the Changes stream, where it starts in the scroller's content, and the scroller's place.
+  const rows=new ResizeObserver(entries=>{for(const entry of entries){const row=entry.target,s=row.closest('.commit-diff-stream');if(!s)continue;
+    push({kind:'row',file:row.dataset.file?.split(':').pop(),start:Math.round(row.getBoundingClientRect().top-s.getBoundingClientRect().top+d.get.call(s)),h:Math.round(entry.contentRect.height),scrollTop:Math.round(d.get.call(s)),scrollHeight:s.scrollHeight})}});
+  const seen=new WeakSet();const watch=()=>{for(const row of document.querySelectorAll('.commit-stream-row'))if(!seen.has(row)){seen.add(row);rows.observe(row)}};
+  watch();new MutationObserver(watch).observe(document.body,{childList:true,subtree:true});
 })()`;
 
 /** The call log `installCallLogExpression` keeps, compacted: runs of plain 'scrolled' entries keep their last. */

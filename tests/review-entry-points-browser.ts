@@ -125,7 +125,7 @@ void app.whenReady().then(async () => {
             stream: (() => { const s = link.closest('.commit-diff-stream'); return s && { top: s.scrollTop, height: s.scrollHeight, client: s.clientHeight, box: s.getBoundingClientRect().toJSON() }; })(),
             file: link.closest('[data-file-key], section')?.getBoundingClientRect().top,
             rows: (() => { const deep = (r) => [...r.querySelectorAll('[data-line]'), ...[...r.querySelectorAll('*')].filter(e => e.shadowRoot).flatMap(e => deep(e.shadowRoot))];
-              return deep(document).filter(r => r.dataset.lineNumber === '35').map(r => [r.dataset.filePath, Math.round(r.getBoundingClientRect().top)]); })() };
+              return deep(document).filter(r => r.dataset.line === '35' || r.dataset.lineNumber === '35').map(r => [r.dataset.lineType, Math.round(r.getBoundingClientRect().top), r.getRootNode().host?.closest('.commit-stream-row')?.dataset.file]); })() };
         }).concat([{ history: ${diffLayoutHistoryExpression()}, calls: ${callLogExpression} }])`,
       });
     };
