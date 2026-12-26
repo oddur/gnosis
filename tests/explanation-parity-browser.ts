@@ -149,24 +149,35 @@ void app.whenReady().then(async () => {
     await settle();
   };
   /**
-   * With screenshots on: the hunk of `total += 30 * 2;` in Changes, light and dark, with Syntax tokens on (after) and
-   * off (before, Pierre's word marks), written to GNOSIS_SCREENSHOT_DIR as token-diff-<before|after>-<theme>.png.
+   * With screenshots on: three changed lines of src/scope.ts in Changes, in the app's light and dark themes, with Syntax
+   * tokens on (after) and off (before: Pierre's word marks), written to GNOSIS_SCREENSHOT_DIR as
+   * token-diff-<line>-<before|after>-<theme>.png.
    */
   const tokenShots = async () => {
     const dir = process.env.GNOSIS_SCREENSHOT_DIR ?? path.resolve('.impeccable/review/explanation-parity');
     fs.mkdirSync(dir, { recursive: true });
-    const row = `window.deepAll('[data-line]',document.querySelector('.commit-stream-row[data-file="src/scope.ts"]')).find(e=>e.dataset.lineType==='change-addition'&&e.textContent.trim()==='total += 30 * 2;')`;
+    const rowOf = (text: string) =>
+      `window.deepAll('[data-line]',document.querySelector('.commit-stream-row[data-file="src/scope.ts"]')).find(e=>e.dataset.lineType==='change-addition'&&e.textContent.trim()===${JSON.stringify(text)})`;
+    const lines: [string, string][] = [
+      ['call', 'result.push(join(root, name.trim()));'],
+      ['string', "expect(resolvePaths('/r', [' a '])).toEqual(['/r/a']);"],
+      ['operator', 'total += 30 * 2;'],
+    ];
     const shoot = async (label: string) => {
-      await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const r=${row};s.scrollTop+=r.getBoundingClientRect().top-s.getBoundingClientRect().top-160})()`);
-      for (const dark of [false, true]) {
-        await js(`document.documentElement.classList.toggle('dark',${dark})`);
-        await settle();
-        const r = await js<{ x: number; y: number; width: number; height: number }>(region('.commit-diff-stream', 60, 240));
-        fs.writeFileSync(path.join(dir, `token-diff-${label}-${dark ? 'dark' : 'light'}.png`), (await win.webContents.capturePage(r)).toPNG());
+      for (const [name, text] of lines) {
+        await wait(`!!${rowOf(text)}`);
+        await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const r=${rowOf(text)};s.scrollTop+=r.getBoundingClientRect().top-s.getBoundingClientRect().top-160})()`);
+        for (const dark of [false, true]) {
+          await js(`document.documentElement.classList.toggle('dark',${dark})`);
+          await settle();
+          const r = await js<{ x: number; y: number; width: number; height: number }>(region('.commit-diff-stream', 80, 200));
+          fs.writeFileSync(path.join(dir, `token-diff-${name}-${label}-${dark ? 'dark' : 'light'}.png`), (await win.webContents.capturePage(r)).toPNG());
+        }
       }
       await js(`document.documentElement.classList.toggle('dark',false)`);
       await settle();
     };
+    const operator = rowOf('total += 30 * 2;');
     const toggle = async (on: boolean) => {
       const button = `[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.getAttribute('title')==='Diff appearance'||e.textContent.trim()==='Diff appearance'))`;
       await wait(`!!${button}`);
@@ -174,7 +185,7 @@ void app.whenReady().then(async () => {
       await wait(`!!document.querySelector('[data-syntax-tokens-toggle]')`);
       await js(`(()=>{const e=document.querySelector('[data-syntax-tokens-toggle]');if(e.checked!==${on})e.click()})()`);
       await js(`document.querySelector('[role=dialog]')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
-      await wait(`!!${row}&&${row}.hasAttribute('data-token-diff')===${on}`);
+      await wait(`!!${operator}&&${operator}.hasAttribute('data-token-diff')===${on}`);
     };
     await shoot('after');
     await toggle(false);
