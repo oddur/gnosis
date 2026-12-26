@@ -2343,8 +2343,16 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
 .noise-ledger-file > summary svg { flex:none; color:var(--diff-header-muted); transition:rotate 120ms ease-out; }
 .noise-ledger-file[open] > summary svg { rotate:90deg; }
 .noise-ledger-file > summary:focus-visible { outline:2px solid var(--code-ring); outline-offset:-2px; }
-.noise-ledger-file-list { padding:4px var(--diff-code-inset) 6px; background:var(--diff-code-bg, #171719); color:var(--diff-header-fg); }
-.noise-ledger-file-list .noise-ledger-heading, .noise-ledger-file-list .noise-ledger-why, .noise-ledger-file-list .noise-ledger-lines { color:var(--diff-header-muted); }
+/* The list is not a gap bar, so it takes the bars' code colours and text column itself. */
+.noise-ledger-file-list {
+  --diff-header-bg:var(--diff-code-header, color-mix(in oklab, color-mix(in oklab, var(--diff-code-bg, #171719) 88%, var(--diff-code-fg, #e2e2e5)) 92%, var(--code-neutral)));
+  --diff-header-fg:var(--diff-code-fg, #e2e2e5);
+  --diff-header-muted:var(--diff-code-muted, color-mix(in oklab, var(--diff-header-fg) 80%, var(--diff-header-bg)));
+  padding:2px 16px 8px calc(var(--diff-number-width, 3ch) + 5ch + 2px); background:var(--diff-code-bg, #171719); color:var(--diff-header-fg); font-size:var(--type-caption);
+}
+.noise-ledger-file-list .noise-ledger-groups { max-width:72ch; margin-bottom:0; }
+.noise-ledger-file-list .noise-ledger-heading, .noise-ledger-file-list .noise-ledger-lines { color:var(--diff-header-muted); }
+.noise-ledger-file-list .noise-ledger-why { color:var(--diff-header-fg); }
 .noise-ledger-file-list .noise-ledger-show { color:var(--code-info-strong); }
 .noise-ledger-file-list .noise-ledger-show:hover { background:color-mix(in srgb, var(--code-info) 18%, transparent); }
 .noise-ledger-file-list .noise-ledger-show:focus-visible { outline-color:var(--code-ring); }
