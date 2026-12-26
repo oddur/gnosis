@@ -16,8 +16,8 @@ const ICONS: Record<NoiseSwitch, LucideIcon> = {
 };
 
 /** Each switch with its icon and words (lib/noise-switches.ts). `detail` says why its changes are safe to hide. */
-export const QUIET_KINDS = NOISE_SWITCHES.map((info) => ({ ...info, key: info.id, Icon: ICONS[info.id] }));
-export const quietKindInfo = (key: NoiseSwitch) => ({ ...noiseSwitchInfo(key), key, Icon: ICONS[key] });
+export const QUIET_KINDS = NOISE_SWITCHES.map((info) => ({ ...info, Icon: ICONS[info.id] }));
+export const quietKindInfo = (id: NoiseSwitch) => ({ ...noiseSwitchInfo(id), Icon: ICONS[id] });
 
 /** What a file header says about its hidden changes (#396), after its `+N −M`. */
 export interface QuietHeader {
