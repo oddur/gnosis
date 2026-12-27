@@ -371,3 +371,68 @@ void describe('dependency summary: uv and Poetry', () => {
     assert.ok(!allFold('poetry.lock', patchOf(poetryLock(poetryPackage('anyio', '4.3.0')), poetryLock(git))));
   });
 });
+
+// ── Review round 1: folds that must fail closed ─────────────────────────────
+
+void describe('dependency summary: aliases, registries and sensitive places', () => {
+  void test('an alias swap is a chip: npm name field and tarball, Yarn classic and 2+, pnpm', () => {
+    // npm: node_modules/foo now installs evil.
+    const foo = (extra: Record<string, unknown>) => npmLock('18.2.0', { 'node_modules/foo': extra });
+    const npmPatch = patchOf(foo(pkg('1.0.0', {}, 'foo')), foo({ name: 'evil', ...pkg('2.0.0', {}, 'evil') }));
+    const npm = dependencySummary('package-lock.json', npmPatch);
+    assert.ok(has(npm, 'alias', 'foo'), `npm: ${JSON.stringify(npm?.risks)}`);
+    assert.equal(allFold('package-lock.json', npmPatch), false, 'npm: it does not fold');
+    // The tarball alone names another package, without a name field.
+    const tarballOnly = patchOf(foo(pkg('1.0.0', {}, 'foo')), foo({ ...pkg('2.0.0', {}, 'foo'), resolved: 'https://registry.npmjs.org/evil/-/evil-2.0.0.tgz' }));
+    assert.ok(has(dependencySummary('package-lock.json', tarballOnly), 'alias', 'foo'), 'npm: the tarball names evil');
+    // Yarn classic: the resolved tarball is another package's.
+    const classic = patchOf(yarnClassic('4.17.20'), yarnClassic('4.17.21', undefined, 'https://registry.yarnpkg.com/evil/-/evil-4.17.21.tgz#abc'));
+    assert.ok(has(dependencySummary('yarn.lock', classic), 'alias', 'lodash'), 'Yarn classic');
+    // Yarn 2+: the resolution names another package.
+    const berry = patchOf(yarnBerry('4.17.20'), yarnBerry('4.17.21', undefined, 'evil@npm:4.17.21'));
+    assert.ok(has(dependencySummary('yarn.lock', berry), 'alias', 'lodash'), 'Yarn 2+');
+    assert.equal(allFold('yarn.lock', berry), false);
+    // pnpm: a dependency list's version now names another package.
+    const pnpm = patchOf(pnpmLock('18.2.0'), pnpmLock('18.2.0').replace('      loose-envify: 1.4.0', '      loose-envify: evil@1.4.0'));
+    assert.ok(has(dependencySummary('pnpm-lock.yaml', pnpm), 'alias', 'loose-envify'), 'pnpm');
+  });
+
+  void test('with the old registry out of view, a source other than the default is a chip', () => {
+    // A long entry pushes the old `resolved` out of the hunk's context; a nested copy is added from another host.
+    const filler = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`f${i}`, `v${i}`]));
+    const fooEntry = { version: '1.0.0', ...filler, resolved: 'https://registry.npmjs.org/foo/-/foo-1.0.0.tgz', integrity: 'sha512-foo' };
+    const before = npmLock('18.2.0', { 'node_modules/foo': fooEntry });
+    // Added just above it: the hunk shows foo's header and version as context, never its `resolved`.
+    const after = npmLock('18.2.0', { 'node_modules/bar/node_modules/foo': pkg('2.0.0', {}, 'foo', 'evil.example'), 'node_modules/foo': fooEntry });
+    const patch = patchOf(before, after);
+    assert.match(patch, /"node_modules\/foo": \{\n +"version": "1\.0\.0"/, 'The old entry shows, without its resolved');
+    assert.doesNotMatch(patch, /foo-1\.0\.0\.tgz/);
+    const summary = dependencySummary('package-lock.json', patch);
+    assert.ok(has(summary, 'source', 'foo'), `${JSON.stringify(summary?.risks)}\n${patch}`);
+    assert.equal(allFold('package-lock.json', patch), false);
+  });
+
+  void test('registries compare whole: another index on github.com, and wheels from github.com', () => {
+    const base = [crate('anyhow', '1.0.80'), crate('serde', '1.0.196')];
+    const moved = [crate('anyhow', '1.0.81', undefined, 'registry+https://github.com/attacker/index'), crate('serde', '1.0.196')];
+    const cargo = patchOf(cargoLock(...base), cargoLock(...moved));
+    assert.ok(has(dependencySummary('Cargo.lock', cargo), 'source', 'anyhow'), 'Cargo: another index');
+    assert.equal(allFold('Cargo.lock', cargo), false);
+    const swapped = uvLock(uvPackage('anyio', '4.4.0').replaceAll('https://files.pythonhosted.org/packages/bb/', 'https://github.com/attacker/releases/'));
+    const uv = patchOf(uvLock(uvPackage('anyio', '4.3.0')), swapped);
+    assert.ok(dependencySummary('uv.lock', uv)?.risks.some((risk) => risk.kind === 'source'), 'uv: wheels from github.com');
+    assert.equal(allFold('uv.lock', uv), false);
+    // The default index still folds.
+    assert.ok(allFold('Cargo.lock', patchOf(cargoLock(...base), cargoLock(crate('anyhow', '1.0.81'), crate('serde', '1.0.196')))));
+  });
+
+  void test('a lockfile in a security-sensitive place keeps its summary and folds nothing', () => {
+    const patch = patchOf(npmLock('18.2.0'), npmLock('18.3.1'));
+    for (const path of ['.github/actions/deploy/package-lock.json', 'services/auth/package-lock.json']) {
+      assert.ok(dependencySummary(path, patch), `${path}: the summary`);
+      assert.equal(openLines(path, patch).length, (dependencyBlocks(path, patch) ?? []).length, `${path}: every block stays open`);
+      assert.ok((dependencyBlocks(path, patch) ?? []).length > 0);
+    }
+    assert.ok(allFold('package-lock.json', patch), 'The same bump at the root folds');
+  });
+});

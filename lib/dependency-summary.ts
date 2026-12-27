@@ -1,5 +1,5 @@
-import { changeBlocks, type NoiseBlock } from './semantic-noise';
-import { hasHiddenCharacters, setAsideOf } from './noise-safety';
+import { changeBlocks, keptOpen, SENSITIVE_REASON, type NoiseBlock } from './semantic-noise';
+import { hasHiddenCharacters, sensitiveChange, setAsideOf } from './noise-safety';
 
 /**
  * Dependency bumps in one line: a lockfile's diff read into "react 18.2.0 → 18.3.1 · 3 transitive updated · 1 removed",
@@ -14,7 +14,9 @@ import { hasHiddenCharacters, setAsideOf } from './noise-safety';
  *
  * Always open, never folded, each with a chip that goes to its line:
  * - a package new to the lockfile, direct or transitive;
- * - a changed registry or host for a package;
+ * - a changed registry for a package (the whole registry source, not only its host), or one other than the
+ *   ecosystem's default when the old one is out of view;
+ * - an alias: a package entry whose name changed, or whose tarball or resolution names another package;
  * - a changed integrity hash or checksum for the same version;
  * - a new install script (`hasInstallScript`, pnpm's `requiresBuild`);
  * - a Git, URL or path dependency (a local path, `link:`, `file:`, a patched package, a Go `replace`).
@@ -25,7 +27,7 @@ import { hasHiddenCharacters, setAsideOf } from './noise-safety';
  */
 
 export type DependencyFormat = 'npm' | 'pnpm' | 'yarn' | 'cargo' | 'go-sum' | 'go-mod' | 'uv' | 'poetry';
-export type RiskKind = 'new-package' | 'source' | 'integrity' | 'install-script' | 'git' | 'url' | 'path';
+export type RiskKind = 'new-package' | 'source' | 'integrity' | 'install-script' | 'git' | 'url' | 'path' | 'alias';
 
 export interface DependencyChange {
   name: string;
@@ -130,7 +132,7 @@ const lineKey = (side: Side, line: number) => `${side === 'before' ? 'b' : 'a'}$
 
 // ── Entries ──────────────────────────────────────────────────────────────────
 
-type Source = { kind: 'registry' | 'git' | 'url' | 'path'; host?: string; text: string };
+type Source = { kind: 'registry' | 'git' | 'url' | 'path'; host?: string; text: string; /** Yarn 2+: the package its resolution names. */ resolves?: string };
 
 interface Entry {
   side: Side;
@@ -172,15 +174,59 @@ const unquote = (text: string) => text.trim().replace(/,$/, '').trim().replace(/
 const indentOf = (text: string) => /^ */.exec(text)?.[0].length ?? 0;
 const closing = (text: string) => /^\s*[}\]][,]?\s*$/.test(text);
 
-/** Registries whose host a new package may come from without a chip of its own: the ecosystems' defaults. */
-const DEFAULT_HOSTS = new Set([
-  'registry.npmjs.org',
-  'registry.yarnpkg.com',
-  'github.com', // crates.io's index
-  'index.crates.io',
-  'pypi.org',
-  'files.pythonhosted.org',
+/**
+ * The ecosystems' default registries, as whole sources: npm and Yarn tarball bases, Yarn 2+'s configured `npm:`
+ * registry, crates.io's index (Git and sparse) and PyPI. Compared as whole text, so another index on the same host
+ * (`registry+https://github.com/someone/index`) is another registry.
+ */
+const DEFAULT_REGISTRIES = new Set([
+  'https://registry.npmjs.org',
+  'https://registry.yarnpkg.com',
+  'npm:',
+  'registry+https://github.com/rust-lang/crates.io-index',
+  'sparse+https://index.crates.io',
+  'https://pypi.org/simple',
 ]);
+/** Hosts a uv or Poetry artifact may come from without a chip of its own: PyPI's. */
+const ARTIFACT_HOSTS = new Set(['pypi.org', 'files.pythonhosted.org']);
+
+/** A registry tarball URL's package name and registry base: `https://r.example/@s/n/-/n-1.0.0.tgz`. */
+function registryTarball(url: string): { name: string; file: string; base: string } | undefined {
+  const clean = url.split(/[#?]/)[0];
+  const at = clean.indexOf('/-/');
+  if (at < 0) return undefined;
+  const parts = clean.slice(0, at).split('/');
+  let name = decodeURIComponentSafe(parts.pop() ?? '');
+  if (parts.at(-1)?.startsWith('@')) name = `${parts.pop()}/${name}`;
+  return { name, file: clean.slice(at + 3), base: parts.join('/') };
+}
+function decodeURIComponentSafe(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+/** The package a registry source names, when it names one: a tarball's path, a Yarn 2+ resolution's name. */
+function namedPackage(source: Source): string | undefined {
+  if (source.kind !== 'registry') return undefined;
+  if (source.resolves) return source.resolves;
+  return registryTarball(source.text)?.name;
+}
+/** Whether a registry source names another package than its entry: an alias, even from the same registry. */
+function aliased(source: Source, name: string | undefined): boolean {
+  if (source.kind !== 'registry' || !name) return false;
+  const named = namedPackage(source);
+  if (named !== undefined && named !== name) return true;
+  const tarball = registryTarball(source.text);
+  return !!tarball && !tarball.file.startsWith(`${name.split('/').at(-1)}-`);
+}
+/** A registry source as one comparable text: a tarball's registry base, else the source as written. */
+function registryOf(source: Source): string {
+  if (source.resolves !== undefined) return 'npm:';
+  const tarball = registryTarball(source.text);
+  return (tarball ? tarball.base : source.text).trim().replace(/\/+$/, '');
+}
 
 function hostOf(url: string): string | undefined {
   const match = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/\s]+@)?([^/\s:?#]+)/i.exec(url);
@@ -320,6 +366,8 @@ function readNpm(rows: readonly Row[]): Parsed {
         continue;
       }
       const value = unquote(raw);
+      // An entry's own `name` is an alias's real package: a changed one installs another package under this path.
+      if (key === 'name' && changed && entry.kind === 'package') parsed.looseRisks.push(aliasRisk(entry.name ?? 'a package', value, side, line));
       if (key === 'version' && entry.kind === 'package') entry.version = value;
       else if (key === 'resolved') entry.source = { value: npmSource(value), line, changed };
       else if (key === 'link' && value === 'true') entry.source = { value: { kind: 'path', text: 'link' }, line, changed };
@@ -389,6 +437,9 @@ function readPnpm(rows: readonly Row[]): Parsed {
   const versionRisk = (value: string, name: string | undefined, side: Side, line: number) => {
     const source = pnpmVersionSource(value);
     if (source) parsed.looseRisks.push(sourceRisk(source, name ?? 'a dependency', undefined, side, line));
+    // An alias: `evil@2.0.0` or `npm:evil@2.0.0` under another name.
+    const target = /^(?:npm:)?(@?[^@\s'"(]+)@[^\s]/.exec(unquote(value))?.[1];
+    if (!source && target && target !== name) parsed.looseRisks.push(aliasRisk(name ?? 'a dependency', target, side, line));
   };
   for (const row of rows) {
     if (row.first) state = { before: {}, after: {} };
@@ -447,7 +498,8 @@ function readPnpm(rows: readonly Row[]): Parsed {
             const resolution = pnpmResolution(value);
             if (resolution.integrity) entry.hash = { value: resolution.integrity, line, changed };
             if (resolution.source) entry.source = { value: resolution.source, line, changed };
-          } else if (pair[1] === 'requiresBuild' && value === 'true') entry.script = { line, changed };
+          } else if (pair[1] === 'name' && changed) parsed.looseRisks.push(aliasRisk(entry.name ?? 'a package', unquote(value), side, line));
+          else if (pair[1] === 'requiresBuild' && value === 'true') entry.script = { line, changed };
           else if (pair[1] === 'version' && value) entry.version = unquote(value);
           continue;
         }
@@ -501,6 +553,11 @@ function yarnName(header: string): string | undefined {
 
 /** A dependency's spec in a Yarn list that points outside the registry: a Git, URL, path or patch dependency. */
 function yarnSpecRisk(parsed: Parsed, name: string, spec: string, side: Side, line: number) {
+  const alias = /^npm:(@?[^@\s]+)@/.exec(spec)?.[1];
+  if (alias && alias !== name) {
+    parsed.looseRisks.push(aliasRisk(name, alias, side, line));
+    return;
+  }
   if (/^(?:npm:)?[\^~<>=*\dxX|\s.-]/.test(spec) || /^npm:/.test(spec) || /^workspace:/.test(spec) || /^[a-z]+$/i.test(spec)) return;
   const source = /^patch:/.test(spec) ? { kind: 'path' as const, text: spec } : npmSource(spec);
   if (source.kind !== 'registry') parsed.looseRisks.push(sourceRisk(source, name, undefined, side, line));
@@ -569,7 +626,7 @@ function readYarn(rows: readonly Row[]): Parsed {
           const at = value.indexOf('@', 1);
           const spec = at > 0 ? value.slice(at + 1) : value;
           const source: Source = /^npm:/.test(spec)
-            ? { kind: 'registry', text: spec }
+            ? { kind: 'registry', text: spec, resolves: at > 0 ? value.slice(0, at) : undefined }
             : /^workspace:/.test(spec)
               ? { kind: 'registry', text: spec }
               : /^patch:/.test(spec)
@@ -821,6 +878,9 @@ function readGoMod(rows: readonly Row[]): Parsed {
 
 // ── The summary ──────────────────────────────────────────────────────────────
 
+function aliasRisk(name: string, target: string, side: Side, line: number): DependencyRisk {
+  return { kind: 'alias', name, label: `Alias: ${name} installs ${target}`, side, line };
+}
 function sourceRisk(source: Source, name: string, version: string | undefined, side: Side, line: number): DependencyRisk {
   const what = version ? `${name} ${version}` : name;
   switch (source.kind) {
@@ -862,8 +922,9 @@ function summarize(format: DependencyFormat, parsed: Parsed): DependencySummary 
       newVersions = versionsOf(after);
     if (!before.length) {
       for (const entry of after.filter((e) => e.changed.length)) {
-        const host = entry.source?.value.host;
-        const from = host && !DEFAULT_HOSTS.has(host) ? ` from ${host}` : '';
+        const source = entry.source?.value;
+        const host = source?.host;
+        const from = source?.kind === 'registry' && !DEFAULT_REGISTRIES.has(registryOf(source)) ? ` from ${host ?? source.text}` : '';
         risks.push({ kind: 'new-package', name, version: entry.version, label: `New package: ${name} ${entry.version}${from}`, side: 'after', line: entry.line });
         mark(entry);
       }
@@ -885,16 +946,25 @@ function summarize(format: DependencyFormat, parsed: Parsed): DependencySummary 
         mark(old, oldHash.line);
       }
     }
-    // Where it comes from: Git, a URL or a path always shows; a registry only when its host changed.
-    const oldHosts = new Set(before.map((e) => e.source?.value.host).filter((h): h is string => !!h));
+    // Where it comes from: Git, a URL or a path always shows; a registry when its whole source changed, or, with the
+    // old one out of view, when it is not the ecosystem's default. A tarball or resolution naming another package is
+    // an alias.
+    const oldRegistries = new Set(before.flatMap((e) => (e.source?.value.kind === 'registry' ? [registryOf(e.source.value)] : [])));
     for (const entry of after) {
       const source = entry.source;
       if (!source || !(source.changed || entry.headerChanged)) continue;
       if (source.value.kind !== 'registry') {
         risks.push(sourceRisk(source.value, name, entry.version, 'after', source.line));
         mark(entry, source.line);
-      } else if (before.length && source.value.host && oldHosts.size && !oldHosts.has(source.value.host)) {
-        risks.push({ kind: 'source', name, version: entry.version, label: `Registry changed: ${name} from ${source.value.host}`, side: 'after', line: source.line });
+        continue;
+      }
+      if (aliased(source.value, entry.name)) {
+        risks.push(aliasRisk(name, namedPackage(source.value) ?? source.value.text, 'after', source.line));
+        mark(entry, source.line);
+      }
+      const registry = registryOf(source.value);
+      if (before.length && (oldRegistries.size ? !oldRegistries.has(registry) : !DEFAULT_REGISTRIES.has(registry))) {
+        risks.push({ kind: 'source', name, version: entry.version, label: `Registry changed: ${name} from ${source.value.host ?? registry}`, side: 'after', line: source.line });
         mark(entry, source.line);
       }
     }
@@ -917,7 +987,7 @@ function summarize(format: DependencyFormat, parsed: Parsed): DependencySummary 
       riskLines.add(lineKey('after', artifact.line));
       riskLines.add(lineKey('before', old.line));
     }
-    if (artifact.changed && artifact.host && !DEFAULT_HOSTS.has(artifact.host) && !oldArtifactHosts.has(artifact.host)) {
+    if (artifact.changed && artifact.host && !ARTIFACT_HOSTS.has(artifact.host) && !oldArtifactHosts.has(artifact.host)) {
       const name = artifact.key.split('/').at(-1) ?? artifact.key;
       risks.push({ kind: 'source', name, label: `New source: ${name} from ${artifact.host}`, side: 'after', line: artifact.line });
       riskLines.add(lineKey('after', artifact.line));
@@ -1009,12 +1079,15 @@ export function dependencyBlocks(path: string, patch: string | undefined, summar
     if (sign === '+' || sign === '-' || sign === ' ') hunks[hunks.length - 1].rows.push({ type: sign, text: line.slice(1) });
     else if (line === '') hunks[hunks.length - 1].rows.push({ type: ' ', text: '' });
   }
-  return changeBlocks(hunks).map((block): NoiseBlock => {
+  const blocks = changeBlocks(hunks).map((block): NoiseBlock => {
     let risky = false;
     for (let i = 0; i < block.oldCount && !risky; i++) risky = summary.riskLines.has(`b${block.oldStart + i}`);
     for (let i = 0; i < block.newCount && !risky; i++) risky = summary.riskLines.has(`a${block.newStart + i}`);
     return risky ? { ...block, kind: 'code', reason: DEPENDENCY_RISK_REASON, kept: 'dependency' } : { ...block, kind: 'dependency', switches: ['dependencies'] };
   });
+  // A lockfile in a security-sensitive place (a CI action, auth code) keeps its summary, and folds nothing.
+  const changed = hunks.flatMap((hunk) => hunk.rows.filter((row) => row.type !== ' ').map((row) => row.text));
+  return sensitiveChange(path, changed) ? keptOpen(blocks, SENSITIVE_REASON) : blocks;
 }
 
 /**

@@ -152,6 +152,9 @@ export function reorderedHunks(
   if (!lists.before.length || !sameMultiset(multiset(lists.before), multiset(lists.after))) return none;
   // cgo reads the comment right above `import "C"`: any move near it can change the program.
   if (language === 'go' && [...lists.before, ...lists.after].some((node) => /^(?:\w+\s+)?"C"$/.test(node.text.trim()))) return none;
+  // A pinned import anywhere among them (a side-effect import, `from __future__`, a blank or dot Go import, `extern
+  // crate`): Myers can keep it as context while the others move around it, so its place changes unseen.
+  if ([...sides.before, ...sides.after].some((node) => pinned(language, node))) return none;
   const touched = { before: new Set<ImportNode>(), after: new Set<ImportNode>() };
   const result = hunks.map((rows) => {
     let changed = false,

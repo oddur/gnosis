@@ -356,7 +356,8 @@ void describe('rules: reordered imports', () => {
       await reorderKinds('src/a.ts', ts("import './polyfill';", "import { a } from './a';"), ts("import { a } from './a';", "import './polyfill';")),
       [null]
     );
-    // The side-effect import stays put; the others reorder in a hunk of their own: that hunk folds, under the opt-in.
+    // A side-effect import anywhere among them, even unchanged: the others moving around it moves it too, so nothing
+    // folds, far away or right beside it.
     const filler = Array.from({ length: 8 }, (_, i) => `import { f${i} } from './f${i}';`);
     assert.deepEqual(
       await reorderKinds(
@@ -364,7 +365,14 @@ void describe('rules: reordered imports', () => {
         ts("import './polyfill';", ...filler, "import { b } from './b';", "import { a } from './a';"),
         ts("import './polyfill';", ...filler, "import { a } from './a';", "import { b } from './b';")
       ),
-      ['import-order']
+      [null]
+    );
+    // Myers keeps the polyfill line as context and moves `x` across it.
+    assert.deepEqual(await reorderKinds('src/a.ts', ts("import './polyfill';", "import x from 'x';"), ts("import x from 'x';", "import './polyfill';")), [null]);
+    // The same in Rust: an unchanged `extern crate` keeps the file's `use` lines open.
+    assert.deepEqual(
+      await reorderKinds('src/a.rs', text('extern crate alloc;', 'use b::B;', 'use a::A;', '', 'fn f() {}'), text('extern crate alloc;', 'use a::A;', 'use b::B;', '', 'fn f() {}')),
+      [null]
     );
     assert.deepEqual(
       await reorderKinds('m.py', text('from __future__ import annotations', 'import os', '', 'x = os'), text('import os', 'from __future__ import annotations', '', 'x = os')),

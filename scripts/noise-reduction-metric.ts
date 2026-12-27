@@ -23,8 +23,9 @@
  *
  * The zero-miss check: every line a block move dims must read the same as the line it is paired with at the other
  * end, indentation relative to the block aside, and every folded rename site must differ, token by token, only by the
- * renamed names. A folded lockfile block must hold no line a security chip points to, and a folded reorder must leave
- * the file's import statements the same as a multiset. A miss is printed, and the run exits 1.
+ * renamed names. A folded lockfile block must hold no line a security chip points to, add no package `name` (an
+ * alias), and add no source from a registry its removed lines or the ecosystem's default did not use. A folded reorder
+ * must leave the file's import statements the same as a multiset. A miss is printed, and the run exits 1.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -104,6 +105,48 @@ function raw(repo: string, sha: string, file: string): string | undefined {
       return null;
     }
   }) ?? undefined;
+}
+
+/** A lockfile line that names where a package comes from, in npm, Yarn, Cargo and uv. */
+const SOURCE_LINE = /"resolved": "([^"]+)"|^\s+resolved "([^"]+)"|resolution: "([^"]+)"|^source = "([^"]+)"|registry = "([^"]+)"|url = "([^"]+)"/;
+const DEFAULT_SOURCES = ['https://registry.npmjs.org', 'https://registry.yarnpkg.com', 'registry+https://github.com/rust-lang/crates.io-index', 'sparse+https://index.crates.io', 'https://pypi.org/simple', 'https://files.pythonhosted.org'];
+/** A source's registry: a tarball's base without the package path, a Yarn 2+ resolution's `npm:`, a file URL's origin. */
+function sourceBase(text: string): string {
+  if (/@npm:/.test(text)) return 'npm:';
+  const clean = text.split(/[#?]/)[0];
+  const at = clean.indexOf('/-/');
+  if (at >= 0) {
+    const parts = clean.slice(0, at).split('/');
+    parts.pop();
+    if (parts.at(-1)?.startsWith('@')) parts.pop();
+    return parts.join('/');
+  }
+  if (/\.(?:whl|tar\.gz|zip)$/.test(clean)) return /^https?:\/\/[^/]+/.exec(clean)?.[0] ?? clean;
+  return clean.replace(/\/+$/, '');
+}
+/** A hunk's change blocks with their old and new lines, as patchBlocks reads them. */
+function changeBlocksOf(hunk: { oldStart: number; newStart: number; rows: { type: ' ' | '+' | '-'; text: string }[] }) {
+  const out: { oldStart: number; newStart: number; old: string[]; now: string[] }[] = [];
+  let oldLine = hunk.oldStart,
+    newLine = hunk.newStart;
+  let current: (typeof out)[number] | undefined;
+  for (const row of hunk.rows) {
+    if (row.type === ' ') {
+      current = undefined;
+      oldLine++;
+      newLine++;
+      continue;
+    }
+    if (!current) out.push((current = { oldStart: oldLine, newStart: newLine, old: [], now: [] }));
+    if (row.type === '-') {
+      current.old.push(row.text);
+      oldLine++;
+    } else {
+      current.now.push(row.text);
+      newLine++;
+    }
+  }
+  return out;
 }
 
 const ALL_ON: NoiseSwitches = Object.fromEntries(NOISE_SWITCHES.map((info) => [info.id, true])) as unknown as NoiseSwitches;
@@ -288,6 +331,23 @@ async function measure(spec: string) {
           const start = risk.side === 'after' ? block.newStart : block.oldStart,
             count = risk.side === 'after' ? block.newCount : block.oldCount;
           if (risk.line >= start && risk.line < start + count) misses.push(`${file.filename}:${risk.line}: "${risk.label}" folded`);
+        }
+      }
+    // Zero-miss, read again from the raw lines: a folded block adds no package `name` (an alias), and every source it
+    // adds comes from a registry its removed lines or the ecosystem's default already used.
+    if (lockBlocks && hunks)
+      for (const block of lockBlocks) {
+        if (block.kind !== 'dependency') continue;
+        const rows = hunks.flatMap((hunk) => changeBlocksOf(hunk)).find((b) => b.oldStart === block.oldStart && b.newStart === block.newStart);
+        if (!rows) {
+          misses.push(`${file.filename}:${block.newStart}: a folded block the check cannot find`);
+          continue;
+        }
+        const bases = (lines: string[]) => lines.flatMap((line) => (SOURCE_LINE.exec(line) ? [sourceBase(SOURCE_LINE.exec(line)?.slice(1).find(Boolean) ?? '')] : []));
+        const old = new Set([...bases(rows.old), ...DEFAULT_SOURCES]);
+        for (const line of rows.now) {
+          if (/^\s{6,}"name":/.test(line)) misses.push(`${file.filename}:${block.newStart}: a folded block adds a name: ${line.trim()}`);
+          for (const base of bases([line])) if (!old.has(base)) misses.push(`${file.filename}:${block.newStart}: a folded block adds a source: ${base}`);
         }
       }
     const aside = setAsideWithDependencies(file.filename, generated, file.patch, summary);
