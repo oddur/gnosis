@@ -299,7 +299,9 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
       // A file with candidates, or with changed lines for the block pass (lib/moved-blocks.ts).
       const removes = (f: MoveFile) => !!f.prints.before.length || !!f.prints.changes?.runs.some((run) => run.oldLines.length);
       const adds = (f: MoveFile) => !!f.prints.after.length || !!f.prints.changes?.runs.some((run) => run.newLines.length);
-      const moveFiles = done.flatMap((entry) => (removes(entry.file) || adds(entry.file) ? [entry.file] : []));
+      // A file whose changed lines were too many to send stays in: the block pass then matches no block of its family.
+      const capped = (f: MoveFile) => !!f.prints.changes?.capped;
+      const moveFiles = done.flatMap((entry) => (removes(entry.file) || adds(entry.file) || capped(entry.file) ? [entry.file] : []));
       if (!moveFiles.some(removes) || !moveFiles.some(adds)) {
         state.state = 'matched';
         state.result = { moves: [], candidates: { before: 0, after: 0 }, compared: 0, capped: false, ms: 0 };
@@ -364,8 +366,10 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
   function renamesOf(pr: PrState, family: string): Rename[] {
     const known = pr.renames.get(family);
     if (known) return known;
-    const moved = (pr.families.get(family)?.result?.moves ?? []).flatMap((move) => (move.renamed ? [{ from: move.from.name, to: move.to.name }] : []));
-    const patches = [...pr.listed.values()].flatMap((entry) => (entry.family === family ? [entry.patch] : []));
+    const moved = (pr.families.get(family)?.result?.moves ?? []).flatMap((move) =>
+      move.renamed ? [{ from: move.from.name, to: move.to.name, files: [move.from.diffPath, move.to.diffPath] }] : []
+    );
+    const patches = [...pr.listed.values()].flatMap((entry) => (entry.family === family ? [{ path: entry.path, patch: entry.patch }] : []));
     const value = provenRenames(moved, declarationRenames(patches));
     pr.renames.set(family, value);
     return value;

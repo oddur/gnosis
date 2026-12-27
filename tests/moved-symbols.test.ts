@@ -640,8 +640,8 @@ void describe('moved symbols: the browser fixtures', () => {
     );
     assert.deepEqual(result.blocks.blocks.map((b) => b.exact), [true, true, false]);
     // The rename's sites: use-a and use-b fold whole, use-c only its import.
-    const renames = provenRenames(declarationRenames(movedSymbolsFiles.map((file) => file.patch)));
-    assert.deepEqual(renames, [{ from: 'loadSettings', to: 'readSettings' }]);
+    const renames = provenRenames(declarationRenames(movedSymbolsFiles.map((file) => ({ path: file.path, patch: file.patch }))));
+    assert.deepEqual(renames, [{ from: 'loadSettings', to: 'readSettings', files: [BLOCK_FILES.config] }]);
     const sites = (path: string) => renameSites(path, movedSymbolsFiles.find((file) => file.path === path)?.patch, renames).map((site) => site.newStart);
     assert.deepEqual(sites(BLOCK_FILES.config), []);
     assert.deepEqual(sites(BLOCK_FILES.useA), [1, 12]);

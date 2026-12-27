@@ -74,6 +74,11 @@ export interface NoiseBlock extends ChangeBlock {
   kept?: NoiseKind;
   /** The changed tokens on each of its lines (lib/token-diff.ts); absent when the diff keeps its word marks. */
   marks?: BlockMarks;
+  /**
+   * The trees read every changed row outside any multi-line string or comment (lib/rename-sites.ts `blockPlainRows`):
+   * only such a block can fold as a rename site.
+   */
+  plainRows?: boolean;
   /** A rename site's renames (lib/rename-sites.ts). */
   renames?: readonly { from: string; to: string }[];
 }

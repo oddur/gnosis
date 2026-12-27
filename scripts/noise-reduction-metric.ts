@@ -270,8 +270,8 @@ async function measure(spec: string) {
     renamesByFamily.set(
       family,
       provenRenames(
-        symbols.moves.flatMap((move) => (move.renamed ? [{ from: move.from.name, to: move.to.name }] : [])),
-        declarationRenames(patches.map((f) => f.patch))
+        symbols.moves.flatMap((move) => (move.renamed ? [{ from: move.from.name, to: move.to.name, files: [move.from.diffPath, move.to.diffPath] }] : [])),
+        declarationRenames(patches.map((f) => ({ path: f.filename, patch: f.patch })))
       )
     );
   }

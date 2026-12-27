@@ -289,8 +289,8 @@ void describe('rename sites', () => {
   void test('a 14-site rename folds every site but the one with another edit, and the declaration stays open', () => {
     const patches = [{ path: 'src/config.ts', patch: patchOf(declBefore, declAfter) }];
     for (let i = 0; i < 14; i++) patches.push({ path: `src/use${i}.ts`, patch: patchOf(site(i, 'loadConfig'), site(i, 'readConfig', i === 9 ? ', { strict: true }' : '')) });
-    const renames = provenRenames(declarationRenames(patches.map((p) => p.patch)));
-    assert.deepEqual(renames, [{ from: 'loadConfig', to: 'readConfig' }]);
+    const renames = provenRenames(declarationRenames(patches));
+    assert.deepEqual(renames, [{ from: 'loadConfig', to: 'readConfig', files: ['src/config.ts'] }]);
     const sites = patches.map((p) => renameSites(p.path, p.patch, renames));
     assert.deepEqual(sites[0], [], 'The declaration stays open');
     // Each use file: the import line and the call, two one-line blocks or one block of three lines.
@@ -306,8 +306,8 @@ void describe('rename sites', () => {
     );
     // Folded through the Renamed names switch, listed with its count in the Hidden list.
     const blocks: NoiseBlock[] = [
-      { oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, kind: 'code', reason: 'tokens' },
-      { oldStart: 3, oldCount: 1, newStart: 3, newCount: 1, kind: 'code', reason: 'tokens' },
+      { oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, kind: 'code', reason: 'tokens', plainRows: true },
+      { oldStart: 3, oldCount: 1, newStart: 3, newCount: 1, kind: 'code', reason: 'tokens', plainRows: true },
     ];
     const plain = withRenameSites(blocks, sites[1]);
     assert.deepEqual(
@@ -333,7 +333,7 @@ void describe('rename sites', () => {
   });
 
   void test('the old name inside a string, or a hidden character, keeps a site open', () => {
-    const renames = [{ from: 'loadConfig', to: 'readConfig' }];
+    const renames = [{ from: 'loadConfig', to: 'readConfig', files: ['src/a.ts'] }];
     assert.deepEqual(renameSites('src/a.ts', patchOf(['log("loadConfig failed");', 'x();'], ['log("readConfig failed");', 'x();']), renames), []);
     assert.deepEqual(renameSites('src/a.ts', patchOf(['loadConfig(a);\u200B', 'x();'], ['readConfig(a);\u200B', 'x();']), renames), []);
     assert.equal(renameSites('src/a.ts', patchOf(['loadConfig(a); // loadConfig', 'x();'], ['readConfig(a); // readConfig', 'x();']), renames).length, 1);
@@ -342,11 +342,12 @@ void describe('rename sites', () => {
   });
 
   void test('a security-sensitive file never folds a site, and a code block kept open by a safety rule stays code', () => {
-    const renames = [{ from: 'loadConfig', to: 'readConfig' }];
+    const renames = [{ from: 'loadConfig', to: 'readConfig', files: ['src/a.ts', '.github/workflows/ci.yml', 'src/auth/token.ts'] }];
     assert.deepEqual(renameSites('.github/workflows/ci.yml', patchOf(['loadConfig(a);', 'x'], ['readConfig(a);', 'x']), renames), []);
     assert.deepEqual(renameSites('src/auth/token.ts', patchOf(['loadConfig(a);', 'x'], ['readConfig(a);', 'x']), renames), []);
     const sites = renameSites('src/a.ts', patchOf(['loadConfig(a);', 'x'], ['readConfig(a);', 'x']), renames);
-    const kept = withRenameSites([{ oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, kind: 'code', reason: 'hidden-characters' }], sites);
+    assert.equal(sites.length, 1);
+    const kept = withRenameSites([{ oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, kind: 'code', reason: 'hidden-characters', plainRows: true }], sites);
     assert.equal(kept[0].kind, 'code');
   });
 
@@ -356,10 +357,96 @@ void describe('rename sites', () => {
     assert.deepEqual(provenRenames([{ from: 'id', to: 'key' }]), []);
     assert.deepEqual(provenRenames([{ from: 'default', to: 'fallback' }]), []);
     // A changed call is not a declaration: it proves no rename.
-    assert.deepEqual(declarationRenames([patchOf(['  const x = loadConfig(p);'], ['  const x = readConfig(p);'])]), []);
-    assert.deepEqual(declarationRenames([patchOf(['def load_config(path):'], ['def read_config(path):'])]), [{ from: 'load_config', to: 'read_config' }]);
-    assert.deepEqual(declarationRenames([patchOf(['pub fn load_config(path: &str) -> Config {'], ['pub fn read_config(path: &str) -> Config {'])]), [{ from: 'load_config', to: 'read_config' }]);
-    assert.deepEqual(declarationRenames([patchOf(['    public Config LoadConfig(string path)'], ['    public Config ReadConfig(string path)'])]), [{ from: 'LoadConfig', to: 'ReadConfig' }]);
+    const one = (path: string, before: string, after: string) => declarationRenames([{ path, patch: patchOf([before], [after]) }]);
+    assert.deepEqual(one('a.ts', '  const x = loadConfig(p);', '  const x = readConfig(p);'), []);
+    assert.deepEqual(one('a.py', 'def load_config(path):', 'def read_config(path):'), [{ from: 'load_config', to: 'read_config', files: ['a.py'] }]);
+    assert.deepEqual(one('a.rs', 'pub fn load_config(path: &str) -> Config {', 'pub fn read_config(path: &str) -> Config {'), [{ from: 'load_config', to: 'read_config', files: ['a.rs'] }]);
+  });
+
+  void test('a local, a nested function, a method or a call before a block proves no rename', () => {
+    const one = (before: string, after: string) => declarationRenames([{ path: 'src/a.ts', patch: patchOf([before], [after]) }]);
+    assert.deepEqual(one('  const data = load(path);', '  const rows = load(path);'), [], 'An indented local');
+    assert.deepEqual(one('    function loadAll() {', '    function readAll() {'), [], 'A nested function');
+    assert.deepEqual(one('    public Config LoadConfig(string path)', '    public Config ReadConfig(string path)'), [], 'A method');
+    assert.deepEqual(one('loadAll(items) {', 'readAll(items) {'), [], 'The method shorthand, which also reads a call before a block');
+    assert.deepEqual(one('export const data = load(path);', 'export const rows = load(path);'), [{ from: 'data', to: 'rows', files: ['src/a.ts'] }]);
+  });
+
+  void test('a site folds only in the declaring file, or in one whose changed import names the name from it', () => {
+    const renames = provenRenames(declarationRenames([{ path: 'src/a.ts', patch: patchOf(['export const data = load();'], ['export const rows = load();']) }]));
+    // Another file's own `data`: no import of it from a.ts.
+    assert.deepEqual(renameSites('src/b.ts', patchOf(['function f() {', '  return data;', '}'], ['function f() {', '  return rows;', '}']), renames), []);
+    // An import from another module of the same name.
+    const via = (module: string) =>
+      renameSites('src/c.ts', patchOf([`import { data } from '${module}';`, '', 'export const n = data.length;'], [`import { rows } from '${module}';`, '', 'export const n = rows.length;']), renames);
+    assert.deepEqual(via('./other'), []);
+    assert.deepEqual(
+      via('./a').map((site) => site.newStart),
+      [1, 3]
+    );
+    // In the declaring file, a use folds; the declaration stays open.
+    const own = renameSites('src/a.ts', patchOf(['export const data = load();', '', 'use(data);'], ['export const rows = load();', '', 'use(rows);']), renames);
+    assert.deepEqual(
+      own.map((site) => site.newStart),
+      [3]
+    );
+  });
+
+  void test('a name read on a receiver never folds: it may be another method of the same name', () => {
+    const renames = [{ from: 'load', to: 'readAll', files: ['src/cache.ts'] }];
+    for (const [before, after] of [
+      ['  return this.cache.load(key);', '  return this.cache.readAll(key);'],
+      ['  return cache?.load(key);', '  return cache?.readAll(key);'],
+      ['  return cache->load(key);', '  return cache->readAll(key);'],
+      ['  return Cache::load(key);', '  return Cache::readAll(key);'],
+    ])
+      assert.deepEqual(renameSites('src/cache.ts', patchOf(['function f() {', before, '}'], ['function f() {', after, '}']), renames), [], before);
+    assert.equal(renameSites('src/cache.ts', patchOf(['function f() {', '  return load(key);', '}'], ['function f() {', '  return readAll(key);', '}']), renames).length, 1);
+  });
+
+  void test('a row inside a multi-line string or comment never folds: the trees say so, and a block they did not read stays open', async () => {
+    const compare = async (path: string, before: string[], after: string[]) =>
+      (await engine.noise(syntaxLanguage(path) as SyntaxLanguage, text(after), hunksOf(text(before), text(after)))).blocks;
+    const ts = await compare(
+      'src/a.ts',
+      ['const help = `', 'Run loadConfig first,', 'then start.', '`;', '', 'export const c = loadConfig(path);'],
+      ['const help = `', 'Run readConfig first,', 'then start.', '`;', '', 'export const c = readConfig(path);']
+    );
+    assert.deepEqual(
+      ts.map((block) => [block.newStart, !!block.plainRows]),
+      [
+        [2, false],
+        [6, true],
+      ]
+    );
+    const py = await compare(
+      'src/a.py',
+      ['HELP = """', 'Run load_config first,', 'then start.', '"""', '', 'c = load_config(path)'],
+      ['HELP = """', 'Run read_config first,', 'then start.', '"""', '', 'c = read_config(path)']
+    );
+    assert.deepEqual(
+      py.map((block) => [block.newStart, !!block.plainRows]),
+      [
+        [2, false],
+        [6, true],
+      ]
+    );
+    const comment = await compare('src/b.ts', ['/*', ' * Call loadConfig first.', ' */', 'x();'], ['/*', ' * Call readConfig first.', ' */', 'x();']);
+    assert.equal(comment[0].plainRows, undefined);
+    // The patch alone reads the string's row as code; the block stays code without the trees' word.
+    const renames = [{ from: 'loadConfig', to: 'readConfig', files: ['src/a.ts'] }];
+    const patch = patchOf(['const help = `', 'Run loadConfig first,', 'then start.', '`;'], ['const help = `', 'Run readConfig first,', 'then start.', '`;']);
+    const sites = renameSites('src/a.ts', patch, renames);
+    assert.equal(sites.length, 1);
+    assert.deepEqual(
+      withRenameSites(ts.slice(0, 1), sites).map((block) => block.kind),
+      ['code']
+    );
+    assert.deepEqual(
+      withRenameSites([{ oldStart: 2, oldCount: 1, newStart: 2, newCount: 1, kind: 'code', reason: 'tokens' }], sites).map((block) => block.kind),
+      ['code'],
+      'A block the trees did not read stays open'
+    );
   });
 });
 

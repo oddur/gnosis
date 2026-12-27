@@ -95,7 +95,7 @@ Gnosis also finds blocks of lines that moved, such as statements that moved from
 
 When a block of lines moves into a new function, and the old place now calls that function, the note says "Extracted from" and gives the name of the old function. When the lines of a removed function move into the function that called it, the note says "Inlined from".
 
-When a PR renames a function, a class or a variable, Gnosis collapses each place where the new name is the only change. The collapsed bar says, for example, "Renamed loadSettings → readSettings". The declaration always shows, and a place that has a different change too always shows. To show these places, turn off **Renamed names**.
+When a PR renames a function, a class or a variable, Gnosis collapses each place where the new name is the only change. The collapsed bar says, for example, "Renamed loadSettings → readSettings". The declaration always shows, and a place that has a different change too always shows. A place collapses only in the file that declares the name, or in a file whose changed import brings the name from that file. A name after a dot (`cache.load`) and text inside a string or a comment always show. To show these places, turn off **Renamed names**.
 
 <DocShot
   name="moved-symbols"

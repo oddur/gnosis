@@ -766,7 +766,14 @@ void test('Moved blocks land as block marks, and a rename’s one-line call site
     changeId: 'c',
     patch: '@@ -1,3 +1,3 @@\n-export function loadSettings(path: string): Settings {\n+export function readSettings(path: string): Settings {\n   return parse(path);\n }',
   };
-  const use: PrChangeFile = { path: 'src/use.ts', status: 'modified', additions: 1, deletions: 1, changeId: 'u', patch: '@@ -1,1 +1,1 @@\n-export const s = loadSettings("a.json");\n+export const s = readSettings("a.json");' };
+  const use: PrChangeFile = {
+    path: 'src/use.ts',
+    status: 'modified',
+    additions: 2,
+    deletions: 2,
+    changeId: 'u',
+    patch: "@@ -1,3 +1,3 @@\n-import { loadSettings } from './config';\n+import { readSettings } from './config';\n \n-export const s = loadSettings(\"a.json\");\n+export const s = readSettings(\"a.json\");",
+  };
   const prints: Record<string, FilePrints> = {
     'src/a.ts': { before: [], after: [], changes: fileChanges({ mode: 'deleted', text: `${lines.join('\n')}\n` }) },
     'src/b.ts': { before: [], after: [], changes: fileChanges({ mode: 'added', text: `${lines.join('\n')}\n` }) },
@@ -796,6 +803,45 @@ void test('Moved blocks land as block marks, and a rename’s one-line call site
   assert.deepEqual([...movedLineKeys(marks)], ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']);
   assert.equal(moveWords(marks[0], []).verb, 'Lines moved from');
   // The call site's file was never fingerprinted (one changed line), and folds as a rename site; the declaration not.
-  assert.deepEqual(store.peek(keyOf(pr, use))?.renames, [{ oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, renames: [{ from: 'loadSettings', to: 'readSettings' }] }]);
+  const renames = [{ from: 'loadSettings', to: 'readSettings', files: ['src/config.ts'] }];
+  assert.deepEqual(store.peek(keyOf(pr, use))?.renames, [
+    { oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, renames },
+    { oldStart: 3, oldCount: 1, newStart: 3, newCount: 1, renames },
+  ]);
   assert.equal(store.peek(keyOf(pr, config)), undefined);
+});
+
+void test('A family with a file whose changed lines were too many to send, and no symbols, matches no block', async () => {
+  const lines = Array.from({ length: 6 }, (_, i) => `  totals.m${i} = readings[${i}].value * scale - offsets.get("m${i}");`);
+  const patchOf = (sign: '+' | '-', body: string[], at = 3) =>
+    [`@@ -${at},${sign === '-' ? body.length : 0} +${at},${sign === '+' ? body.length : 0} @@`, ...body.map((line) => `${sign}${line}`)].join('\n');
+  const from: PrChangeFile = { path: 'src/a.ts', status: 'modified', additions: 0, deletions: 6, changeId: 'a', patch: patchOf('-', lines) };
+  const to: PrChangeFile = { path: 'src/b.ts', status: 'added', additions: 6, deletions: 0, changeId: 'b', patch: patchOf('+', lines, 1).replace('@@ -1,0 +1,6 @@', '@@ -0,0 +1,6 @@') };
+  // A large generated file that holds the same six lines: its lines were not sent, so it may hide a rival.
+  const data: PrChangeFile = { path: 'src/data.ts', status: 'modified', additions: 6, deletions: 0, changeId: 'd', patch: patchOf('+', lines, 3) };
+  const prints: Record<string, FilePrints> = {
+    'src/a.ts': { before: [], after: [], changes: fileChanges({ mode: 'deleted', text: `${lines.join('\n')}\n` }) },
+    'src/b.ts': { before: [], after: [], changes: fileChanges({ mode: 'added', text: `${lines.join('\n')}\n` }) },
+    'src/data.ts': { before: [], after: [], changes: { runs: [], scopes: { before: [], after: [] }, capped: true } },
+  };
+  const sent: string[][] = [];
+  const worker: MovesWorker = {
+    readSymbols: (request) => Promise.resolve(prints[Object.keys(prints).find((path) => request.key.includes(path)) ?? 'src/b.ts']),
+    readMoves: (files) => {
+      sent.push(files.map((file) => file.path));
+      const moves = matchMoves(files);
+      return Promise.resolve({ ...moves, blocks: matchBlocks(files, moves.moves) });
+    },
+  };
+  const store = createMovesStore(worker);
+  const pr = snapshot(8);
+  store.track(
+    [from, to, data].map((file) => ({ snapshot: pr, file })),
+    allowed,
+    () => ({ after: text('x\n'.repeat(20)) })
+  );
+  await flush();
+  await flush();
+  assert.deepEqual(sent.map((paths) => [...paths].sort()), [['src/a.ts', 'src/b.ts', 'src/data.ts']], 'The capped file goes to the match');
+  assert.equal(store.peek(keyOf(pr, to)), undefined, 'No block pairs while a file of the family was not read');
 });
