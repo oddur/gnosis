@@ -27,7 +27,10 @@ void describe('noise switches', () => {
       'diff.hide.semicolons',
       'diff.hide.comments',
       'diff.hide.imports',
+      'diff.hide.import-reorder',
+      'diff.hide.import-order',
       'diff.hide.renames',
+      'diff.hide.dependency-bumps',
       'diff.hide.moved',
       'diff.hide.generated',
     ]);
@@ -45,8 +48,13 @@ void describe('noise switches', () => {
       semicolons: true,
       comments: false,
       imports: false,
+      // Order never changes the program in Rust, Java, C# and Go; it can in JS, TS and Python.
+      reorder: true,
+      'import-order': false,
       // Off by default: rename sites are matched by text, not by binding.
       renames: false,
+      // A lockfile's bumps fold under its summary; what matters for security stays open.
+      dependencies: true,
       moves: true,
       generated: false,
     });

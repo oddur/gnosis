@@ -1,3 +1,4 @@
+import { isLockfile } from './noise-safety';
 /**
  * The folder that lockfiles and generated files go into when Lockfiles and generated files is on (lib/noise-switches.ts):
  * a top-level folder of the file tree that always comes last, so the files the reviewer reads come first.
@@ -32,4 +33,18 @@ export function selectedEntry<T extends { key: string }>(
   const entry =
     visible.find((item) => item.key === key) ?? preferred?.() ?? entries.slice(index + 1).find((item) => shown.has(item.key)) ?? visible.at(0);
   return { key, entry };
+}
+
+/**
+ * The set-aside folder's one line: "4 generated · 2 lockfiles", from the keys in it. Empty when it holds none. Each file
+ * keeps its own reason, in its row's tag and the Hidden list.
+ */
+export function setAsideSummary(keys: readonly string[]): string {
+  const inside = keys.filter(isSetAside);
+  const locks = inside.filter((key) => isLockfile(key)).length;
+  const generated = inside.length - locks;
+  return [
+    ...(generated ? [`${generated.toLocaleString('en-US')} generated`] : []),
+    ...(locks ? [`${locks.toLocaleString('en-US')} ${locks === 1 ? 'lockfile' : 'lockfiles'}`] : []),
+  ].join(' · ');
 }

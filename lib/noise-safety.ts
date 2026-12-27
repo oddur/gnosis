@@ -117,8 +117,14 @@ export const LOCKFILE_NAMES: ReadonlySet<string> = new Set([
   'renv.lock',
   'vcpkg-lock.json',
   'conda-lock.yml',
+  // Julia's resolved environment.
+  'manifest.toml',
 ]);
-export const isLockfile = (path: string) => LOCKFILE_NAMES.has((path.split('/').at(-1) ?? '').toLowerCase());
+/** A known lockfile name, or any `*.lockfile` (Gradle's per-configuration locks). */
+export const isLockfile = (path: string) => {
+  const name = (path.split('/').at(-1) ?? '').toLowerCase();
+  return LOCKFILE_NAMES.has(name) || (name.endsWith('.lockfile') && name.length > '.lockfile'.length);
+};
 
 const HASH_LINE = /integrity|checksum|sha(?:1|256|384|512)-|h1:|\b[a-f0-9]{40,128}\b/;
 const URL_HOST = /\b(?:https?|git\+https?|git\+ssh|ssh):\/\/(?:[^@/\s"']+@)?([^/\s"':]+)/g;

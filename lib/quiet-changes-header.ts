@@ -1,4 +1,4 @@
-import { ArrowRightLeft, Brush, Import, Lock, Parentheses, Pilcrow, Quote, Replace, SquareSlash, WrapText, type LucideIcon } from 'lucide-react';
+import { ArrowDownUp, ArrowRightLeft, Brush, Import, ListOrdered, Lock, Package, Parentheses, Pilcrow, Quote, Replace, SquareSlash, WrapText, type LucideIcon } from 'lucide-react';
 import { noiseLabel, noiseStat, quietKind, runSwitches, type FileNoise } from './semantic-noise';
 import { NOISE_SWITCHES, noiseSwitchInfo, type BlockSwitch, type NoiseSwitch } from './noise-switches';
 
@@ -11,7 +11,10 @@ const ICONS: Record<NoiseSwitch, LucideIcon> = {
   semicolons: Parentheses,
   comments: SquareSlash,
   imports: Import,
+  reorder: ArrowDownUp,
+  'import-order': ListOrdered,
   renames: Replace,
+  dependencies: Package,
   moves: ArrowRightLeft,
   generated: Lock,
 };

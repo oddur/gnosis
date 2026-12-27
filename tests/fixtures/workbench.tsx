@@ -546,6 +546,23 @@ if (new URLSearchParams(location.search).has('noise-filter')) {
         const [header, ...body] = hunk.split('\n');
         return { filePath: importsPath, language: 'typescript', renderedHtml: '', hunkHeader: header, content: body.join('\n') };
       }),
+  };  // The third topic shows the lockfile with something to flag and the sorted Go imports: the same summary, chips and
+  // bar as Changes.
+  const third = [NOISE_FILES.riskyLockfile, NOISE_FILES.reorder].map((path) => ({ path: prefix + path, file: noiseFilterFiles.find((f) => f.path === path) }));
+  for (const { path, file } of third) review.changedFiles.push({ filename: path, status: 'modified', additions: file?.additions ?? 0, deletions: file?.deletions ?? 0 });
+  review.slides[2] = {
+    ...review.slides[0],
+    id: 'slide-3',
+    slideNumber: 3,
+    title: 'Take React from the mirror',
+    narrative: 'React now comes from the mirror, and the Go imports are sorted.',
+    affectedFiles: third.map(({ path }) => path),
+    diffHunks: third.flatMap(({ path, file }) =>
+      (file?.patch ?? '').split(/\n(?=@@)/).map((hunk) => {
+        const [header, ...body] = hunk.split('\n');
+        return { filePath: path, language: path.endsWith('.go') ? 'go' : 'json', renderedHtml: '', hunkHeader: header, content: body.join('\n') };
+      })
+    ),
   };
 }
 // Moved symbols in a slide (#398, tests/moved-symbols-browser.ts): the first topic shows queue.ts whole and only the

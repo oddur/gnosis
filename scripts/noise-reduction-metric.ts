@@ -15,11 +15,16 @@
  * Moved code is read as the app reads it: each file of a language family fingerprinted (lib/moved-symbols.ts), the
  * family matched only when every file of it was read, then the block pass (lib/moved-blocks.ts) and rename sites
  * (lib/rename-sites.ts). "Symbols only" leaves the block pass and the rename sites out, as the app was before them.
- * It does not count added imports (they need the old side's import nodes): its "every switch on" is a lower bound.
+ * Imports are read as the syntax worker reads them (lib/explanation-noise.ts, withImportBlocks): both sides' import nodes,
+ * then added names from a module the file already imports, and imports that only changed order (lib/import-reorder.ts).
+ * Lockfiles are read as Changes reads them (lib/dependency-summary.ts): a lockfile that parses folds under its summary,
+ * and a block that holds a security change stays. "Before dependency bumps and sorted imports" leaves both out, and sets
+ * lockfiles aside without the summary's checks, as the app was before them.
  *
  * The zero-miss check: every line a block move dims must read the same as the line it is paired with at the other
  * end, indentation relative to the block aside, and every folded rename site must differ, token by token, only by the
- * renamed names. A miss is printed, and the run exits 1.
+ * renamed names. A folded lockfile block must hold no line a security chip points to, and a folded reorder must leave
+ * the file's import statements the same as a multiset. A miss is printed, and the run exits 1.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -29,6 +34,9 @@ import { engineForBench } from './noise-audit-core';
 import { syntaxLanguage } from '../lib/syntax-scope';
 import { keptOpen, patchHunks, SENSITIVE_REASON, type NoiseBlock } from '../lib/semantic-noise';
 import { sensitiveChange, setAsideOf } from '../lib/noise-safety';
+import { dependencyBlocks, dependencyFormat, dependencySummary, setAsideWithDependencies } from '../lib/dependency-summary';
+import { importCandidates, withImportBlocks } from '../lib/explanation-noise';
+import { normalImport } from '../lib/import-reorder';
 import { pathFileKinds } from '../lib/file-kinds';
 import { readingLoad, type ReadingFile } from '../lib/reading-load';
 import { DEFAULT_SWITCHES, NOISE_SWITCHES, NO_SWITCHES, type NoiseSwitches } from '../lib/noise-switches';
@@ -53,6 +61,10 @@ export const PINNED_PRS = [
   'oddur/gnosis#678',
   'oddur/gnosis#489',
   'oddur/gnosis#161',
+  // Dependency bumps: a renderer upgrade, the TypeScript 7 move, a dependency update.
+  'oddur/gnosis#470',
+  'oddur/gnosis#743',
+  'oddur/gnosis#751',
 ];
 
 const args = process.argv.slice(2);
@@ -153,6 +165,12 @@ async function measure(spec: string) {
   const files = pages.flat();
   const headRepo = pr.head.repo?.full_name ?? repo;
   const reading: ReadingFile[] = [];
+  /** Each file as the app was before dependency bumps and sorted imports. */
+  const prior: ReadingFile[] = [];
+  const misses: string[] = [];
+  let reorders = 0,
+    lockfiles = 0,
+    lockRisks = 0;
   const blocksByFile = new Map<string, NoiseBlock[]>();
   const moveFiles = new Map<string, MoveFile[]>();
   const unread = new Set<string>();
@@ -166,18 +184,31 @@ async function measure(spec: string) {
   for (const file of files) {
     const language = syntaxLanguage(file.filename);
     let blocks: NoiseBlock[] | undefined;
+    let priorBlocks: NoiseBlock[] | undefined;
     let text: string | undefined;
     const hunks = patchHunks(file.patch);
     if ((file.status === 'modified' || file.status === 'renamed') && language && hunks) {
       text = raw(headRepo, pr.head.sha, file.filename);
       if (text !== undefined) {
         try {
-          blocks = (await engineForBench.noise(language, text, hunks)).blocks;
+          const result = await engineForBench.noise(language, text, hunks, false, importCandidates(file.filename, hunks) ? 'both' : false);
+          priorBlocks = result.blocks;
+          blocks = await withImportBlocks(engineForBench, language, { path: file.filename, patch: hunks }, result, text);
+          // Zero-miss: a folded reorder leaves the same statements, as a multiset, on both sides.
+          const folded = blocks.filter((block) => block.kind === 'import-order');
+          if (folded.length) {
+            reorders += folded.length;
+            const statements = (nodes: { text: string }[] | undefined) => (nodes ?? []).map((node) => normalImport(node.text)).sort().join('\n');
+            const old = result.imports?.before,
+              now = result.imports?.after;
+            if (!old || statements(old) !== statements(now)) misses.push(`${file.filename}: a reorder folded, but the imports differ`);
+          }
         } catch {
           blocks = undefined;
         }
         const sensitive = sensitiveChange(file.filename, hunks.flatMap((hunk) => hunk.rows.filter((row) => row.type !== ' ').map((row) => row.text)));
         if (blocks && sensitive) blocks = keptOpen(blocks, SENSITIVE_REASON);
+        if (priorBlocks && sensitive) priorBlocks = keptOpen(priorBlocks, SENSITIVE_REASON);
       }
     }
     if (blocks) blocksByFile.set(file.filename, blocks);
@@ -238,13 +269,42 @@ async function measure(spec: string) {
       if (!ok) unread.add(family);
     }
     // Path signals only: the app also needs a header or minified signal on the base side, which the script does not read.
-    const aside = setAsideOf(file.filename, pathFileKinds(file.filename).generated, file.patch);
-    reading.push({ key: file.filename, path: file.filename, additions: file.additions, deletions: file.deletions, blocks, setAside: aside.reason, keptOpen: aside.keptOpen });
+    const generated = pathFileKinds(file.filename).generated;
+    const old = setAsideOf(file.filename, generated, file.patch);
+    prior.push({ key: file.filename, path: file.filename, additions: file.additions, deletions: file.deletions, blocks: priorBlocks, setAside: old.reason, keptOpen: old.keptOpen });
+    // A modified lockfile, as Changes reads it: its summary, the blocks that fold under it, and the ones it keeps.
+    const summary = file.status === 'modified' && dependencyFormat(file.filename) ? dependencySummary(file.filename, file.patch) : undefined;
+    const lockBlocks = summary && hunks ? dependencyBlocks(file.filename, file.patch, summary) : undefined;
+    if (summary) {
+      lockfiles++;
+      lockRisks += summary.risks.length;
+      if (args.includes('--verbose')) console.error(`${spec} lockfile ${file.filename}: ${summary.line}${summary.risks.length ? ` · ${summary.risks.map((r) => r.label).join(' · ')}` : ''}${lockBlocks ? '' : ' (no fold)'}`);
+    }
+    // Zero-miss: no folded lockfile block holds a line a chip points to.
+    if (summary && lockBlocks)
+      for (const block of lockBlocks) {
+        if (block.kind !== 'dependency') continue;
+        for (const risk of summary.risks) {
+          const start = risk.side === 'after' ? block.newStart : block.oldStart,
+            count = risk.side === 'after' ? block.newCount : block.oldCount;
+          if (risk.line >= start && risk.line < start + count) misses.push(`${file.filename}:${risk.line}: "${risk.label}" folded`);
+        }
+      }
+    const aside = setAsideWithDependencies(file.filename, generated, file.patch, summary);
+    reading.push({
+      key: file.filename,
+      path: file.filename,
+      additions: file.additions,
+      deletions: file.deletions,
+      blocks: lockBlocks ?? blocks,
+      setAside: aside.reason,
+      keptOpen: aside.keptOpen,
+      ...(lockBlocks && summary ? { dependencyLine: summary.line } : {}),
+    });
   }
   // Each family matched once every file of it was read: symbols, then blocks, then rename sites.
   const symbolKept = new Map<string, Set<string>>(),
     allKept = new Map<string, Set<string>>();
-  const misses: string[] = [];
   let blockCount = 0,
     siteCount = 0;
   const renamesByFamily = new Map<string, Rename[]>();
@@ -275,16 +335,16 @@ async function measure(spec: string) {
       )
     );
   }
-  const withMoves = (kept: Map<string, Set<string>>, renames: boolean): ReadingFile[] =>
-    reading.map((file) => {
+  const withMoves = (kept: Map<string, Set<string>>, renames: boolean, list = reading): ReadingFile[] =>
+    list.map((file) => {
       const language = syntaxLanguage(file.path);
       const family = language ? languageFamily(language) : undefined;
-      const list = renames && family ? (renamesByFamily.get(family) ?? []) : [];
+      const known = renames && family ? (renamesByFamily.get(family) ?? []) : [];
       const patch = files.find((f) => f.filename === file.path)?.patch;
-      const sites = list.length && file.blocks ? renameSites(file.path, patch, list) : [];
+      const sites = known.length && file.blocks ? renameSites(file.path, patch, known) : [];
       return { ...file, blocks: file.blocks && withRenameSites(file.blocks, sites), moved: kept.get(file.path) };
     });
-  const symbolsOnly = withMoves(symbolKept, false);
+  const symbolsOnly = withMoves(symbolKept, false, prior);
   const everything = withMoves(allKept, true);
   for (const file of everything)
     for (const block of file.blocks ?? []) {
@@ -294,9 +354,11 @@ async function measure(spec: string) {
       const language = syntaxLanguage(file.path);
       misses.push(...renameMisses(file.path, files.find((f) => f.filename === file.path)?.patch, block, (language && renamesByFamily.get(languageFamily(language))) || []));
     }
+  const priorMoves = withMoves(allKept, true, prior);
   const off = readingLoad(reading, NO_SWITCHES);
   const before0 = readingLoad(symbolsOnly, DEFAULT_SWITCHES);
   const defaults = readingLoad(everything, DEFAULT_SWITCHES);
+  const priorDefaults = readingLoad(priorMoves, DEFAULT_SWITCHES);
   const all = readingLoad(everything, ALL_ON);
   return {
     pr: spec,
@@ -306,7 +368,11 @@ async function measure(spec: string) {
     changed: off.changed,
     off: off.toRead,
     symbols: before0.toRead,
+    prior: priorDefaults.toRead,
     defaults: defaults.toRead,
+    reorders,
+    lockfiles,
+    lockRisks,
     blocks: blockCount,
     sites: siteCount,
     misses,
@@ -326,16 +392,19 @@ async function main() {
     console.log(JSON.stringify(results, null, 2));
     return;
   }
-  console.log('| PR | Files (checked) | Changed lines | To read, all off | To read, defaults, symbol moves only | To read, defaults | Moved blocks | Rename sites | To read, all on | Cut, all on | Misses |');
-  console.log('|---|---|---|---|---|---|---|---|---|---|---|');
+  console.log(
+    '| PR | Files (checked) | Changed lines | To read, all off | To read, defaults, symbol moves only | To read, defaults, before dependency bumps and sorted imports | To read, defaults | Moved blocks | Rename sites | Sorted-import blocks | Lockfiles (security chips) | To read, all on | Cut, all on | Misses |'
+  );
+  console.log('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   const n = (value: number) => value.toLocaleString('en-US');
   for (const r of results)
     console.log(
-      `| ${r.pr} | ${r.files} (${r.compared}) | ${n(r.changed)} | ${n(r.off)} | ${n(r.symbols)} (${percent(r.symbols, r.changed)}) | ${n(r.defaults)} (${percent(r.defaults, r.changed)}) | ${r.blocks} | ${r.sites} | ${n(r.all)} | ${percent(r.all, r.changed)} | ${r.misses.length} |`
+      `| ${r.pr} | ${r.files} (${r.compared}) | ${n(r.changed)} | ${n(r.off)} | ${n(r.symbols)} (${percent(r.symbols, r.changed)}) | ${n(r.prior)} (${percent(r.prior, r.changed)}) | ${n(r.defaults)} (${percent(r.defaults, r.changed)}) | ${r.blocks} | ${r.sites} | ${r.reorders} | ${r.lockfiles} (${r.lockRisks}) | ${n(r.all)} | ${percent(r.all, r.changed)} | ${r.misses.length} |`
     );
-  const sum = (key: 'changed' | 'off' | 'symbols' | 'defaults' | 'all' | 'blocks' | 'sites') => results.reduce((total, r) => total + r[key], 0);
+  const sum = (key: 'changed' | 'off' | 'symbols' | 'prior' | 'defaults' | 'all' | 'blocks' | 'sites' | 'reorders' | 'lockfiles' | 'lockRisks') =>
+    results.reduce((total, r) => total + r[key], 0);
   console.log(
-    `| **All** | | ${n(sum('changed'))} | ${n(sum('off'))} | ${n(sum('symbols'))} (${percent(sum('symbols'), sum('changed'))}) | ${n(sum('defaults'))} (${percent(sum('defaults'), sum('changed'))}) | ${sum('blocks')} | ${sum('sites')} | ${n(sum('all'))} | ${percent(sum('all'), sum('changed'))} | ${results.reduce((t, r) => t + r.misses.length, 0)} |`
+    `| **All** | | ${n(sum('changed'))} | ${n(sum('off'))} | ${n(sum('symbols'))} (${percent(sum('symbols'), sum('changed'))}) | ${n(sum('prior'))} (${percent(sum('prior'), sum('changed'))}) | ${n(sum('defaults'))} (${percent(sum('defaults'), sum('changed'))}) | ${sum('blocks')} | ${sum('sites')} | ${sum('reorders')} | ${sum('lockfiles')} (${sum('lockRisks')}) | ${n(sum('all'))} | ${percent(sum('all'), sum('changed'))} | ${results.reduce((t, r) => t + r.misses.length, 0)} |`
   );
   const misses = results.flatMap((r) => r.misses.map((miss) => `${r.pr} ${miss}`));
   if (misses.length) {

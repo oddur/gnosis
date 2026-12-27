@@ -19,6 +19,7 @@ import {
   withImportBlocks,
 } from '../lib/explanation-noise';
 import { blockKey, changeBlocks, patchHunks } from '../lib/semantic-noise';
+import { DEFAULT_SWITCHES, hiddenBy, importOrderLabel } from '../lib/noise-switches';
 import { syntaxLanguage } from '../lib/syntax-scope';
 import { assertPerf, perfBudget } from './perf-budget';
 import { structuredPatch } from 'diff';
@@ -278,6 +279,156 @@ void describe('quiet changes: the same import rule as Reduce noise', () => {
     assertPerf('quiet imports: 300 import-only hunks, the comparison with import nodes', t2 - t1, perfBudget(800), {
       detail: `the comparison alone took ${Math.round(t1 - t0)} ms`,
     });
+  });
+});
+
+/**
+ * Reordered imports (lib/import-reorder.ts): the worker's comparison marks a patch hunk's blocks `import-order`, under
+ * the `reorder` switch where order never changes the program and under the opt-in `import-order` switch where it can.
+ * The answer per patch hunk is the switch its blocks name, `imports` for a widening, or null when it stays code.
+ */
+async function reorderKinds(path: string, before: string, after: string) {
+  const lines = (t: string) => t.replace(/\n$/, '').split('\n');
+  const prepared = prepareFixture(
+    { id: 'case', title: 'T', description: 'D', source: '', files: [{ path, before: lines(before), after: lines(after), hunks: [] }] },
+    false
+  );
+  const patch = prepared.hunks.flatMap((h) => patchHunks(`${h.hunkHeader}\n${h.content}`) ?? []);
+  const language = syntaxLanguage(path);
+  assert.ok(language);
+  const result = await engine.noise(language, prepared.after[path], patch, false, 'both');
+  const blocks = await withImportBlocks(engine, language, { path, patch }, result, prepared.after[path]);
+  const kinds = new Map(blocks.map((block) => [blockKey(block), block]));
+  return patch.map((hunk) => {
+    const found = changeBlocks([hunk]).map((block) => kinds.get(blockKey(block)));
+    if (found.length && found.every((block) => block?.kind === 'import-order')) return found[0]?.switches?.join(',') ?? 'import-order';
+    if (found.length && found.every((block) => block?.kind === 'imports')) return 'imports';
+    return null;
+  });
+}
+
+void describe('rules: reordered imports', () => {
+  void test('Rust, Go, Java and C#: the same imports in another order fold under the default switch', async () => {
+    assert.deepEqual(
+      await reorderKinds('src/a.rs', text('use std::fmt;', 'use crate::error::Result;', 'use serde::Serialize;', '', 'fn f() {}'), text('use crate::error::Result;', 'use serde::Serialize;', 'use std::fmt;', '', 'fn f() {}')),
+      ['reorder']
+    );
+    const go = (...specs: string[]) => text('package a', '', 'import (', ...specs, ')', '', 'func F() { fmt.Println(strings.ToUpper("")) }');
+    assert.deepEqual(await reorderKinds('a.go', go('\t"strings"', '\t"fmt"'), go('\t"fmt"', '\t"strings"')), ['reorder']);
+    // Regrouped: two declarations become one block; the specs are the same.
+    assert.deepEqual(
+      await reorderKinds('a.go', text('package a', '', 'import "strings"', 'import "fmt"', '', 'func F() {}'), text('package a', '', 'import (', '\t"fmt"', '\t"strings"', ')', '', 'func F() {}')),
+      ['reorder']
+    );
+    assert.deepEqual(
+      await reorderKinds('src/A.java', text('package p;', '', 'import java.util.List;', 'import a.b.Alpha;', 'import static a.b.C.max;', '', 'class A {}'), text('package p;', '', 'import a.b.Alpha;', 'import java.util.List;', 'import static a.b.C.max;', '', 'class A {}')),
+      ['reorder']
+    );
+    assert.deepEqual(
+      await reorderKinds('A.cs', text('using System.Linq;', 'using System;', 'using Json = Newtonsoft.Json;', '', 'class A {}'), text('using System;', 'using System.Linq;', 'using Json = Newtonsoft.Json;', '', 'class A {}')),
+      ['reorder']
+    );
+  });
+  void test('multi-line imports count as one statement', async () => {
+    const rs = (...uses: string[]) => text(...uses, '', 'fn f() {}');
+    const grouped = ['use crate::parts::{', '    Alpha,', '    Beta,', '};'];
+    assert.deepEqual(await reorderKinds('src/a.rs', rs('use std::fmt;', ...grouped), rs(...grouped, 'use std::fmt;')), ['reorder']);
+    const ts = (...imports: string[]) => text(...imports, '', 'run(a, b, c);');
+    const multi = ['import {', '  a,', '  b,', "} from './ab';"];
+    assert.deepEqual(await reorderKinds('src/a.ts', ts("import { c } from './c';", ...multi), ts(...multi, "import { c } from './c';")), ['import-order']);
+  });
+  void test('TS and Python: a reorder names the opt-in switch, which is off by default', async () => {
+    const ts = (...imports: string[]) => text(...imports, '', 'run(a, b);');
+    const found = await reorderKinds('src/a.ts', ts("import { b } from './b';", "import { a } from './a';"), ts("import { a } from './a';", "import { b } from './b';"));
+    assert.deepEqual(found, ['import-order']);
+    assert.equal(DEFAULT_SWITCHES['import-order'], false, 'Folded only when the reader opts in');
+    assert.equal(DEFAULT_SWITCHES.reorder, true);
+    assert.equal(hiddenBy({ kind: 'import-order', switches: ['import-order'] }, DEFAULT_SWITCHES), false, 'Open at defaults');
+    assert.equal(hiddenBy({ kind: 'import-order', switches: ['import-order'] }, { ...DEFAULT_SWITCHES, 'import-order': true }), true, 'Folded with the opt-in');
+    assert.match(importOrderLabel([{ kind: 'import-order', switches: ['import-order'] }]) ?? '', /order can matter/i, 'Its bar says order can matter');
+    const py = (...imports: string[]) => text(...imports, '', 'os.getcwd(json)');
+    assert.deepEqual(await reorderKinds('m.py', py('import os', 'import json'), py('import json', 'import os')), ['import-order'], 'A bare Python import, under the opt-in');
+  });
+  void test('a side-effect import, from __future__, a blank Go import and cgo never fold', async () => {
+    const ts = (...imports: string[]) => text(...imports, '', 'run(a, b);');
+    // The side-effect import moved: its hunk stays code, and with it the file.
+    assert.deepEqual(
+      await reorderKinds('src/a.ts', ts("import './polyfill';", "import { a } from './a';"), ts("import { a } from './a';", "import './polyfill';")),
+      [null]
+    );
+    // The side-effect import stays put; the others reorder in a hunk of their own: that hunk folds, under the opt-in.
+    const filler = Array.from({ length: 8 }, (_, i) => `import { f${i} } from './f${i}';`);
+    assert.deepEqual(
+      await reorderKinds(
+        'src/a.ts',
+        ts("import './polyfill';", ...filler, "import { b } from './b';", "import { a } from './a';"),
+        ts("import './polyfill';", ...filler, "import { a } from './a';", "import { b } from './b';")
+      ),
+      ['import-order']
+    );
+    assert.deepEqual(
+      await reorderKinds('m.py', text('from __future__ import annotations', 'import os', '', 'x = os'), text('import os', 'from __future__ import annotations', '', 'x = os')),
+      [null]
+    );
+    const go = (...specs: string[]) => text('package a', '', 'import (', ...specs, ')', '', 'func F() {}');
+    assert.deepEqual(await reorderKinds('a.go', go('\t_ "embed"', '\t"fmt"'), go('\t"fmt"', '\t_ "embed"')), [null]);
+    assert.deepEqual(
+      await reorderKinds('a.go', text('package a', '', '// #include <a.h>', 'import "C"', 'import "fmt"', '', 'func F() {}'), text('package a', '', 'import "fmt"', '// #include <a.h>', 'import "C"', '', 'func F() {}')),
+      [null]
+    );
+  });
+  void test('a reorder plus one added import is not a pure reorder: it stays code', async () => {
+    const rs = (...uses: string[]) => text(...uses, '', 'fn f() {}');
+    assert.deepEqual(
+      await reorderKinds('src/a.rs', rs('use std::fmt;', 'use crate::error::Result;'), rs('use crate::error::Result;', 'use crate::error::Failure;', 'use std::fmt;')),
+      [null]
+    );
+    const ts = (...imports: string[]) => text(...imports, '', 'run(a, b);');
+    assert.deepEqual(await reorderKinds('src/a.ts', ts("import { b } from './b';", "import { a } from './a';"), ts("import { a } from './a';", "import { b } from './b';", "import { c } from './c';")), [null]);
+  });
+  void test('fails closed: an attribute, #if, code between imports, a nested import, an edited import, a parse error', async () => {
+    assert.deepEqual(
+      await reorderKinds('src/a.rs', text('#[cfg(test)]', 'use a::x;', 'use b::y;', '', 'fn f() {}'), text('#[cfg(test)]', 'use b::y;', 'use a::x;', '', 'fn f() {}')),
+      [null],
+      'A Rust attribute applies to the first use'
+    );
+    assert.deepEqual(
+      await reorderKinds('A.cs', text('using System;', '#if DEBUG', 'using System.Diagnostics;', '#endif', 'using System.Linq;', '', 'class A {}'), text('using System.Linq;', '#if DEBUG', 'using System.Diagnostics;', '#endif', 'using System;', '', 'class A {}')),
+      [null],
+      'A #if between usings'
+    );
+    assert.deepEqual(
+      await reorderKinds('m.py', text('import os', 'import json', 'x = 1', '', 'y = os'), text('import json', 'x = 1', 'import os', '', 'y = os')),
+      [null],
+      'An import moved below code'
+    );
+    assert.deepEqual(
+      await reorderKinds('m.py', text('import os', 'import json', '', 'def f():', '    return json'), text('import json', '', 'def f():', '    import os', '    return json')),
+      [null],
+      'An import moved into a function'
+    );
+    assert.deepEqual(
+      await reorderKinds('src/a.rs', text('use a::x;', 'use b::y;', '', 'fn f() {}'), text('use b::z;', 'use a::x;', '', 'fn f() {}')),
+      [null],
+      'An edited import'
+    );
+    assert.deepEqual(
+      await reorderKinds('src/a.rs', text('use a::x;', 'use b::y;', '', 'fn f( {}'), text('use b::y;', 'use a::x;', '', 'fn f( {}')),
+      [null],
+      'A file that does not parse'
+    );
+    assert.deepEqual(
+      await reorderKinds('src/a.ts', text("import { b } from './b'; // eslint-disable-line", "import { a } from './a';", '', 'run(a, b);'), text("import { a } from './a';", "import { b } from './b'; // eslint-disable-line", '', 'run(a, b);')),
+      [null],
+      'A tool directive'
+    );
+  });
+  void test('Reduce noise cuts a reorder where order never matters, and never in JS, TS or Python', async () => {
+    const rs = [text('use std::fmt;', 'use crate::error::Result;', '', 'fn f() {}'), text('use crate::error::Result;', 'use std::fmt;', '', 'fn f() {}')] as const;
+    assert.deepEqual(await cuts('src/a.rs', ...rs, 'conservative'), ['imports reordered']);
+    assert.deepEqual(await cuts('src/a.rs', ...rs, 'aggressive'), ['imports reordered']);
+    const ts = (...imports: string[]) => text(...imports, '', 'run(a, b);');
+    assert.deepEqual(await cuts('src/a.ts', ts("import { b } from './b';", "import { a } from './a';"), ts("import { a } from './a';", "import { b } from './b';"), 'aggressive'), [null]);
   });
 });
 

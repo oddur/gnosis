@@ -5,13 +5,15 @@
  *
  * One category per file, the first that matches, in this order:
  * 1. **Generated & lockfiles**: the shared generated signal (lockfiles, generated names and directories, a generated
- *    header when Changes has read one), any other `*.lock`, and vendored code. Nobody needs to read these.
+ *    header when Changes has read one), any other `*.lock` or `*.lockfile`, and vendored code: by path, or by
+ *    `linguist-vendored` in the base branch's `.gitattributes`. Nobody needs to read these.
  * 2. **Agent guidance**: AGENTS.md, CLAUDE.md and their kin, `.claude/`, `.cursor/` and other agent folders, skills
  *    and prompt files for agents.
  * 3. **Tests**: the shared test signal.
  * 4. **Build & dependencies**: package manifests, CI config, Dockerfiles, build files, tool configuration and repository
  *    configuration (.gitignore, .editorconfig, CODEOWNERS and the like).
- * 5. **Documentation**: Markdown and other prose files, README and LICENSE-style names, and pictures under `docs/`.
+ * 5. **Documentation**: Markdown and other prose files, README and LICENSE-style names, and pictures under `docs/`; or
+ *    whatever `linguist-documentation` marks (and never what `-linguist-documentation` unmarks).
  * 6. **Implementation**: everything else.
  */
 import { OVERRIDE_REASON, pathFileKinds, type FileKinds } from './file-kinds';
@@ -160,12 +162,16 @@ export function fileCategory(path: string, kinds: FileKinds = pathFileKinds(path
   const name = lower.split('/').at(-1) ?? '';
   // The reader's "not generated" wins over the lockfile and vendored rules too.
   const notGenerated = kinds.generated.reason === OVERRIDE_REASON && !kinds.generated.value;
-  if (kinds.generated.value || (!notGenerated && (name.endsWith('.lock') || name.endsWith('.lockb') || VENDORED.test(path)))) return 'generated';
+  // linguist-vendored in the base branch's .gitattributes counts as vendored code, and -linguist-vendored says it is not.
+  const vendored = kinds.vendored ? kinds.vendored.value : VENDORED.test(path);
+  if (kinds.generated.value || (!notGenerated && (name.endsWith('.lock') || name.endsWith('.lockb') || name.endsWith('.lockfile') || vendored))) return 'generated';
   // The reader's "this is a test" wins over the agent rules in the same way.
   const markedTest = kinds.test.reason === OVERRIDE_REASON && kinds.test.value;
   if (!markedTest && isAgentGuidance(path, lower, name)) return 'agent';
   if (kinds.test.value) return 'tests';
   if (isBuild(lower, name)) return 'build';
+  // linguist-documentation decides either way when the repository says so.
+  if (kinds.documentation) return kinds.documentation.value ? 'docs' : 'implementation';
   if (DOC_EXTENSIONS.test(name) || DOC_NAMES.test(name) || (/(?:^|\/)docs?\//.test(lower) && DOC_ASSETS.test(name))) return 'docs';
   return 'implementation';
 }

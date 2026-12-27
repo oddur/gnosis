@@ -27,6 +27,10 @@ import { app, BrowserWindow } from 'electron';
  * - An Explanation topic of the same file shows the same bars.
  * - Imports are shown by default. On, a hunk that only adds a name from a module the file already imports is a bar
  *   ("Imports only"); an import of a package the file never imported always shows.
+ * - Sorted imports are on by default: Go imports in another order are one bar, and the code change beside them shows.
+ * - Dependency bumps are on by default: a lockfile has a one-line summary above its diff, and its lines fold under it. A
+ *   new package or a new host is a chip that goes to its line, and that line never folds. The Hidden list lists the
+ *   folded lockfile once. The set-aside folder says what it holds. An Explanation topic shows the same summary.
  * - `?syntax-large`: comparisons run below breadcrumbs, and the numbers are printed.
  *
  * With GNOSIS_NOISE_SHOTS=1 it prints `NOISESHOT <name> <base64 PNG>` lines, light and dark.
@@ -143,7 +147,10 @@ void app.whenReady().then(async () => {
     semicolons: 'diff.hide.semicolons',
     comments: 'diff.hide.comments',
     imports: 'diff.hide.imports',
+    reorder: 'diff.hide.import-reorder',
+    'import-order': 'diff.hide.import-order',
     renames: 'diff.hide.renames',
+    dependencies: 'diff.hide.dependency-bumps',
     moves: 'diff.hide.moved',
     generated: 'diff.hide.generated',
   };
@@ -230,10 +237,24 @@ void app.whenReady().then(async () => {
     await openMenu();
     assert.deepEqual(
       await toggles(),
-      { whitespace: true, 'line-breaks': true, quotes: true, commas: true, semicolons: true, comments: false, imports: false, renames: false, moves: true, generated: false },
-      'Spaces, line breaks and formatting are hidden, comments, imports and rename sites shown, moves dimmed, nothing set aside'
+      {
+        whitespace: true,
+        'line-breaks': true,
+        quotes: true,
+        commas: true,
+        semicolons: true,
+        comments: false,
+        imports: false,
+        reorder: true,
+        'import-order': false,
+        renames: false,
+        dependencies: true,
+        moves: true,
+        generated: false,
+      },
+      'Spaces, line breaks, formatting, sorted imports where order never matters and dependency bumps are hidden; comments, imports, import order in JS, TS and Python, and rename sites shown; moves dimmed; nothing set aside'
     );
-    assert.equal(await js(`document.querySelectorAll('[role=dialog][aria-label="Diff appearance"] [data-noise-info]').length`), 10, 'Every switch has an info button');
+    assert.equal(await js(`document.querySelectorAll('[role=dialog][aria-label="Diff appearance"] [data-noise-info]').length`), Object.keys(KEYS).length, 'Every switch has an info button');
     assert.deepEqual(
       await js(`[...document.querySelectorAll('[role=dialog][aria-label="Diff appearance"] [data-noise-switch]')].map(e=>e.dataset.settingKey)`),
       Object.values(KEYS),
@@ -401,6 +422,61 @@ void app.whenReady().then(async () => {
     await setToggle('imports', false);
     await closeMenu();
 
+    // ── Sorted imports: Go imports in another order are one bar; the code change beside them shows ──
+    const reorder = 'src/noise/reorder.go';
+    await openFile(reorder);
+    await wait(`!!document.querySelector(${JSON.stringify(row(reorder) + ' [data-noise-bar]')})`, 500);
+    const reorderHunks = await hunks(reorder);
+    console.log('Reorder hunks:', JSON.stringify(reorderHunks));
+    assert.deepEqual(reorderHunks.map((h) => h.bar), ['Sorted imports only', undefined], 'The sorted imports are a bar, by switch; the code change shows');
+    assert.equal(await shownText(reorder, 'return len(os.Args) * 3'), true, 'with its line');
+    await scrollTo(row(reorder), 0);
+    await capture('import-reorder', box(row(reorder) + ' .changes-file-header', 0, 160));
+
+    // ── Dependency bumps: a lockfile is one line of what changed; what matters for security is a chip and a line ──
+    const lock = 'package-lock.json';
+    const risky = 'web/package-lock.json';
+    const summary = (scope: string) =>
+      js<{ format: string; risks: number; kinds: string[]; line: string } | null>(`(()=>{const s=document.querySelector(${JSON.stringify(scope)}+' [data-dependency-summary]');if(!s)return null;
+        return {format:s.dataset.dependencySummary,risks:Number(s.dataset.dependencyRisks),kinds:[...s.querySelectorAll('[data-dependency-risk]')].map(e=>e.dataset.dependencyRisk),line:s.querySelector('[data-dependency-line]').textContent}})()`);
+    await openFile(lock);
+    await wait(`!!document.querySelector(${JSON.stringify(row(lock) + ' [data-dependency-summary]')})`, 500);
+    const plain = await summary(row(lock));
+    console.log('Plain bump:', JSON.stringify(plain));
+    assert.ok(plain, 'The lockfile has its summary');
+    assert.equal(plain.format, 'npm', 'read as an npm lockfile');
+    assert.equal(plain.risks, 0, 'A bump from the same registry has nothing to flag');
+    assert.match(plain.line, /react 18\.2\.0 → 18\.3\.1/, 'The summary names the bump');
+    await wait(`!!document.querySelector(${JSON.stringify(row(lock) + ' [data-noise-file]')})`, 500);
+    assert.equal(await js(`window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row(lock))})).filter(e=>e.getBoundingClientRect().height>0).length`), 0, 'Its lines fold under the summary');
+    await openFile(risky);
+    await wait(`!!document.querySelector(${JSON.stringify(row(risky) + ' [data-dependency-risk]')})`, 500);
+    const flagged = await summary(row(risky));
+    console.log('Flagged bump:', JSON.stringify(flagged));
+    assert.deepEqual([...(flagged?.kinds ?? [])].sort(), ['new-package', 'source'], 'A new package and a new host are chips');
+    assert.equal(await fileBar(risky), null, 'A lockfile with something to flag is not one bar');
+    assert.equal(await shownText(risky, 'npm.example.net'), true, 'The new host’s line shows');
+    assert.equal(await shownText(risky, 'node_modules/loose-envify'), true, 'The new package’s line shows');
+    await js(`document.querySelector(${JSON.stringify(row(risky) + ' [data-dependency-risk=source]')}).click()`);
+    await wait(`window.deepAll('[data-here]',document.querySelector(${JSON.stringify(row(risky))})).length>0`, 500);
+    await scrollTo(row(risky), 0);
+    await capture('dependency-summary', box(row(risky) + ' .changes-file-header', 0, 220));
+    // The PR's Hidden list lists the folded lockfile under its summary, and the sorted imports.
+    await wait(`(()=>{if(!document.querySelector('.quiet-popover'))document.querySelector('[data-noise-ledger-chip]').click();return !!document.querySelector('.quiet-popover [data-ledger-category=dependencies] [data-ledger-path="package-lock.json"]')})()`, 500);
+    await wait(`!!document.querySelector('.quiet-popover [data-ledger-category=reorder] [data-ledger-path="src/noise/reorder.go"]')`, 500);
+    assert.equal(
+      await js(`document.querySelectorAll('.quiet-popover [data-ledger-category=dependencies] [data-ledger-path="package-lock.json"]').length`),
+      1,
+      'The folded lockfile is one entry'
+    );
+    assert.equal(
+      await js(`document.querySelectorAll('.quiet-popover [data-ledger-category=dependencies] [data-ledger-path="web/package-lock.json"]').length`),
+      0,
+      'The lockfile with something to flag is not listed as hidden'
+    );
+    await js(`document.querySelector('.quiet-popover')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+    await wait(`!document.querySelector('.quiet-popover')`);
+
     // ── Lockfiles and generated files: the lockfile moves to the end of the list, collapsed, tagged and listed ──
     await setToggle('generated', true);
     await closeMenu();
@@ -412,6 +488,9 @@ void app.whenReady().then(async () => {
     await wait(`[...document.querySelectorAll('.commit-stream-row')].at(-1)?.dataset.file===${JSON.stringify(aside)}`, 500);
     assert.equal(await js(`!!document.querySelector(${JSON.stringify(row(aside) + ' [data-set-aside]')})`), true, 'Its header says it is set aside');
     assert.equal(await js(`!!document.querySelector(${JSON.stringify(row(aside) + ' .changes-diff')})`), false, 'It starts collapsed');
+    // The folder says what it holds; the lockfile with something to flag stays in the list.
+    await wait(`/1 lockfile/.test(window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='Lockfiles and generated')?.textContent??'')`, 500);
+    assert.equal(await js(`!!document.querySelector(${JSON.stringify(row('Lockfiles and generated/web/package-lock.json'))})`), false, 'A lockfile with something to flag is not set aside');
     await js(`document.querySelector('[data-noise-ledger-chip]').click()`);
     await wait(`!!document.querySelector('.quiet-popover [data-ledger-category=generated] [data-ledger-entry]')`);
     await capture('set-aside', box('.quiet-popover', 6));
@@ -606,6 +685,14 @@ void app.whenReady().then(async () => {
       'The imports topic shows the same hunks, counts and bars as Changes'
     );
     assert.deepEqual(topicImports.map((h) => h.bar), ['Imports only', undefined], 'The widening is quiet; the new package shows');
+    // The third topic: the lockfile's summary and chips, and the sorted imports' bar, as in Changes.
+    await js(`window.selectOption('[aria-label="Explanation section"]', '3')`);
+    const third = '[data-explanation-section="3"]';
+    await wait(`!!document.querySelector(${JSON.stringify(third + ' [data-dependency-summary]')})`, 500);
+    const topicSummary = await summary(third);
+    console.log('Topic dependency summary:', JSON.stringify(topicSummary));
+    assert.deepEqual(topicSummary, flagged, 'The topic shows the same dependency summary and chips as Changes');
+    await wait(`[...document.querySelectorAll(${JSON.stringify(third + ' [data-noise-bar]')})].some(e=>e.getAttribute('data-noise-bar')==='Sorted imports only')`, 500);
 
     // ── Performance on the large PR: comparisons wait below breadcrumbs ──
     await js(`sessionStorage.setItem('fixture-diff-appearance', JSON.stringify({contextLines:3,indicators:'classic',inline:'word-alt',backgrounds:true,wrap:false,lineNumbers:true,hideWhitespace:true,hideFormatting:true,hideComments:true}))`);

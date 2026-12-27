@@ -9,6 +9,7 @@ import { rowLabel, type SymbolProgress } from '../lib/tree-symbol-review';
 export const CHANGED_COLOR = 'var(--color-info)';
 import { prepareFileTreeInput, type GitStatusEntry } from '@pierre/trees';
 import { treeCompare } from '../lib/tree-file-order';
+import { SET_ASIDE_FOLDER, setAsideSummary } from '../lib/set-aside-keys';
 // Lucide MessageSquare (ISC), used inside Pierre's shadow-DOM text decoration.
 const commentIcon = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>')}")`;
 export const decorationCSS = `
@@ -154,6 +155,11 @@ export function ChangesFileTree({
     unsafeCSS: decorationCSS + (showComments ? commentDecorationCSS : ''),
     fileTreeSearchMode: 'hide-non-matches',
     renderRowDecoration: ({ item }) => {
+      // The set-aside folder says what it holds: "4 generated · 2 lockfiles".
+      if (item.path.replace(/\/$/, '') === SET_ASIDE_FOLDER) {
+        const text = setAsideSummary(current.current.entries.map((e) => e.key));
+        return text ? { text, parts: [{ text, color: 'var(--muted-foreground)' }], title: `Set aside at the end: ${text}. Each file says why.` } : null;
+      }
       const entry = current.current.entries.find((e) => e.key === item.path);
       return entry ? fileRowDecoration(entry, showComments) : null;
     },

@@ -39,7 +39,7 @@ import { treeSymbolLanguage } from '../lib/tree-symbols';
 import { syntaxLanguage } from '../lib/syntax-scope';
 import { MoveNavigation, type MoveTarget } from '../lib/use-moved-symbols';
 import { NO_SWITCHES, ownSwitchesAfter, type NoiseSwitches } from '../lib/noise-switches';
-import { setAsideOf } from '../lib/noise-safety';
+import { dependencyBlocks, dependencySummary, setAsideWithDependencies, type DependencySummary } from '../lib/dependency-summary';
 import { useReadingLoad } from '../lib/use-reading-load';
 import { keepDiff, showNoiseBlocks } from '../lib/diff-file-memory';
 import { useRepositorySettings } from '../lib/use-repository-settings';
@@ -524,9 +524,19 @@ export function PrChangesView({
       return generated.value ? `${e.key}\u0001${generated.reason}` : '';
     })
     .join('\n');
+  // Lockfiles' dependency summaries (lib/dependency-summary.ts), from their patches: read once per list.
+  const lockSummaries = useMemo(() => {
+    const map = new Map<string, DependencySummary>();
+    for (const e of treeEntriesInOrder) {
+      if (e.file.status !== 'modified') continue;
+      const summary = dependencySummary(e.file.path, e.file.patch);
+      if (summary) map.set(e.key, summary);
+    }
+    return map;
+  }, [treeEntriesInOrder]);
   const asideOf = useMemo(
-    () => new Map(treeEntriesInOrder.map((e) => [e.key, setAsideOf(e.file.path, filters.kind(e.snapshot, e.file).generated, e.file.patch)])),
-    [treeEntriesInOrder, generatedSignature]
+    () => new Map(treeEntriesInOrder.map((e) => [e.key, setAsideWithDependencies(e.file.path, filters.kind(e.snapshot, e.file).generated, e.file.patch, lockSummaries.get(e.key))])),
+    [treeEntriesInOrder, generatedSignature, lockSummaries]
   );
   const asideKeys = !commit && noiseFilter.generated ? treeEntriesInOrder.filter((e) => asideOf.get(e.key)?.reason).map((e) => e.key).join('\n') : '';
   const entries = useMemo<Entry[]>(() => {
@@ -796,6 +806,7 @@ export function PrChangesView({
     () =>
       visible.map((e) => {
         const aside = asideFor(e);
+        const lock = lockSummaries.get(isSetAside(e.key) ? e.key.slice(SET_ASIDE_FOLDER.length + 1) : e.key);
         return {
           key: e.key,
           fileKey: viewKey(e),
@@ -804,9 +815,11 @@ export function PrChangesView({
           deletions: e.file.deletions,
           setAside: aside?.reason,
           keptOpen: aside?.keptOpen,
+          // A lockfile's blocks come from its patch, as its diff reads them, not from a syntax comparison.
+          ...(lock?.folds ? { fixedBlocks: dependencyBlocks(e.file.path, e.file.patch, lock), dependencyLine: lock.line } : {}),
         };
       }),
-    [entries, visibleSignature, asideOf]
+    [entries, visibleSignature, asideOf, lockSummaries]
   );
   const readingLoad = useReadingLoad(readingFiles, noiseFilter);
   // Each switch's count: what it would hide in this PR on its own, with the reader's other switches.
@@ -815,7 +828,16 @@ export function PrChangesView({
     [readingFiles]
   );
   const movedLines = useReadingLoad(readingFiles, MOVES_ONLY).hidden.moves;
-  const noiseCounts = { ...quiet.could, moves: movedLines, generated: generatedLines };
+  // Lockfile lines under their summaries, on or off: the dependency blocks that are not kept open.
+  const dependencyLines = useMemo(
+    () =>
+      readingFiles.reduce(
+        (sum, file) => sum + (file.fixedBlocks ?? []).reduce((lines, block) => lines + (block.kind === 'dependency' ? block.oldCount + block.newCount : 0), 0),
+        0
+      ),
+    [readingFiles]
+  );
+  const noiseCounts = { ...quiet.could, moves: movedLines, generated: generatedLines, dependencies: dependencyLines };
   // Only the quiet files' labels reach the tree: a new comparison elsewhere in the PR leaves the tree's input alone.
   const quietLabels = [...quiet.files].filter(([, file]) => file.label).map(([key, file]) => `${key}\u0000${file.label}`).join('\n');
   const quietFiles = useMemo(() => new Map(quietLabels ? quietLabels.split('\n').map((row) => row.split('\u0000') as [string, string]) : []), [quietLabels]);
@@ -2023,7 +2045,8 @@ export function PrChangesView({
               const target = entries.find((e) => e.key === item.key);
               if (!target) return;
               // Open it for the session first, so it stays open after the jump lands, and leaves the list.
-              if (item.block) showNoiseBlocks(viewKey(target), [item.block]);
+              if (item.blocks) showNoiseBlocks(viewKey(target), item.blocks);
+              else if (item.block) showNoiseBlocks(viewKey(target), [item.block]);
               if (item.category === 'moves') keepDiff(viewKey(target), { moves: true });
               void select(item.key, { url: target.snapshot.url, path: target.file.path, headSha: target.snapshot.metadata.headSha, line: item.line, side: item.side });
             }}

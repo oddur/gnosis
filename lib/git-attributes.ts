@@ -128,3 +128,36 @@ export function generatedAttribute(
   }
   return result;
 }
+
+/**
+ * `linguist-vendored` and `linguist-documentation`, as for `linguist-generated`: the last rule that sets or unsets one
+ * wins, `-attr` and `attr=false` say it is not. They change a file's category (lib/file-categories.ts), never whether it
+ * shows.
+ */
+export function categoryAttributes(
+  path: string,
+  files: AttributeFile[]
+): { vendored?: { value: boolean; reason: string }; documentation?: { value: boolean; reason: string } } {
+  const found = new Map<'vendored' | 'documentation', { value: boolean; reason: string }>();
+  const { rules, macros } = parse(files);
+  const expand = (items: string[], seen = new Set<string>()): string[] =>
+    items.flatMap((a) => {
+      const macro = macros.get(a);
+      if (!macro || seen.has(a)) return [a];
+      return expand(macro, new Set([...seen, a]));
+    });
+  for (const { file, dir, pattern, attrs } of rules) {
+    if (!path.startsWith(dir)) continue;
+    if (!matches(pattern, path.slice(dir.length))) continue;
+    for (const attr of expand(attrs))
+      for (const name of ['vendored', 'documentation'] as const) {
+        const full = `linguist-${name}`;
+        if (attr === `!${full}`) found.delete(name);
+        else if ([full, `${full}=true`, `-${full}`, `${full}=false`].includes(attr))
+          found.set(name, { value: attr === full || attr === `${full}=true`, reason: `${file.path}: ${pattern} ${attr}` });
+      }
+  }
+  const vendored = found.get('vendored'),
+    documentation = found.get('documentation');
+  return { ...(vendored ? { vendored } : {}), ...(documentation ? { documentation } : {}) };
+}

@@ -1,7 +1,7 @@
 import { blockKey, hidden, type NoiseBlock } from './semantic-noise';
 import { movedLineKeys } from './moved-symbols-view';
 import type { KeptDiff } from './diff-file-memory';
-import { blockSwitches, leadSwitch, renamesLabel, switchesLabel, type BlockSwitch, type NoiseSwitch, type NoiseSwitches } from './noise-switches';
+import { blockSwitches, leadSwitch, runLabel, switchesLabel, type BlockSwitch, type NoiseSwitch, type NoiseSwitches } from './noise-switches';
 
 /**
  * Lines to read: the changed lines a reviewer must read in a PR under the noise switches, and the ledger of what the
@@ -33,6 +33,11 @@ export interface ReadingFile {
   setAside?: string;
   /** Why a file that would be set aside stays open (lib/noise-safety.ts): a lockfile risk, a sensitive path. */
   keptOpen?: readonly string[];
+  /**
+   * A lockfile's dependency summary line (lib/dependency-summary.ts): its folded blocks are one entry of the Hidden
+   * list, under the summary, not one per block.
+   */
+  dependencyLine?: string;
 }
 
 /** One hidden piece: a block, a moved symbol's kept lines, or a whole file set aside. */
@@ -50,6 +55,8 @@ export interface LedgerEntry {
   line?: number;
   /** A block's key in its diff (`blockKey`). */
   block?: string;
+  /** Every block's key, for an entry that holds several (a lockfile under its summary). */
+  blocks?: string[];
 }
 
 export interface ReadingLoad {
@@ -76,7 +83,10 @@ const noHidden = (): Record<NoiseSwitch, number> => ({
   semicolons: 0,
   comments: 0,
   imports: 0,
+  reorder: 0,
+  'import-order': 0,
   renames: 0,
+  dependencies: 0,
   moves: 0,
   generated: 0,
 });
@@ -100,6 +110,7 @@ export function readingLoad(files: readonly ReadingFile[], switches: NoiseSwitch
       continue;
     }
     const gone = new Set<string>();
+    let lockEntry: LedgerEntry | undefined;
     for (const block of file.blocks ?? []) {
       if (!hidden(block, switches) || file.shown?.has(blockKey(block))) continue;
       const keys = lineKeys(block);
@@ -107,11 +118,31 @@ export function readingLoad(files: readonly ReadingFile[], switches: NoiseSwitch
       const category: BlockSwitch = leadSwitch(names) ?? 'comments';
       result.hidden[category] += keys.length;
       for (const key of keys) gone.add(key);
+      if (category === 'dependencies' && file.dependencyLine !== undefined) {
+        // One entry for the lockfile, under its summary.
+        if (lockEntry) {
+          lockEntry.lines += keys.length;
+          lockEntry.blocks = [...(lockEntry.blocks ?? []), blockKey(block)];
+          continue;
+        }
+        lockEntry = {
+          key: file.key,
+          path: file.path,
+          category,
+          label: `Under its summary: ${file.dependencyLine}`,
+          lines: keys.length,
+          side: block.newCount ? 'after' : 'before',
+          line: block.newCount ? block.newStart : block.oldStart,
+          blocks: [blockKey(block)],
+        };
+        result.entries.push(lockEntry);
+        continue;
+      }
       result.entries.push({
         key: file.key,
         path: file.path,
         category,
-        label: renamesLabel([block]) ?? switchesLabel(names),
+        label: runLabel([block]) ?? switchesLabel(names),
         lines: keys.length,
         side: block.newCount ? 'after' : 'before',
         line: block.newCount ? block.newStart : block.oldStart,
@@ -154,6 +185,8 @@ export function readingSentence(load: Pick<ReadingLoad, 'changed' | 'toRead'>): 
 export interface ReadingListFile extends Omit<ReadingFile, 'blocks' | 'moved' | 'shown'> {
   /** Its revision key (`changeFileKey`): comparisons, moves and openings are kept under it. */
   fileKey: string;
+  /** Blocks the view already has, in place of the store's comparison: a lockfile's, from its patch. */
+  fixedBlocks?: readonly NoiseBlock[];
 }
 
 /** Where a file's comparison, moves and openings are read from: the app's stores, or a test's. */
@@ -168,9 +201,9 @@ export interface ReadingStores {
  * list, lib/diff-file-memory.ts), and the lines moves dim.
  */
 export function readingInputs(files: readonly ReadingListFile[], stores: ReadingStores): ReadingFile[] {
-  return files.map(({ fileKey, ...file }) => {
+  return files.map(({ fileKey, fixedBlocks, ...file }) => {
     const marks = stores.marks(fileKey);
     const opened = stores.opened(fileKey);
-    return { ...file, blocks: stores.blocks(fileKey), shown: opened?.noise, moved: marks?.length && !opened?.moves ? movedLineKeys(marks) : undefined };
+    return { ...file, blocks: fixedBlocks ?? stores.blocks(fileKey), shown: opened?.noise, moved: marks?.length && !opened?.moves ? movedLineKeys(marks) : undefined };
   });
 }

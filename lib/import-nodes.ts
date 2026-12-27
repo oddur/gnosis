@@ -18,6 +18,13 @@ export interface ImportNode {
    * `// @ts-ignore`, `# noqa`): adding the line changes what a tool reports.
    */
   blocked: boolean;
+  /** A tool directive in or after it: `// eslint-disable-line`, `// @ts-ignore`, `# noqa`. */
+  directive?: boolean;
+  /**
+   * At the top level of the file: not inside a function, a block, a module or a namespace. A Go spec counts when its
+   * declaration does. Absent from older answers, which read as not top-level.
+   */
+  top?: boolean;
   /** The import statement (or Go spec) as written. */
   text: string;
 }
@@ -54,9 +61,18 @@ function blocked(node: TreeSitter.Node, language: SyntaxLanguage): boolean {
 /** Lint and type-check directives, beyond the comments the noise comparison counts as code (DIRECTIVE). */
 const LINT = /\beslint\b|\bjshint\b|\bglobals?\s|@ts-|prettier-ignore|biome-ignore|\bnoqa\b|\bpylint\b|type:\s*ignore|\bnolint\b|\bistanbul\b|\bc8\b/i;
 /** Whether any comment in `text` is a directive a tool reads. */
-function directed(text: string, language: SyntaxLanguage): boolean {
+export function directed(text: string, language: SyntaxLanguage): boolean {
   const comments = text.match(language === 'python' ? /#[^\n]*/g : /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g) ?? [];
   return comments.some((comment) => DIRECTIVE.test(comment.trim()) || LINT.test(comment));
+}
+
+/** Whether an import node sits at the file's top level: only import nodes (a Go declaration, its spec list) are above it. */
+function topLevel(node: TreeSitter.Node, types: ReadonlySet<string>): boolean {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (!parent.parent) return true;
+    if (!types.has(parent.type) && parent.type !== 'import_spec_list') return false;
+  }
+  return false;
 }
 
 /** Every import node of a parsed text, or undefined when the tree has errors. */
@@ -75,7 +91,7 @@ export function importNodes(tree: TreeSitter.Tree, language: SyntaxLanguage, tex
         node.type === 'import_spec' ||
         (!lines[start.row].slice(0, start.column).trim() && comment.test(lines[end.row]?.slice(end.column) ?? ''));
       const directive = directed(node.text + '\n' + (lines[end.row]?.slice(end.column) ?? ''), language);
-      nodes.push({ startRow: start.row, endRow: end.row, alone, blocked: directive || blocked(node, language), text: node.text });
+      nodes.push({ startRow: start.row, endRow: end.row, alone, blocked: directive || blocked(node, language), directive, top: topLevel(node, types), text: node.text });
       // Go specs sit inside their declaration; other imports hold no imports.
       if (language !== 'go') return;
     }

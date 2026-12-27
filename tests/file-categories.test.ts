@@ -93,3 +93,13 @@ void test('the reader saying a file is a test wins over the agent rules', () => 
   assert.equal(fileCategory('.claude/skills/review/SKILL.md', marked), 'tests');
   assert.equal(fileCategory('.claude/skills/review/SKILL.md'), 'agent');
 });
+
+void test('linguist-vendored and linguist-documentation decide the category, and a .lockfile is generated', () => {
+  const kinds = pathFileKinds('lib/parser.c');
+  assert.equal(fileCategory('lib/parser.c', { ...kinds, vendored: { value: true, reason: '.gitattributes: lib/** linguist-vendored' } }), 'generated');
+  // Declared not vendored: a vendor/ folder the repository owns is code.
+  assert.equal(fileCategory('vendor/ours/a.go', { ...pathFileKinds('vendor/ours/a.go'), vendored: { value: false, reason: '-linguist-vendored' } }), 'implementation');
+  assert.equal(fileCategory('src/guide.ts', { ...pathFileKinds('src/guide.ts'), documentation: { value: true, reason: 'linguist-documentation' } }), 'docs');
+  assert.equal(fileCategory('docs/build.md', { ...pathFileKinds('docs/build.md'), documentation: { value: false, reason: '-linguist-documentation' } }), 'implementation');
+  assert.equal(fileCategory('gradle/dependencies.lockfile'), 'generated');
+});

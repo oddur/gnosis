@@ -22,9 +22,12 @@ Each kind of quiet change has its own switch:
 - **Semicolons and extra parentheses**
 - **Comment-only changes**
 - **Added imports**: more names from a module that the file already imports.
+- **Sorted imports**: the same imports in a different order, in Rust, Java, C# and Go. In these languages, the order of imports does not change the program.
+- **Import order in JS, TS and Python** (off by default): the same imports in a different order. A module can run code when it is imported, so the order can change what the program does. An import that is there only for its effects, such as `import './polyfill'`, always shows.
 - **Renamed names** (off by default): places where the only change is the new name of a renamed function, class or variable.
+- **Dependency bumps in lockfiles**: a lockfile shows one line of what changed, such as `react 18.2.0 → 18.3.1 · 3 added`, and its other lines collapse below the line. Gnosis reads npm, pnpm, Yarn, Cargo, Go, uv and Poetry lockfiles. If Gnosis cannot read a lockfile, nothing in it collapses.
 - **Moved code**: dims the lines of code that moved with no change, such as a function, a class or a block of lines.
-- **Lockfiles and generated files**: puts them in a folder at the end of the file list, collapsed.
+- **Lockfiles and generated files**: puts them in a folder at the end of the file list, collapsed. The folder tells you what it holds, such as "4 generated · 2 lockfiles", and each file tells you why it is there. A `-linguist-generated` line in `.gitattributes` keeps a file out of the folder.
 
 To set the switches:
 
@@ -37,7 +40,7 @@ Gnosis never hides these changes:
 
 - A change that adds or removes an invisible character, such as a bidirectional control or a zero-width space.
 - A change in a security-sensitive file, such as a CI workflow, a Dockerfile, a registry setting, a key, or auth, crypto or permissions code.
-- A lockfile change that adds a package, changes a registry or an integrity hash, or adds an install script.
+- A lockfile change that adds a package, changes a registry or host, changes an integrity hash for the same version, adds an install script, or adds a git, URL or path dependency. The lockfile's summary line shows each of these changes as a chip. Select the chip to go to the line.
 
 **Hidden** in the Changes toolbar tells you how many changed lines you read, lists each hidden piece by switch, and opens a piece when you select **Show**. Each file also has its own list under its last change, in Changes and in explanations.
 
