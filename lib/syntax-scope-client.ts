@@ -390,8 +390,17 @@ export function peekNoise(key: string): NoiseBlock[] | undefined {
   entry.at = Date.now();
   return entry.blocks;
 }
-/** A file's newest whole-file comparison (Changes, prefetch), by its revision key. */
-export const peekFileNoise = (fileKey: string) => noiseByFile.get(fileKey)?.blocks;
+type NoiseOverlay = (fileKey: string, blocks: readonly NoiseBlock[]) => readonly NoiseBlock[];
+let noiseOverlay: NoiseOverlay = (_, blocks) => blocks;
+/** What a file's comparison reads as once moves are known: rename sites (lib/moved-symbols-store.ts sets it). */
+export const setNoiseOverlay = (overlay: NoiseOverlay) => {
+  noiseOverlay = overlay;
+};
+/** A file's newest whole-file comparison (Changes, prefetch), by its revision key, with its rename sites. */
+export const peekFileNoise = (fileKey: string): readonly NoiseBlock[] | undefined => {
+  const blocks = noiseByFile.get(fileKey)?.blocks;
+  return blocks && noiseOverlay(fileKey, blocks);
+};
 
 /**
  * Each change block of a file's hunks, compared in the worker (lib/semantic-noise.ts). `whole` says the hunks are the

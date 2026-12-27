@@ -17,10 +17,13 @@ import {
   type SymbolMove,
 } from '../lib/moved-symbols';
 import { classifyNoise, patchHunks } from '../lib/semantic-noise';
+import { matchBlocks } from '../lib/moved-blocks';
+import { declarationRenames, provenRenames, renameSites } from '../lib/rename-sites';
 import { wholeFileText } from '../lib/syntax-contents';
 import { movesFilePlan } from '../lib/moved-symbols-plan';
 import type { PrChangeFile, PrFileContents } from '../lib/pr-changes';
 import {
+  BLOCK_FILES,
   MOVE_FILES,
   largeMovePath,
   largeMoves,
@@ -596,9 +599,12 @@ async function prMoves(files: PrChangeFile[], contents: (path: string) => PrFile
     });
   }
   const matched = matchMoves(moveFiles);
+  // The block pass runs after the symbols, in the same worker task (lib/syntax-scope.worker.ts).
+  const blocks = matchBlocks(moveFiles, matched.moves);
   const symbolsParses = engine.parses() - parsesBefore - combinedParses;
   return {
     ...matched,
+    blocks,
     fingerprintMs,
     comparedMs,
     read,
@@ -623,6 +629,23 @@ void describe('moved symbols: the browser fixtures', () => {
     ]);
     const flush = result.moves.find((move) => move.to.name === 'flushQueue');
     assert.deepEqual(flush && edits(flush), { before: [40], after: [21] });
+    // The block pass after the symbols: a moved block, a moved-and-edited block and an extract, nothing else.
+    assert.deepEqual(
+      result.blocks.blocks.map((b) => `${b.from.path}:${b.from.start}-${b.from.end} -> ${b.to.path}:${b.to.start}-${b.to.end} ${b.block}`),
+      [
+        `${BLOCK_FILES.flush}:5-10 -> ${BLOCK_FILES.flush}:12-17 extract`,
+        `${BLOCK_FILES.report}:6-11 -> ${BLOCK_FILES.summary}:6-11 move`,
+        `${BLOCK_FILES.report}:24-31 -> ${BLOCK_FILES.summary}:26-33 move`,
+      ]
+    );
+    assert.deepEqual(result.blocks.blocks.map((b) => b.exact), [true, true, false]);
+    // The rename's sites: use-a and use-b fold whole, use-c only its import.
+    const renames = provenRenames(declarationRenames(movedSymbolsFiles.map((file) => file.patch)));
+    assert.deepEqual(renames, [{ from: 'loadSettings', to: 'readSettings' }]);
+    const sites = (path: string) => renameSites(path, movedSymbolsFiles.find((file) => file.path === path)?.patch, renames).map((site) => site.newStart);
+    assert.deepEqual(sites(BLOCK_FILES.config), []);
+    assert.deepEqual(sites(BLOCK_FILES.useA), [1, 12]);
+    assert.deepEqual(sites(BLOCK_FILES.useC), [1]);
   });
 
   void test('?moved-symbols-large: every move is found and nothing else, within the cost budget', async () => {
@@ -649,14 +672,20 @@ void describe('moved symbols: the browser fixtures', () => {
         comparisonWithSymbolsMs: Math.round(result.comparedMs),
         parses: result.parses,
         matchMs: Math.round(result.ms * 10) / 10,
+        blocks: result.blocks.blocks.length,
+        blockMs: Math.round(result.blocks.ms * 10) / 10,
         totalMs: Math.round(result.totalMs),
       })
     );
     assert.equal(precision, 1, `No wrong move: ${found.filter((move) => !expected.includes(move)).join(', ')}`);
     assert.equal(recall, 1, `Every move: missing ${expected.filter((move) => !found.includes(move)).join(', ')}`);
     assert.equal(result.capped, false);
+    // The block pass finds nothing the symbols did not: every other change of the large PR is an edit in place.
+    assert.deepEqual(result.blocks.blocks, []);
+    assert.equal(result.blocks.capped, false);
     // Bounded: the match is a small part of the work, and well under a frame's budget per file.
     assertPerf('moved symbols: matching the large PR', result.ms, 250);
+    assertPerf('moved blocks: matching the large PR', result.blocks.ms, 250);
   });
 });
 

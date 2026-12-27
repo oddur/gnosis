@@ -1,7 +1,7 @@
 import { blockKey, hidden, type NoiseBlock } from './semantic-noise';
 import { movedLineKeys } from './moved-symbols-view';
 import type { KeptDiff } from './diff-file-memory';
-import { blockSwitches, leadSwitch, switchesLabel, type BlockSwitch, type NoiseSwitch, type NoiseSwitches } from './noise-switches';
+import { blockSwitches, leadSwitch, renamesLabel, switchesLabel, type BlockSwitch, type NoiseSwitch, type NoiseSwitches } from './noise-switches';
 
 /**
  * Lines to read: the changed lines a reviewer must read in a PR under the noise switches, and the ledger of what the
@@ -76,6 +76,7 @@ const noHidden = (): Record<NoiseSwitch, number> => ({
   semicolons: 0,
   comments: 0,
   imports: 0,
+  renames: 0,
   moves: 0,
   generated: 0,
 });
@@ -110,7 +111,7 @@ export function readingLoad(files: readonly ReadingFile[], switches: NoiseSwitch
         key: file.key,
         path: file.path,
         category,
-        label: switchesLabel(names),
+        label: renamesLabel([block]) ?? switchesLabel(names),
         lines: keys.length,
         side: block.newCount ? 'after' : 'before',
         line: block.newCount ? block.newStart : block.oldStart,

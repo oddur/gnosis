@@ -16,7 +16,9 @@ import {
   movesFilePlan,
 } from '../lib/moved-symbols-plan';
 import { moveEditsLabel, moveNoteLines, moveWords, movedLineKeys } from '../lib/moved-symbols-view';
+import { fileChanges, matchBlocks } from '../lib/moved-blocks';
 import {
+  matchMoves,
   moveEdits,
   patchMayMove,
   type FilePrints,
@@ -748,4 +750,52 @@ void test('A family matched again leaves no stale marks: moves and marks both go
   assert.equal(store.peek(keyOf(pr, to)), undefined, 'The old note is gone');
   second.release();
   release();
+});
+
+void test('Moved blocks land as block marks, and a rename’s one-line call sites, never planned, get rename sites', async () => {
+  const lines = Array.from({ length: 6 }, (_, i) => `  totals.m${i} = readings[${i}].value * scale - offsets.get("m${i}");`);
+  const patchOf = (sign: '+' | '-', body: string[], at = 3) =>
+    [`@@ -${at},${sign === '-' ? body.length : 0} +${at},${sign === '+' ? body.length : 0} @@`, ...body.map((line) => `${sign}${line}`)].join('\n');
+  const from: PrChangeFile = { path: 'src/a.ts', status: 'modified', additions: 0, deletions: 6, changeId: 'a', patch: patchOf('-', lines) };
+  const to: PrChangeFile = { path: 'src/b.ts', status: 'added', additions: 6, deletions: 0, changeId: 'b', patch: patchOf('+', lines, 1).replace('@@ -1,0 +1,6 @@', '@@ -0,0 +1,6 @@') };
+  const config: PrChangeFile = {
+    path: 'src/config.ts',
+    status: 'modified',
+    additions: 1,
+    deletions: 1,
+    changeId: 'c',
+    patch: '@@ -1,3 +1,3 @@\n-export function loadSettings(path: string): Settings {\n+export function readSettings(path: string): Settings {\n   return parse(path);\n }',
+  };
+  const use: PrChangeFile = { path: 'src/use.ts', status: 'modified', additions: 1, deletions: 1, changeId: 'u', patch: '@@ -1,1 +1,1 @@\n-export const s = loadSettings("a.json");\n+export const s = readSettings("a.json");' };
+  const prints: Record<string, FilePrints> = {
+    'src/a.ts': { before: [], after: [], changes: fileChanges({ mode: 'deleted', text: `${lines.join('\n')}\n` }) },
+    'src/b.ts': { before: [], after: [], changes: fileChanges({ mode: 'added', text: `${lines.join('\n')}\n` }) },
+  };
+  // a.ts's change is read as a deleted run, for the test: its lines start at line 1.
+  const worker: MovesWorker = {
+    readSymbols: (request) => Promise.resolve(prints[request.key.includes('src/a.ts') ? 'src/a.ts' : 'src/b.ts']),
+    readMoves: (files) => {
+      const moves = matchMoves(files);
+      return Promise.resolve({ ...moves, blocks: matchBlocks(files, moves.moves) });
+    },
+  };
+  const store = createMovesStore(worker);
+  const pr = snapshot(7);
+  store.track(
+    [from, to, config, use].map((file) => ({ snapshot: pr, file })),
+    allowed,
+    () => ({ after: text('x\n'.repeat(20)) })
+  );
+  await flush();
+  await flush();
+  const marks = store.peek(keyOf(pr, to))?.marks ?? [];
+  assert.deepEqual(
+    marks.map((mark) => [mark.kind, mark.side, mark.block?.kind, mark.start, mark.end]),
+    [['block', 'after', 'move', 1, 6]]
+  );
+  assert.deepEqual([...movedLineKeys(marks)], ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']);
+  assert.equal(moveWords(marks[0], []).verb, 'Lines moved from');
+  // The call site's file was never fingerprinted (one changed line), and folds as a rename site; the declaration not.
+  assert.deepEqual(store.peek(keyOf(pr, use))?.renames, [{ oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, renames: [{ from: 'loadSettings', to: 'readSettings' }] }]);
+  assert.equal(store.peek(keyOf(pr, config)), undefined);
 });

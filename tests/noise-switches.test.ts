@@ -27,6 +27,7 @@ void describe('noise switches', () => {
       'diff.hide.semicolons',
       'diff.hide.comments',
       'diff.hide.imports',
+      'diff.hide.renames',
       'diff.hide.moved',
       'diff.hide.generated',
     ]);
@@ -44,6 +45,7 @@ void describe('noise switches', () => {
       semicolons: true,
       comments: false,
       imports: false,
+      renames: true,
       moves: true,
       generated: false,
     });

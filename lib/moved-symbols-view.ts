@@ -1,5 +1,9 @@
 import type { GapHunk, GapPart } from './diff-gaps';
-import type { MoveMark } from './moved-symbols-core';
+import type { MoveMark, SymbolMark } from './moved-symbols-core';
+import type { TokenMarks } from './token-diff';
+
+/** Whether a mark is a moved symbol's, not a moved block's (lib/moved-blocks.ts): the outline and tree read only these. */
+export const isSymbolMark = (mark: MoveMark): mark is SymbolMark => mark.kind !== 'block';
 
 /** Where a move's note goes: under a line of the diff, or at the top of a hunk, above its first row. */
 export type MoveNoteAt = { side: MoveMark['side']; line: number } | { hunk: string };
@@ -81,14 +85,23 @@ function newSlot(parts: readonly GapPart[], line: number): number {
  * says the place for a screen reader.
  */
 export function moveWords(
-  mark: Pick<MoveMark, 'side' | 'start' | 'sameFile' | 'other'>,
+  mark: Pick<MoveMark, 'side' | 'start' | 'sameFile' | 'other' | 'block'>,
   parts: readonly GapPart[]
 ): { verb: string; place: string; where: string } {
   const into = mark.side === 'after';
   const { other } = mark;
+  // A moved block says it is lines, not a symbol; an extract or inline says which (lib/moved-blocks.ts).
+  const block = mark.block?.kind;
+  const what = block === 'move' ? 'Lines moved' : 'Moved';
+  if (block === 'extract' || block === 'inline') {
+    const verb = block === 'extract' ? (into ? 'Extracted from' : 'Extracted to') : into ? 'Inlined from' : 'Inlined into';
+    return mark.sameFile
+      ? { verb, place: `line ${other.start}`, where: `line ${other.start} of this file${other.side === 'before' ? ', old side' : ''}` }
+      : { verb, place: `${other.path}:${other.start}`, where: `${other.path}, line ${other.start}` };
+  }
   if (!mark.sameFile)
     return {
-      verb: into ? 'Moved from' : 'Moved to',
+      verb: into ? `${what} from` : `${what} to`,
       place: `${other.path}:${other.start}`,
       where: `${other.path}, line ${other.start}`,
     };
@@ -97,7 +110,7 @@ export function moveWords(
   const [from, to] = into ? [at(other), at(mark)] : [at(mark), at(other)];
   const way = to < from ? 'up ' : to > from ? 'down ' : '';
   return {
-    verb: `Moved ${way}${into ? 'from' : 'to'}`,
+    verb: `${what} ${way}${into ? 'from' : 'to'}`,
     place: `line ${other.start}`,
     where: `line ${other.start} of this file${other.side === 'before' ? ', old side' : ''}`,
   };
@@ -129,4 +142,23 @@ export function moveEditsLabel(mark: Pick<MoveMark, 'exact' | 'renamed' | 'comme
   }
   if (!mark.edits) return 'too large to compare';
   return `${lines(mark.edits.changed.length)} edited${mark.commentsChanged ? ', comments too' : ''}`;
+}
+
+const moveTokenKeys = new WeakMap<readonly MoveMark[], string>();
+let nextMoveTokens = 0;
+/**
+ * A diff's token marks (lib/token-diff.ts `lineMarks`) with those of its moved blocks' edited lines, which the line diff
+ * of a move pairs with the other end's (lib/moved-blocks.ts): a line the comparison already marked keeps its own.
+ */
+export function withMoveTokens(base: TokenMarks | undefined, marks: readonly MoveMark[] | undefined): TokenMarks | undefined {
+  if (!marks?.some((mark) => mark.tokens?.length)) return base;
+  const lines = new Map(base?.lines);
+  for (const mark of marks)
+    for (const [line, value] of mark.tokens ?? []) {
+      const key = `${mark.side === 'after' ? 'a' : 'b'}${line}`;
+      if (!lines.has(key)) lines.set(key, value);
+    }
+  let key = moveTokenKeys.get(marks);
+  if (!key) moveTokenKeys.set(marks, (key = `m${++nextMoveTokens}`));
+  return { key: `${base?.key ?? ''}${key}`, lines };
 }

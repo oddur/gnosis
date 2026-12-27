@@ -20,7 +20,7 @@ import { findContents, findFiles } from './find-in-page';
 import { scopeAfter, syntaxLazyFiles, syntaxScopeContents, syntaxScopeFiles, syntaxSpanFiles } from './syntax-scope';
 import { syntaxLargeContents, syntaxLargeFiles } from './syntax-large';
 import { NOISE_FILES, noiseFilterContents, noiseFilterFiles } from './noise-filter';
-import { MOVE_FILES, movedSymbolsContents, movedSymbolsFiles, movedSymbolsLargeContents, movedSymbolsLargeFiles } from './moved-symbols';
+import { BLOCK_FILES, MOVE_FILES, movedSymbolsContents, movedSymbolsFiles, movedSymbolsLargeContents, movedSymbolsLargeFiles } from './moved-symbols';
 import { NAV_TOPIC_FILES, breadcrumbNavContents, breadcrumbNavFiles } from './breadcrumb-nav';
 import { symbolLinkDiagnostics } from '../../lib/symbol-link-store';
 import { lastSymbolRoute } from '../../lib/symbol-link-sections';
@@ -552,7 +552,9 @@ if (new URLSearchParams(location.search).has('noise-filter')) {
 // first two of store.ts's three hunks. The topic's file has the PR's revision key but some of its patch: moves are
 // still read from the PR's whole patch, so the topic's notes are Changes' notes for the hunks it shows.
 if (new URLSearchParams(location.search).has('moved-symbols')) {
-  const files = movedSymbolsFiles.filter((file) => file.path === MOVE_FILES.queue || file.path === MOVE_FILES.store);
+  // And the moved blocks' two files whole (lib/moved-blocks.ts): their notes match Changes'.
+  const topicPaths: string[] = [MOVE_FILES.queue, MOVE_FILES.store, BLOCK_FILES.report, BLOCK_FILES.summary];
+  const files = movedSymbolsFiles.filter((file) => topicPaths.includes(file.path));
   review.changedFiles = files.map((file) => ({ filename: prefix + file.path, status: file.status, additions: file.additions, deletions: file.deletions }));
   review.slides[0] = {
     ...review.slides[0],

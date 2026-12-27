@@ -12,7 +12,7 @@ import type { NoiseKind } from './semantic-noise';
  * `moves` dims the lines of a symbol that moved unchanged (lib/moved-symbols.ts); `generated` sets lockfiles and
  * generated files aside (lib/noise-safety.ts says which never are).
  */
-export type NoiseSwitch = 'whitespace' | 'line-breaks' | 'quotes' | 'commas' | 'semicolons' | 'comments' | 'imports' | 'moves' | 'generated';
+export type NoiseSwitch = 'whitespace' | 'line-breaks' | 'quotes' | 'commas' | 'semicolons' | 'comments' | 'imports' | 'renames' | 'moves' | 'generated';
 /** The switches a change block can name. */
 export type BlockSwitch = Exclude<NoiseSwitch, 'moves' | 'generated'>;
 export type NoiseSwitches = Readonly<Record<NoiseSwitch, boolean>>;
@@ -89,11 +89,21 @@ export const NOISE_SWITCHES: readonly NoiseSwitchInfo[] = [
     word: 'imports',
   },
   {
+    id: 'renames',
+    key: 'diff.hide.renames',
+    label: 'Renamed names',
+    description: 'Places where only a renamed function, class or variable changed.',
+    detail:
+      'Only once the rename is proven: its declaration changed only its name, or the symbol moved with a new name. A place with any other change, or the name inside a string, shows. The declaration always shows.',
+    word: 'renames',
+  },
+  {
     id: 'moves',
     key: 'diff.hide.moved',
     label: 'Moved code',
-    description: 'Dims the lines of a function or class that moved with no change.',
-    detail: 'The lines that changed in a moved symbol keep their colour. A note says where the code came from.',
+    description: 'Dims the lines of code that moved with no change: functions, classes and blocks of lines.',
+    detail:
+      'The lines that changed in moved code keep their colour. A note says where the code came from, and whether it was extracted into a new function or inlined.',
     word: 'moved code',
   },
   {
@@ -106,7 +116,7 @@ export const NOISE_SWITCHES: readonly NoiseSwitchInfo[] = [
     word: 'generated',
   },
 ];
-export const BLOCK_SWITCHES: readonly BlockSwitch[] = ['whitespace', 'line-breaks', 'quotes', 'commas', 'semicolons', 'comments', 'imports'];
+export const BLOCK_SWITCHES: readonly BlockSwitch[] = ['whitespace', 'line-breaks', 'quotes', 'commas', 'semicolons', 'comments', 'imports', 'renames'];
 export const noiseSwitchInfo = (id: NoiseSwitch) => NOISE_SWITCHES.find((info) => info.id === id) ?? NOISE_SWITCHES[0];
 export const NOISE_SWITCH_KEYS: ReadonlySet<string> = new Set(NOISE_SWITCHES.map((info) => info.key));
 
@@ -129,6 +139,7 @@ export const NO_SWITCHES: NoiseSwitches = {
   semicolons: false,
   comments: false,
   imports: false,
+  renames: false,
   moves: false,
   generated: false,
 };
@@ -152,6 +163,7 @@ export function legacySwitches(legacy?: LegacyQuietToggles): NoiseSwitches {
     semicolons: formatting,
     comments,
     imports,
+    renames: true,
     moves: true,
     generated: false,
   };
@@ -235,6 +247,8 @@ export function quietSwitches(kind: NoiseKind, oldLines: readonly string[], newL
       return [];
     case 'imports':
       return ['imports'];
+    case 'rename':
+      return ['renames'];
     case 'comments':
       return ['comments'];
     case 'whitespace-comments':
@@ -272,6 +286,8 @@ export function fallbackSwitches(kind: NoiseKind | undefined): BlockSwitch[] {
       return [];
     case 'imports':
       return ['imports'];
+    case 'rename':
+      return ['renames'];
     case 'comments':
       return ['comments'];
     case 'whitespace':
@@ -289,6 +305,23 @@ export function fallbackSwitches(kind: NoiseKind | undefined): BlockSwitch[] {
 export interface QuietClass {
   kind: NoiseKind;
   switches?: readonly BlockSwitch[];
+  /** A rename site's renames (lib/rename-sites.ts). */
+  renames?: readonly { from: string; to: string }[];
+}
+
+/**
+ * The label of hidden blocks that are all rename sites: "Renamed load → readAll"; undefined for any other run. Past
+ * three renames it counts them.
+ */
+export function renamesLabel(blocks: Iterable<QuietClass>): string | undefined {
+  const names = new Map<string, string>();
+  for (const block of blocks) {
+    if (block.kind !== 'rename' || !block.renames?.length) return undefined;
+    for (const rename of block.renames) names.set(rename.from, rename.to);
+  }
+  if (!names.size) return undefined;
+  if (names.size > 3) return `Renamed ${names.size} names`;
+  return `Renamed ${[...names].map(([from, to]) => `${from} → ${to}`).join(', ')}`;
 }
 export const blockSwitches = (block: QuietClass | undefined): readonly BlockSwitch[] =>
   !block || block.kind === 'code' ? [] : (block.switches ?? fallbackSwitches(block.kind));

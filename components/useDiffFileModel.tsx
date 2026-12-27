@@ -323,6 +323,8 @@ export function useDiffFileModel({
     const groups = status === 'modified' ? patchHunks(patch) : undefined;
     return groups && { path, patch: groups, before: partial ? beforeAll : undefined };
   }, [status, patch, path, partial, beforeAll]);
+  // Moved and renamed symbols (#398): the PR's moves land for every view of the file revision at once.
+  const fileMoves = useFileMoves(fileKey, structure || pathEnabled(codeSettings, previousPath ?? path));
   const noise = useSemanticNoise({
     fileKey,
     url: request?.url ?? '',
@@ -335,6 +337,8 @@ export function useDiffFileModel({
     // Imports read the patch as GitHub groups it, whatever this view's context; a topic's few hunks also need the old
     // side, and until it is read (or when it is not text) they are compared without imports.
     imports: importsRequest,
+    // Blocks whose only change is a proven rename fold under Renamed names (lib/rename-sites.ts).
+    renames: fileMoves?.renames,
   });
   // Where the file is matters only while a side of it, or its comparison, waits: then it is watched, and a move
   // raises it.
@@ -343,8 +347,6 @@ export function useDiffFileModel({
     raiseDefinitions(`${fileKey}:before`, place);
     if (noise.key) raiseNoise(noise.key, place);
   });
-  // Moved and renamed symbols (#398): the PR's moves land for every view of the file revision at once.
-  const fileMoves = useFileMoves(fileKey, structure || pathEnabled(codeSettings, previousPath ?? path));
   // Moved code the file's Hidden list showed stays undimmed for the session, though the diff unmounts.
   const movedShown = useSyncExternalStore(onKeptNoise, () => !!keptDiff(revealKey)?.moves);
   const moves = useMemo(

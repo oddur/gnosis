@@ -3,7 +3,9 @@ import { classifyNoise, comparisonTexts, comparisonTrees, formattingEquivalent, 
 import { comparisonMarks } from './token-diff';
 import { importNodes, type ImportNode } from './import-nodes';
 import { isGraphLanguage, readGraphFacts, type FileFacts } from './dependency-graph-facts';
+import { fileChanges, type BlockScope } from './moved-blocks';
 import {
+  MAX_FILE_CANDIDATES,
   MIN_LINES,
   MOVE_GROUPS,
   changedRows,
@@ -1019,7 +1021,11 @@ export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFil
                 const sides = symbolSidesOf(texts);
                 const before = sideCandidatesOf(beforeTree, sides.before, query, id),
                   now = sideCandidatesOf(afterTree, sides.after, query, id);
-                const found: FilePrints = { before: placeBefore(before.prints, sides.at), after: now.prints };
+                const found: FilePrints = {
+                  before: placeBefore(before.prints, sides.at),
+                  after: now.prints,
+                  changes: fileChanges({ mode: 'modified', ...texts, at: sides.at }, { before: before.scopes, after: now.scopes }),
+                };
                 if (before.capped || now.capped) found.capped = true;
                 symbols = found;
               } catch (error) {
@@ -1031,7 +1037,7 @@ export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFil
       // classifyNoise keeps comparisonTexts' blocks in order, one for one, when it reads the trees at all.
       if (marks && marks.length === blocks.length) marks.forEach((mark, i) => mark && (blocks[i] = { ...blocks[i], marks: mark }));
       // No change blocks: nothing parsed, and nothing moved.
-      if (withSymbols && !symbols && !blocks.length) symbols = { before: [], after: [] };
+      if (withSymbols && !symbols && !blocks.length) symbols = { before: [], after: [], changes: { runs: [], scopes: { before: [], after: [] } } };
       if (withSymbols && !symbols) symbolsError ??= 'The file does not match its diff';
       return { blocks, symbols, symbolsError, imports, classify: performance.now() - t1, ...(loading ? { load: t1 - t0 } : {}) };
     },
@@ -1051,7 +1057,7 @@ export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFil
       if (input.mode === 'modified') {
         const texts = comparisonTexts(input.text, input.hunks);
         if (!texts) throw Error('The file does not match its diff');
-        const prints: FilePrints = { before: [], after: [] };
+        const prints: FilePrints = { before: [], after: [], changes: { runs: [], scopes: { before: [], after: [] } } };
         if (texts.blocks.length) {
           // The old tree comes from the new one, edited and parsed incrementally, as for the noise comparison.
           const { oldTree, newTree } = comparisonTrees({ parse: (text, previous) => parse(text, previous) }, texts);
@@ -1062,6 +1068,7 @@ export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFil
               now = sideCandidatesOf(newTree, sides.after, query, id);
             prints.before = placeBefore(before.prints, sides.at);
             prints.after = now.prints;
+            prints.changes = fileChanges({ mode: 'modified', ...texts, at: sides.at }, { before: before.scopes, after: now.scopes });
             if (before.capped || now.capped) prints.capped = true;
           } finally {
             oldTree?.delete();
@@ -1075,8 +1082,10 @@ export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFil
       if (!tree) throw Error('The file did not parse');
       try {
         const found = sideCandidatesOf(tree, side, query, id);
+        const scopes = input.mode === 'added' ? { before: [], after: found.scopes } : { before: found.scopes, after: [] };
         const prints: FilePrints =
           input.mode === 'added' ? { before: [], after: found.prints } : { before: found.prints, after: [] };
+        prints.changes = fileChanges({ mode: input.mode, text: input.text }, scopes);
         if (found.capped) prints.capped = true;
         return { prints, ms: performance.now() - t1, ...(loading ? { load: t1 - t0 } : {}) };
       } finally {
@@ -1089,14 +1098,17 @@ export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFil
   return api;
 }
 
-/** A side's moved-symbol candidates from its tree: none read unless some definition could be one. */
+/**
+ * A side's moved-symbol candidates from its tree: none read unless some definition could be one. With them, the
+ * callable definitions that reach its changed rows, for the block pass's extracts and inlines (lib/moved-blocks.ts).
+ */
 function sideCandidatesOf(
   tree: TreeSitter.Tree,
   side: { text: string; changed: Uint8Array } | undefined,
   query: TreeSitter.Query,
   id: SyntaxLanguage
-): { prints: SymbolPrint[]; capped: boolean } {
-  if (!side || !side.changed.some((row) => row)) return { prints: [], capped: false };
+): { prints: SymbolPrint[]; capped: boolean; scopes: BlockScope[] } {
+  if (!side || !side.changed.some((row) => row)) return { prints: [], capped: false, scopes: [] };
   // A candidate's declaration row is changed: only definitions reaching changed rows are asked for.
   const rows: [number, number][] = [];
   side.changed.forEach((changed, row) => {
@@ -1106,6 +1118,11 @@ function sideCandidatesOf(
     else rows.push([row, row + 1]);
   });
   const definitions = collectDefinitions(tree, query, id, rows.length <= 400 ? rows : undefined);
+  const callables = definitions.filter((d) => MOVE_GROUPS[d.kind] === 'callable');
+  const scopes =
+    callables.length <= MAX_FILE_CANDIDATES
+      ? callables.map(({ name, label, start, end, signatureEnd }) => ({ name, label, start, end, signatureEnd }))
+      : [];
   // Most files change no whole definition: their tokens are never read.
   const worth = definitions.some((d) => {
     if (!MOVE_GROUPS[d.kind] || d.end - d.start + 1 < MIN_LINES) return false;
@@ -1117,7 +1134,7 @@ function sideCandidatesOf(
     for (let r = d.start - 1; r < d.end; r++) touched += side.changed[r] ?? 0;
     return touched >= MIN_LINES;
   });
-  return worth ? sideCandidates(definitions, treeTokens(tree, side.text), side.changed) : { prints: [], capped: false };
+  return { ...(worth ? sideCandidates(definitions, treeTokens(tree, side.text), side.changed) : { prints: [], capped: false }), scopes };
 }
 
 export type SymbolsInput =

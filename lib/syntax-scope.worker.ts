@@ -3,6 +3,7 @@ import { createSyntaxEngine, type SyntaxCheck, type SyntaxDefinition, type Synta
 import type { NoiseBlock } from './semantic-noise';
 import { importCandidates, withImportBlocks, type RowHunk } from './explanation-noise';
 import { matchMoves, type FilePrints, type MoveFile, type MovesResult } from './moved-symbols';
+import { matchBlocks } from './moved-blocks';
 import { createFollowers, createParseQueue, type SyntaxPriority } from './syntax-parse-queue';
 import { TAGS } from './syntax-tags';
 
@@ -205,7 +206,9 @@ async function run(job: Job) {
   const wait = performance.now() - job.received;
   if (job.type === 'moves') {
     try {
-      answer(job, { moves: matchMoves(job.files) });
+      // Symbols first, then the blocks their moves left (lib/moved-blocks.ts).
+      const moves = matchMoves(job.files);
+      answer(job, { moves: { ...moves, blocks: matchBlocks(job.files, moves.moves) } });
     } catch (error) {
       answer(job, failed(error));
     }

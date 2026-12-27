@@ -187,6 +187,113 @@ const normalizeLines = [
 const linesBefore = [...normalizeLines, '', ...filler('lines', 10), '', ...totalWidth, '', ...formatLine('formatLine')];
 const linesAfter = [...totalWidth, '', ...filler('lines', 10)];
 
+// ── Moved blocks, extracts and renames (lib/moved-blocks.ts, lib/rename-sites.ts) ──────────────────────────────
+
+/**
+ * Moved blocks and rename sites in `?moved-symbols`:
+ * - `src/blocks/report.ts` loses six statements of `buildReport`, which `src/blocks/summary.ts` gains in
+ *   `buildSummary`, unchanged; and eight statements of `buildTotals`, which `finishSummary` gains with one line edited.
+ * - `src/blocks/flush.ts` extracts the body of `flushAll`'s loop into a new function, `applyBatch`.
+ * - `src/blocks/config.ts` renames `loadSettings` to `readSettings` in place. `use-a.ts` and `use-b.ts` only follow
+ *   the rename: every change folds. `use-c.ts` follows it in its import, which folds, and its call also gains an
+ *   argument, which stays open.
+ */
+export const BLOCK_FILES = {
+  report: 'src/blocks/report.ts',
+  summary: 'src/blocks/summary.ts',
+  flush: 'src/blocks/flush.ts',
+  config: 'src/blocks/config.ts',
+  useA: 'src/blocks/use-a.ts',
+  useB: 'src/blocks/use-b.ts',
+  useC: 'src/blocks/use-c.ts',
+} as const;
+const statements = (seed: string, count: number, indent = '  ') =>
+  Array.from(
+    { length: count },
+    (_, i) => `${indent}totals.${seed}${i} = readings[${i}].value * scale - offsets.get("${seed}${i}") ?? fallback(${i}, "${seed}");`
+  );
+const movedBlock = statements('m', 6);
+const editedBlock = statements('e', 8);
+/** The edited line of the moved-and-edited block: it gains an argument. */
+export const BLOCK_EDITED_LINE = editedBlock[4].replace('fallback(4, "e")', 'fallback(4, "e", true)');
+const editedAfter = editedBlock.map((line, i) => (i === 4 ? BLOCK_EDITED_LINE : line));
+const reportOf = (moved: string[], edited: string[]) => [
+  "import type { Reading, Totals } from './types';",
+  '',
+  'export function buildReport(readings: Reading[], totals: Totals): void {',
+  '  const scale = 2;',
+  '  totals.count = readings.length;',
+  ...moved,
+  '  report(totals);',
+  '}',
+  '',
+  ...filler('report', 6),
+  '',
+  'export function buildTotals(readings: Reading[], totals: Totals): void {',
+  '  const scale = 4;',
+  ...edited,
+  '  report(totals);',
+  '}',
+];
+const summaryOf = (moved: string[], edited: string[]) => [
+  "import type { Reading, Totals } from './types';",
+  '',
+  'export function buildSummary(readings: Reading[], totals: Totals): void {',
+  '  const scale = 3;',
+  '  totals.kind = "summary";',
+  ...moved,
+  '  summarize(totals);',
+  '}',
+  '',
+  ...filler('summary', 8),
+  '',
+  'export function finishSummary(readings: Reading[], totals: Totals): void {',
+  '  const scale = 5;',
+  ...edited,
+  '  summarize(totals);',
+  '}',
+];
+const batchBody = statements('x', 6, '    ');
+const flushBefore = [
+  "import type { Reading, Totals } from './types';",
+  '',
+  'export function flushAll(readings: Reading[], totals: Totals): void {',
+  '  for (const batch of batches(readings)) {',
+  ...batchBody,
+  '  }',
+  '  report(totals);',
+  '}',
+];
+const flushAfter = [
+  "import type { Reading, Totals } from './types';",
+  '',
+  'export function flushAll(readings: Reading[], totals: Totals): void {',
+  '  for (const batch of batches(readings)) {',
+  '    applyBatch(batch, totals);',
+  '  }',
+  '  report(totals);',
+  '}',
+  '',
+  'function applyBatch(readings: Reading[], totals: Totals): void {',
+  '  const scale = 1;',
+  ...batchBody.map((line) => line.slice(2)),
+  '}',
+];
+const configOf = (name: string) => [
+  "import type { Settings } from './types';",
+  '',
+  `export function ${name}(path: string): Settings {`,
+  '  return parseSettings(readFileText(path));',
+  '}',
+];
+const useOf = (name: string, file: string, extra = '') => [
+  `import { ${name} } from './config';`,
+  '',
+  ...filler(file, 8),
+  '',
+  `export const primary = ${name}('${file}.json'${extra});`,
+];
+
 const SOURCES: [string, string[] | undefined, string[] | undefined][] = [
   [MOVE_FILES.store, storeBefore, storeAfter],
   [MOVE_FILES.queue, queueBefore, queueAfter],
@@ -202,6 +309,13 @@ const SOURCES: [string, string[] | undefined, string[] | undefined][] = [
   ],
   [MOVE_FILES.lines, linesBefore, linesAfter],
   [MOVE_FILES.render, undefined, [...formatLine('renderLine'), '', ...normalizeLines, '', ...filler('render', 2)]],
+  [BLOCK_FILES.report, reportOf(movedBlock, editedBlock), reportOf([], [])],
+  [BLOCK_FILES.summary, summaryOf([], []), summaryOf(movedBlock, editedAfter)],
+  [BLOCK_FILES.flush, flushBefore, flushAfter],
+  [BLOCK_FILES.config, configOf('loadSettings'), configOf('readSettings')],
+  [BLOCK_FILES.useA, useOf('loadSettings', 'usea'), useOf('readSettings', 'usea')],
+  [BLOCK_FILES.useB, useOf('loadSettings', 'useb'), useOf('readSettings', 'useb')],
+  [BLOCK_FILES.useC, useOf('loadSettings', 'usec'), useOf('readSettings', 'usec', ', { strict: true }')],
 ];
 
 const text = (lines: string[] | undefined) => (lines?.length ? `${lines.join('\n')}\n` : '');
