@@ -231,7 +231,7 @@ async function run(job: Job) {
     try {
       const imports = job.imports && importCandidates(job.imports.path, job.imports.patch) ? job.imports : undefined;
       const result = await engine.noise(job.language, job.text, job.hunks, !!job.symbols, imports ? (imports.before === undefined ? 'both' : 'after') : false);
-      if (imports) result.blocks = await withImportBlocks(engine, job.language, imports, result);
+      if (imports) result.blocks = await withImportBlocks(engine, job.language, imports, result, job.text);
       noiseCache.set(job.key, { url: job.url, noise: result.blocks, symbols: result.symbols, symbolsError: result.symbolsError });
       for (const key of noiseCache.keys()) {
         if (noiseCache.size <= CACHE_ENTRIES) break;

@@ -10,8 +10,9 @@ import {
   fileOverrideKey,
   fileSource,
   minifiedText,
+  buildOutput,
 } from '../lib/file-kinds';
-import { generatedAttribute } from '../lib/git-attributes';
+import { categoryAttributes, generatedAttribute } from '../lib/git-attributes';
 import { assertPerf, perfBudget } from './perf-budget';
 import { createFileFilterState } from '../src/file-filter-state';
 import { createFileClassificationService } from '../src/file-classification-service';
@@ -389,7 +390,7 @@ void test('file classification edits a private copy', async () => {
   const client = createGitHubClientPool().client('private-copy');
   const cache = githubCacheFor(client);
   assert.ok(cache);
-  const key = 'file-kinds:v2:' + classificationKey(snapshot);
+  const key = 'file-kinds:v3:' + classificationKey(snapshot);
   const valid = (v: unknown): v is { headers: Record<string, boolean> } => !!v && typeof v === 'object';
   // A complete saved record, so reading starts no attribute lookup.
   cache.set(key, { version: 1, kinds: {}, headers: {}, declared: {}, complete: true });
@@ -433,4 +434,72 @@ void test('.gitattributes rules compile once per PR, so a large file against man
   assert.deepEqual([values[0], values[1], values[2]], [true, true, false]);
   assert.ok(constructions <= lines.length, `3,000 paths against ${lines.length} rules built ${constructions} regular expressions`);
   assertPerf(`3,000 paths against ${lines.length} .gitattributes rules`, elapsed, perfBudget(3000));
+});
+
+void test('the wider detection list: new lockfiles, generated names, translation catalogs', () => {
+  for (const path of ['Manifest.toml', 'julia/Manifest.toml', 'deps.lockfile', 'gradle/dependencies.lockfile'])
+    assert.match(pathFileKinds(path).generated.reason, /lockfile/i, path);
+  for (const path of ['dist/app.js.map', 'src/api.pb.ts', 'Form1.Designer.cs', 'pkg/zz_generated.deepcopy.go', 'pkg/api_generated.go'])
+    assert.equal(pathFileKinds(path).generated.value, true, path);
+  for (const path of ['locale/fr.po', 'locale/messages.pot', 'i18n/app.xlf'])
+    assert.equal(pathFileKinds(path).generated.reason, 'Translation catalog', path);
+  for (const path of ['src/designer.ts', 'pkg/generator.go', 'Manifest.json', 'src/lockfile.ts', 'src/map.ts'])
+    assert.equal(pathFileKinds(path).generated.value, false, path);
+});
+
+void test('minified: one opening line over 5,000 characters with no line break in the first 10 kB', () => {
+  assert.equal(minifiedText(`${'a'.repeat(12_000)}\n${'short\n'.repeat(400)}`, 'vendor/lib.js'), true, 'The first 10 kB are one line');
+  assert.equal(minifiedText(`${'a'.repeat(6_000)}\n${'short line\n'.repeat(400)}`, 'vendor/lib.js'), false, 'A break inside the first 10 kB');
+  assert.equal(minifiedText(`${'a'.repeat(12_000)}\n`, 'src/table.ts'), false, 'Only bundle types');
+});
+
+void test('a build folder counts as generated only with a source map comment', () => {
+  const bundle = 'function a(){return 1}\n//# sourceMappingURL=app.js.map\n';
+  assert.equal(buildOutput(bundle, 'dist/app.js'), true);
+  assert.equal(buildOutput(bundle, 'packages/web/build/app.js'), true);
+  assert.equal(buildOutput('function a() {\n  return 1;\n}\n', 'dist/app.js'), false, 'A hand-written file in dist/');
+  assert.equal(buildOutput(bundle, 'src/app.js'), false, 'Outside a build folder');
+  assert.equal(buildOutput('# Build\n//# sourceMappingURL=x.map\n', 'build/README.md'), false, 'Not a bundle type');
+  assert.equal(buildOutput(`//# sourceMappingURL=app.js.map\n${'const a = 1;\n'.repeat(20)}`, 'dist/app.js'), false, 'The comment must end the file');
+});
+
+void test('linguist-vendored and linguist-documentation: set, unset and declared false', () => {
+  const files = [
+    { path: '.gitattributes', text: 'third/** linguist-vendored\nthird/ours/** -linguist-vendored\nguide/** linguist-documentation\nguide/api/** linguist-documentation=false\nguide/old/** !linguist-documentation' },
+  ];
+  assert.equal(categoryAttributes('third/lib/a.c', files).vendored?.value, true);
+  assert.equal(categoryAttributes('third/ours/a.c', files).vendored?.value, false);
+  assert.equal(categoryAttributes('guide/intro.md', files).documentation?.value, true);
+  assert.equal(categoryAttributes('guide/api/gen.ts', files).documentation?.value, false);
+  assert.equal(categoryAttributes('guide/old/a.md', files).documentation, undefined, 'Unset');
+  assert.deepEqual(categoryAttributes('src/a.ts', files), {});
+});
+
+void test('-linguist-generated is a declaration: no header, minified text or name makes the file generated', async () => {
+  const client = {
+    graphql: async (query: string) => {
+      const objects: Record<string, unknown> = {};
+      for (const match of query.matchAll(/(f\d+): object\(expression:"([^"\\]+)"\)/g))
+        objects[match[1]] = match[2].endsWith(':.gitattributes')
+          ? { __typename: 'Blob', text: '*.ts -linguist-generated\nsrc/** linguist-vendored', byteSize: 48, isBinary: false, isTruncated: false }
+          : null;
+      for (const match of query.matchAll(/(d\d+): object\(expression:"([^"\\]+)"\)/g))
+        objects[match[1]] = { __typename: 'Tree', entries: [{ name: '.gitattributes', mode: 0o100644 }] };
+      return { r0: objects };
+    },
+  } as unknown as Octokit;
+  let updates = 0;
+  const service = createFileClassificationService(() => {
+    updates++;
+  });
+  await service.read(client, snapshot);
+  await waitUntil(() => updates >= 1, 'the attribute read to land', () => ({ updates }));
+  await service.observe(client, snapshot, snapshot.files[0], {
+    before: { kind: 'text', content: '// @generated\nconst x=0;' },
+    after: { kind: 'text', content: '// @generated\nconst x=1;' },
+  });
+  const kinds = (await service.read(client, snapshot))['src/a.ts'];
+  assert.equal(kinds.generated.value, false, 'The header both sides carry does not make it generated');
+  assert.match(kinds.generated.reason, /-linguist-generated/);
+  assert.equal(kinds.vendored?.value, true, 'linguist-vendored rides along as a category');
 });

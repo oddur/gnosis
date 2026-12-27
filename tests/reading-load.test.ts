@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { readingLoad, readingSentence } from '../lib/reading-load';
+import { setAsideSummary, SET_ASIDE_FOLDER } from '../lib/set-aside-keys';
 import { DEFAULT_SWITCHES, NO_SWITCHES } from '../lib/noise-switches';
 import type { NoiseBlock } from '../lib/semantic-noise';
 
@@ -74,5 +75,32 @@ void describe('lines to read', () => {
   void test('the sentence', () => {
     assert.equal(readingSentence({ toRead: 412, changed: 1280 }), 'You read 412 of 1,280 changed lines.');
     assert.equal(readingSentence({ toRead: 1, changed: 1 }), 'You read 1 of 1 changed line.');
+  });
+});
+
+void describe('dependency bumps and the set-aside folder', () => {
+  void test('a lockfile’s folded blocks are one entry under its summary; a block it keeps is read', () => {
+    const lock = {
+      key: 'package-lock.json',
+      path: 'package-lock.json',
+      additions: 9,
+      deletions: 6,
+      dependencyLine: 'react 18.2.0 → 18.3.1',
+      blocks: [block(5, 3, 5, 3, 'dependency', ['dependencies']), block(20, 3, 20, 3, 'dependency', ['dependencies']), block(40, 0, 40, 3, 'code')],
+    };
+    const load = readingLoad([lock], DEFAULT_SWITCHES);
+    assert.equal(load.hidden.dependencies, 12);
+    assert.equal(load.toRead, 3, 'The kept block (a security change) is read');
+    assert.equal(load.entries.length, 1, 'One entry for the lockfile');
+    assert.equal(load.entries[0].category, 'dependencies');
+    assert.match(load.entries[0].label, /react 18\.2\.0 → 18\.3\.1/, 'It carries the summary');
+    assert.deepEqual(load.entries[0].blocks, ['5,5', '20,20']);
+    assert.equal(readingLoad([lock], { ...DEFAULT_SWITCHES, dependencies: false }).toRead, 15, 'Off: every line is read');
+  });
+  void test('the folder says what it holds', () => {
+    const inside = (path: string) => `${SET_ASIDE_FOLDER}/${path}`;
+    assert.equal(setAsideSummary([inside('package-lock.json'), inside('web/yarn.lock'), inside('src/gen/api.pb.go'), 'src/a.ts']), '1 generated · 2 lockfiles');
+    assert.equal(setAsideSummary([inside('Cargo.lock')]), '1 lockfile');
+    assert.equal(setAsideSummary(['src/a.ts']), '');
   });
 });

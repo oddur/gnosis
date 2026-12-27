@@ -2,7 +2,7 @@ import type { BlockMarks } from './token-diff';
 import { diffArrays } from 'diff';
 import type * as TreeSitter from 'web-tree-sitter';
 import type { SyntaxLanguage } from './syntax-scope';
-import { hiddenBy, blockSwitches, leadSwitch, quietSwitches, renamesLabel, switchesLabel, anySwitchOn, NO_SWITCHES, type BlockSwitch, type NoiseSwitches, type QuietClass } from './noise-switches';
+import { hiddenBy, blockSwitches, leadSwitch, quietSwitches, runLabel, switchesLabel, anySwitchOn, NO_SWITCHES, type BlockSwitch, type NoiseSwitches, type QuietClass } from './noise-switches';
 import { hasHiddenCharacters } from './noise-safety';
 
 /**
@@ -52,7 +52,21 @@ import { hasHiddenCharacters } from './noise-safety';
  * scripts/noise-audit.ts checks these on real code: formatter output must be quiet, and mutations must be code.
  */
 /** `rename` is never the classifier's: a code block the rename pass proved changes only renamed names (lib/rename-sites.ts). */
-export type NoiseKind = 'whitespace' | 'formatting' | 'comments' | 'whitespace-comments' | 'formatting-comments' | 'imports' | 'rename' | 'code';
+/**
+ * `import-order` and `dependency` are never the classifier's either: imports that only changed order (lib/import-
+ * reorder.ts), and lockfile lines a dependency summary covers (lib/dependency-summary.ts).
+ */
+export type NoiseKind =
+  | 'whitespace'
+  | 'formatting'
+  | 'comments'
+  | 'whitespace-comments'
+  | 'formatting-comments'
+  | 'imports'
+  | 'import-order'
+  | 'rename'
+  | 'dependency'
+  | 'code';
 
 /** A run of changed lines. Starts are 1-based line numbers; a side with no lines names the line its change sits before. */
 export interface ChangeBlock {
@@ -1204,7 +1218,7 @@ export function runSwitches(blocks: Iterable<QuietClass>): BlockSwitch[] {
 /** A hidden run's label: "Spaces only", "Line breaks and trailing commas", "Comments only". */
 export const noiseLabel = (blocks: Iterable<QuietClass>) => {
   const list = [...blocks];
-  return renamesLabel(list) ?? switchesLabel(runSwitches(list));
+  return runLabel(list) ?? switchesLabel(runSwitches(list));
 };
 /** The switch that leads a run, for its icon. */
 export const quietKind = (blocks: Iterable<QuietClass>): BlockSwitch => leadSwitch(runSwitches(blocks)) ?? 'comments';
@@ -1246,7 +1260,19 @@ export function hunkNoise(hunk: HunkLike, kinds: ReadonlyMap<string, QuietClass>
 
 /** Changed lines by switch. A hidden block counts under the first switch it names. */
 export type SwitchLines = Record<BlockSwitch, number>;
-export const noSwitchLines = (): SwitchLines => ({ whitespace: 0, 'line-breaks': 0, quotes: 0, commas: 0, semicolons: 0, comments: 0, imports: 0, renames: 0 });
+export const noSwitchLines = (): SwitchLines => ({
+  whitespace: 0,
+  'line-breaks': 0,
+  quotes: 0,
+  commas: 0,
+  semicolons: 0,
+  comments: 0,
+  imports: 0,
+  reorder: 0,
+  'import-order': 0,
+  renames: 0,
+  dependencies: 0,
+});
 export const sumLines = (lines: SwitchLines) => Object.values(lines).reduce((a, b) => a + b, 0);
 
 /** A file as the filter sees it: whether all its changes are hidden, and how many of its lines are. */

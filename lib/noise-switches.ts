@@ -12,7 +12,20 @@ import type { NoiseKind } from './semantic-noise';
  * `moves` dims the lines of a symbol that moved unchanged (lib/moved-symbols.ts); `generated` sets lockfiles and
  * generated files aside (lib/noise-safety.ts says which never are).
  */
-export type NoiseSwitch = 'whitespace' | 'line-breaks' | 'quotes' | 'commas' | 'semicolons' | 'comments' | 'imports' | 'renames' | 'moves' | 'generated';
+export type NoiseSwitch =
+  | 'whitespace'
+  | 'line-breaks'
+  | 'quotes'
+  | 'commas'
+  | 'semicolons'
+  | 'comments'
+  | 'imports'
+  | 'reorder'
+  | 'import-order'
+  | 'renames'
+  | 'dependencies'
+  | 'moves'
+  | 'generated';
 /** The switches a change block can name. */
 export type BlockSwitch = Exclude<NoiseSwitch, 'moves' | 'generated'>;
 export type NoiseSwitches = Readonly<Record<NoiseSwitch, boolean>>;
@@ -89,6 +102,24 @@ export const NOISE_SWITCHES: readonly NoiseSwitchInfo[] = [
     word: 'imports',
   },
   {
+    id: 'reorder',
+    key: 'diff.hide.import-reorder',
+    label: 'Sorted imports',
+    description: 'The same imports in another order, in Rust, Java, C# and Go, where order never changes the program.',
+    detail:
+      'Only when the file imports the same statements before and after, all in its imports at the top, and only their order changed. An added, removed or edited import, an attribute or #if near them, a blank or dot Go import, or a cgo import keeps the change shown.',
+    word: 'sorted imports',
+  },
+  {
+    id: 'import-order',
+    key: 'diff.hide.import-order',
+    label: 'Import order in JS, TS and Python',
+    description: 'The same imports in another order. Off by default: order can matter there.',
+    detail:
+      'A module can run code when it is imported, so its order can change what a program does. An import run only for its effects, such as import \'./polyfill\' or from __future__, always shows, as does any added, removed or edited import.',
+    word: 'import order',
+  },
+  {
     id: 'renames',
     key: 'diff.hide.renames',
     label: 'Renamed names',
@@ -96,6 +127,15 @@ export const NOISE_SWITCHES: readonly NoiseSwitchInfo[] = [
     detail:
       'Only once the rename is proven: its top-level declaration changed only its name, or the symbol moved with a new name. A place folds only in the declaring file or a file that imports the name from it. A place with any other change, the name after a dot, as a property or argument name, or inside a string or comment, shows. The declaration always shows.',
     word: 'renames',
+  },
+  {
+    id: 'dependencies',
+    key: 'diff.hide.dependency-bumps',
+    label: 'Dependency bumps in lockfiles',
+    description: 'Lockfile lines a summary line covers: new versions of packages already locked, from the same source.',
+    detail:
+      'Read for npm, pnpm, Yarn, Cargo, Go, uv and Poetry lockfiles. A new package, a new registry or source, a changed hash for the same version, an install script, and a Git, URL or path dependency always show. So does every line of a lockfile Gnosis cannot read in full.',
+    word: 'dependency bumps',
   },
   {
     id: 'moves',
@@ -116,7 +156,19 @@ export const NOISE_SWITCHES: readonly NoiseSwitchInfo[] = [
     word: 'generated',
   },
 ];
-export const BLOCK_SWITCHES: readonly BlockSwitch[] = ['whitespace', 'line-breaks', 'quotes', 'commas', 'semicolons', 'comments', 'imports', 'renames'];
+export const BLOCK_SWITCHES: readonly BlockSwitch[] = [
+  'whitespace',
+  'line-breaks',
+  'quotes',
+  'commas',
+  'semicolons',
+  'comments',
+  'imports',
+  'reorder',
+  'import-order',
+  'renames',
+  'dependencies',
+];
 export const noiseSwitchInfo = (id: NoiseSwitch) => NOISE_SWITCHES.find((info) => info.id === id) ?? NOISE_SWITCHES[0];
 export const NOISE_SWITCH_KEYS: ReadonlySet<string> = new Set(NOISE_SWITCHES.map((info) => info.key));
 
@@ -139,7 +191,10 @@ export const NO_SWITCHES: NoiseSwitches = {
   semicolons: false,
   comments: false,
   imports: false,
+  reorder: false,
+  'import-order': false,
   renames: false,
+  dependencies: false,
   moves: false,
   generated: false,
 };
@@ -163,8 +218,14 @@ export function legacySwitches(legacy?: LegacyQuietToggles): NoiseSwitches {
     semicolons: formatting,
     comments,
     imports,
+    // Order never changes the program in these languages (lib/import-reorder.ts).
+    reorder: true,
+    // Order can matter in JS, TS and Python: only when the reader asks.
+    'import-order': false,
     // Off until rename sites are checked by binding through the tree: a site is matched by its text.
     renames: false,
+    // A lockfile's lines under its summary; what matters for security always shows (lib/dependency-summary.ts).
+    dependencies: true,
     moves: true,
     generated: false,
   };
@@ -248,6 +309,10 @@ export function quietSwitches(kind: NoiseKind, oldLines: readonly string[], newL
       return [];
     case 'imports':
       return ['imports'];
+    case 'import-order':
+      return ['import-order'];
+    case 'dependency':
+      return ['dependencies'];
     case 'rename':
       return ['renames'];
     case 'comments':
@@ -287,6 +352,11 @@ export function fallbackSwitches(kind: NoiseKind | undefined): BlockSwitch[] {
       return [];
     case 'imports':
       return ['imports'];
+    // A block that does not name its switch is read as the stricter one, which is off by default.
+    case 'import-order':
+      return ['import-order'];
+    case 'dependency':
+      return ['dependencies'];
     case 'rename':
       return ['renames'];
     case 'comments':
@@ -324,6 +394,21 @@ export function renamesLabel(blocks: Iterable<QuietClass>): string | undefined {
   if (names.size > 3) return `Renamed ${names.size} names`;
   return `Renamed ${[...names].map(([from, to]) => `${from} → ${to}`).join(', ')}`;
 }
+/**
+ * The label of hidden blocks that are all imports reordered in JS, TS or Python: it says that order can matter there.
+ * Undefined for any other run.
+ */
+export function importOrderLabel(blocks: Iterable<QuietClass>): string | undefined {
+  let any = false;
+  for (const block of blocks) {
+    const names = block.switches ?? fallbackSwitches(block.kind);
+    if (block.kind !== 'import-order' || names.length !== 1 || names[0] !== 'import-order') return undefined;
+    any = true;
+  }
+  return any ? 'Imports reordered (order can matter in JS and Python)' : undefined;
+}
+/** A hidden run's own label, when its kind has one: rename sites, and imports reordered where order can matter. */
+export const runLabel = (blocks: readonly QuietClass[]) => renamesLabel(blocks) ?? importOrderLabel(blocks);
 export const blockSwitches = (block: QuietClass | undefined): readonly BlockSwitch[] =>
   !block || block.kind === 'code' ? [] : (block.switches ?? fallbackSwitches(block.kind));
 

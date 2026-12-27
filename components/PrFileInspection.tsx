@@ -1462,6 +1462,7 @@ export function PrFileInspection({
                   rails={model.rails}
                   onCollapseScope={model.collapseScope}
                   noise={model.noise}
+                  dependencies={model.dependencies}
                   moves={model.moves}
                   explained={explained}
                   symbolNotes={symbolNotes}

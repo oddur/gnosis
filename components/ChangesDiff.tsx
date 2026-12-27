@@ -52,6 +52,8 @@ import { NO_SWITCHES, switchesSignature, type QuietClass } from '../lib/noise-sw
 import { readingLoad, type LedgerEntry } from '../lib/reading-load';
 import { NoiseLedgerList } from './QuietChanges';
 import type { DiffMoves, DiffNoise } from './useDiffFileModel';
+import { DependencySummaryBar } from './DependencySummaryBar';
+import type { DependencySummary } from '../lib/dependency-summary';
 import type { MoveMark } from '../lib/moved-symbols-store';
 import { MoveNavigation } from '../lib/use-moved-symbols';
 import { READER_SCROLLS, jumpPhase, readerScrolls, waitsForReveal } from '../lib/jump-retry';
@@ -1449,7 +1451,13 @@ export function ChangesDiff<A>({
   sinceReview,
   pager,
   hunkTags,
+  dependencies,
 }: {
+  /**
+   * A lockfile's dependency summary (lib/dependency-summary.ts): its line and security chips above the diff, the same on
+   * Changes and Explanation diffs. Its folds come with `noise`.
+   */
+  dependencies?: DependencySummary;
   /**
    * "Changes since your review" (lib/since-review.ts): the file's comparison from the review baseline. Hunks that did
    * not change fold when `fold` is set, and each changed hunk can show only what changed. Changes and Explanation
@@ -1717,13 +1725,14 @@ export function ChangesDiff<A>({
   const fileLedger = useMemo(
     () =>
       readingLoad(
-        [{ key: file.name, path: file.name, additions: 0, deletions: 0, blocks: noise?.blocks, shown: noise?.shown, moved: movedLines }],
+        [{ key: file.name, path: file.name, additions: 0, deletions: 0, blocks: noise?.blocks, shown: noise?.shown, moved: movedLines, dependencyLine: dependencies?.line }],
         noise?.filter ?? { ...NO_SWITCHES, moves: true }
       ).entries,
-    [file.name, noise?.blocks, noise?.shown, noise && switchesSignature(noise.filter), movedLines]
+    [file.name, noise?.blocks, noise?.shown, noise && switchesSignature(noise.filter), movedLines, dependencies?.line]
   );
   const showLedgerEntry = (entry: LedgerEntry) => {
     if (entry.category === 'moves') moves?.show();
+    else if (entry.blocks) noise?.show(entry.blocks);
     else if (entry.block) noise?.show([entry.block]);
   };
   // Notes with no row above them in their hunk, by hunk: they head its code.
@@ -3153,6 +3162,12 @@ export function ChangesDiff<A>({
       data-line-numbers={options.disableLineNumbers ? 'off' : undefined}
       style={rootStyle}
     >
+      {dependencies && (
+        <DependencySummaryBar
+          summary={dependencies}
+          onGo={(risk) => own.current?.goTo({ side: risk.side, line: risk.line, reveal: risk.side === 'after' ? [risk.line, risk.line] : undefined, here: [risk.line, risk.line] })}
+        />
+      )}
       {outline && !quietFile && <DiffOutline {...outline} onGo={goToSymbol} />}
       {/* The comparison has no patch for this file (binary, or too large): on the code, where the marks would be. */}
       {sinceReview && sinceReview.lines.kind !== 'lines' && (

@@ -1,7 +1,9 @@
 import { toolReadComment } from './tool-read-comments';
+import { isLockfile, sensitivePath } from './noise-safety';
 import { blockKey, changeBlocks, HIDDEN_CHARACTERS_REASON, NOISE_MAX_CHARACTERS, patchHunks, type NoiseBlock, type NoiseKind } from './semantic-noise';
 import { syntaxLanguage, type SyntaxLanguage } from './syntax-scope';
 import { importBindings, type ImportNode } from './import-nodes';
+import { ORDER_FREE, reorderCandidate, reorderedHunks, reorderSwitch } from './import-reorder';
 import {
   normalizeExplanationPreferences,
   type ExplanationPreferences,
@@ -260,8 +262,12 @@ function numbered(hunk: RowHunk): Row[] {
   );
 }
 
-/** Whether any of a modified file's patch hunks passes the import pre-filter: only then are its import nodes read. */
-export const importCandidates = (path: string, patch: readonly RowHunk[]) => patch.some((hunk) => importCandidate(path, hunk.rows));
+/**
+ * Whether any of a modified file's patch hunks passes the import pre-filter, or the patch could hold reordered imports
+ * (lib/import-reorder.ts): only then are its import nodes read.
+ */
+export const importCandidates = (path: string, patch: readonly RowHunk[]) =>
+  patch.some((hunk) => importCandidate(path, hunk.rows)) || reorderCandidate(path, patch);
 
 /**
  * Quiet changes' Imports (#396), by the rule above. The rule reads the file's patch hunks, as GitHub groups them and
@@ -274,16 +280,27 @@ export function importBlocks(
   patch: readonly RowHunk[],
   blocks: readonly NoiseBlock[],
   imports: FileImports | undefined,
-  before: string | undefined
+  before: string | undefined,
+  /** The whole new text: the reorder rule reads the lines between imports on both sides. */
+  after?: string
 ): NoiseBlock[] {
   if (!imports || before === undefined) return [...blocks];
+  const rows = patch.map(numbered);
   const quiet = new Set(
-    patch.filter((hunk) => importOnlyHunk(path, numbered(hunk), imports, before)).flatMap((hunk) => changeBlocks([hunk]).map(blockKey))
+    patch.filter((hunk, i) => importOnlyHunk(path, rows[i], imports, before)).flatMap((hunk) => changeBlocks([hunk]).map(blockKey))
   );
+  // Reordered imports (lib/import-reorder.ts), under the switch the language takes.
+  const order = reorderSwitch(path);
+  const reordered = order ? reorderedHunks(path, rows, imports, before, after) : [];
+  const moved = new Set(patch.filter((_, i) => reordered[i]).flatMap((hunk) => changeBlocks([hunk]).map(blockKey)));
   // A block the safety rules keep open (hidden characters) never becomes an import.
-  return blocks.map((block) =>
-    block.kind === 'code' && block.reason !== HIDDEN_CHARACTERS_REASON && quiet.has(blockKey(block)) ? { ...block, kind: 'imports', switches: ['imports'] } : block
-  );
+  return blocks.map((block) => {
+    if (block.kind !== 'code' || block.reason === HIDDEN_CHARACTERS_REASON) return block;
+    const key = blockKey(block);
+    if (quiet.has(key)) return { ...block, kind: 'imports', switches: ['imports'] };
+    if (order && moved.has(key)) return { ...block, kind: 'import-order', switches: [order] };
+    return block;
+  });
 }
 
 /**
@@ -295,14 +312,16 @@ export async function withImportBlocks(
   engine: { imports(language: SyntaxLanguage, text: string): Promise<ImportNode[] | undefined> },
   language: SyntaxLanguage,
   request: { path: string; patch: readonly RowHunk[]; before?: string },
-  result: { blocks: NoiseBlock[]; imports?: { before?: ImportNode[]; after: ImportNode[]; beforeText: string } }
+  result: { blocks: NoiseBlock[]; imports?: { before?: ImportNode[]; after: ImportNode[]; beforeText: string } },
+  /** The whole new text, for the reorder rule; without it, imports never fold as reordered. */
+  after?: string
 ): Promise<NoiseBlock[]> {
   const found = result.imports;
   if (!found) return result.blocks;
   if (request.before === undefined)
-    return importBlocks(request.path, request.patch, result.blocks, found.before && { before: found.before, after: found.after }, found.beforeText);
+    return importBlocks(request.path, request.patch, result.blocks, found.before && { before: found.before, after: found.after }, found.beforeText, after);
   const before = await engine.imports(language, request.before).catch(() => undefined);
-  return importBlocks(request.path, request.patch, result.blocks, before && { before, after: found.after }, request.before);
+  return importBlocks(request.path, request.patch, result.blocks, before && { before, after: found.after }, request.before, after);
 }
 
 // ── Rules: comments a tool reads (lib/tool-read-comments.ts) ──
@@ -348,7 +367,10 @@ export function noiseRequests(
     if (!language || newText === undefined || newText.length > NOISE_MAX_CHARACTERS || !enabled(language)) continue;
     const parsed = list.flatMap((hunk) => patchHunks(`${hunk.hunkHeader}\n${hunk.content}`)?.slice(0, 1) ?? []);
     if (parsed.length !== list.length) continue;
-    const imports = list.some((hunk) => hunk.fileStatus === 'modified' && importCandidate(hunk.filePath, hunkLines(hunk)));
+    const modified = list.filter((hunk) => hunk.fileStatus === 'modified');
+    const imports =
+      modified.some((hunk) => importCandidate(hunk.filePath, hunkLines(hunk))) ||
+      (modified.length > 0 && reorderCandidate(path, modified.map((hunk) => ({ rows: hunkLines(hunk) }))));
     requests.push({ path, language, after: newText, hunks: parsed, ids: list.map((h) => h.id), imports });
   }
   return requests;
@@ -375,7 +397,7 @@ export function classifiedNoise(requests: readonly NoiseRequest[], answers: read
 export type ClassifiedNoise = ReturnType<typeof classifiedNoise>;
 /** The reason a hunk is quiet, or undefined when any of its blocks is code. */
 export function quietReason(kinds: readonly NoiseKind[] | undefined): string | undefined {
-  if (!kinds?.length || kinds.some((kind) => kind === 'code' || kind === 'imports' || kind === 'rename')) return undefined;
+  if (!kinds?.length || kinds.some((kind) => kind === 'code' || kind === 'imports' || kind === 'import-order' || kind === 'rename' || kind === 'dependency')) return undefined;
   if (kinds.every((kind) => kind === 'whitespace')) return 'whitespace';
   if (kinds.every((kind) => kind === 'whitespace' || kind === 'formatting')) return 'formatting';
   if (kinds.every((kind) => kind === 'comments')) return 'comments only';
@@ -393,7 +415,27 @@ export function ruleNoise(
   const cuts = new Map<string, string>();
   if (level === 'off') return cuts;
   const text = (files: Record<string, string>, path: string) => (Object.hasOwn(files, path) ? files[path] : undefined);
+  // Reordered imports where order never changes the program (lib/import-reorder.ts): both levels cut them. Where order
+  // can matter (JS, TS, Python), never: the reader opts in to that in Changes only.
+  const reordered = new Set<string>();
+  const byFile = new Map<string, Hunk[]>();
+  for (const hunk of hunks)
+    if (hunk.fileStatus === 'modified') byFile.set(hunk.filePath, [...(byFile.get(hunk.filePath) ?? []), hunk]);
+  for (const [path, list] of byFile) {
+    const language = syntaxLanguage(path);
+    if (!language || !ORDER_FREE.has(language)) continue;
+    const found = reorderedHunks(path, list.map(hunkLines), classified.imports.get(path), text(before, path), text(after, path));
+    list.forEach((hunk, i) => {
+      if (found[i]) reordered.add(hunk.id);
+    });
+  }
   for (const hunk of hunks) {
+    // A security-sensitive file, or a lockfile (Changes reads it under its summary, with its risks), is never cut.
+    if (sensitivePath(hunk.filePath) || isLockfile(hunk.filePath)) continue;
+    if (reordered.has(hunk.id)) {
+      cuts.set(hunk.id, 'imports reordered');
+      continue;
+    }
     // A widening names no new module, so it is never a new dependency: both levels cut it.
     const file = classified.imports.get(hunk.filePath);
     if (hunk.fileStatus === 'modified' && importOnlyHunk(hunk.filePath, hunkLines(hunk), file, text(before, hunk.filePath))) {

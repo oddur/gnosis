@@ -1,4 +1,4 @@
-import { LOCKFILE_NAMES } from './noise-safety';
+import { isLockfile } from './noise-safety';
 import type { PrChangeFile, PrChanges } from './pr-changes';
 export interface FileKindEvidence {
   value: boolean;
@@ -7,6 +7,12 @@ export interface FileKindEvidence {
 export interface FileKinds {
   generated: FileKindEvidence;
   test: FileKindEvidence;
+  /**
+   * The base branch's `.gitattributes` marks it `linguist-vendored` or `linguist-documentation`: it changes the file's
+   * category (lib/file-categories.ts), never whether it shows.
+   */
+  vendored?: FileKindEvidence;
+  documentation?: FileKindEvidence;
 }
 export interface FileKindOverride {
   generated?: boolean;
@@ -36,22 +42,21 @@ export function fileSource(s: PrChanges, f: PrChangeFile) {
     path: f.path,
   };
 }
-/** Known lockfiles: the list lives with the noise safety rules, which read lockfile changes (lib/noise-safety.ts). */
-const generatedNames = LOCKFILE_NAMES;
+/**
+ * Generated outputs named by convention: bundles and source maps, generated code of many tools, protobuf and gRPC
+ * stubs, Kubernetes deep copies, Windows Forms designers, and compiled or extracted translation catalogs.
+ */
+const GENERATED_NAME =
+  /\.(?:min\.(?:js|css)|map|generated\.[^.]+|g\.dart|freezed\.dart|pb\.go|pb\.h|pb\.cc|pb\.c|pbf\.go|pb\.ts|designer\.cs|po|pot|mo|xlf|xliff)$|_generated\.go$|^zz_generated\..+\.go$|_pb2(?:_grpc)?\.py$/i;
 /** Shared conservative path signals; callers choose their own filtering defaults. */
 export function pathFileKinds(path: string): FileKinds {
   const parts = path.split('/'),
     name = parts.at(-1) ?? '',
     lower = name.toLowerCase();
   let generated = 'No generated-file signal';
-  if (generatedNames.has(lower)) generated = `Known lockfile: ${name}`;
-  else if (
-    /\.(?:min\.(?:js|css)|(?:js|css)\.map|generated\.[^.]+|g\.dart|freezed\.dart|pb\.go|pb\.h|pb\.cc|pb\.c|pbf\.go)$/i.test(
-      name
-    ) ||
-    /_pb2(?:_grpc)?\.py$/.test(name)
-  )
-    generated = 'Generated filename convention';
+  if (isLockfile(path)) generated = `Known lockfile: ${name}`;
+  else if (/\.(?:po|pot|mo|xlf|xliff)$/i.test(lower)) generated = 'Translation catalog';
+  else if (GENERATED_NAME.test(name)) generated = 'Generated filename convention';
   else if (lower.endsWith('.snap')) generated = 'Generated test snapshot';
   else if (parts.slice(0, -1).some((p) => ['__generated__', 'generated'].includes(p.toLowerCase())))
     generated = 'Inside a generated-code directory';
@@ -94,8 +99,9 @@ export function generatedHeader(text: string): boolean {
 const BUNDLE = /\.(?:js|mjs|cjs|css|map)$/i;
 /**
  * Whether a file is minified: a bundle or source map (.js, .mjs, .cjs, .css, .map) whose first 64 kB average over 500
- * characters a line, or whose lines are mostly over 1,000 characters. One long line (a data URI, a table) is not enough,
- * and source in any other language is never minified by this test.
+ * characters a line, or whose lines are mostly over 1,000 characters, or that opens with one line over 5,000 characters
+ * with no line break in its first 10 kB. One long line further down (a data URI, a table) is not enough, and source in
+ * any other language is never minified by this test.
  */
 export function minifiedText(text: string, path: string): boolean {
   if (!BUNDLE.test(path)) return false;
@@ -103,12 +109,25 @@ export function minifiedText(text: string, path: string): boolean {
   const lines = head.split('\n').filter((line) => line.length > 0);
   if (!lines.length || head.length < 2_000) return false;
   const long = lines.filter((line) => line.length > 1_000).length;
-  return head.length / lines.length > 500 || long / lines.length >= 0.5;
+  if (head.length / lines.length > 500 || long / lines.length >= 0.5) return true;
+  const first = text.indexOf('\n');
+  return (first < 0 || first > 10_240) && (first < 0 ? text.length : first) > 5_000;
+}
+
+/**
+ * A committed build: a file under `dist/`, `build/` or `out/` whose text ends with a source map comment. A build folder
+ * alone is no evidence: plenty of repositories keep hand-written files there.
+ */
+export function buildOutput(text: string, path: string): boolean {
+  if (!/(?:^|\/)(?:dist|build|out)\//.test(path) || !BUNDLE.test(path)) return false;
+  const tail = text.slice(-2_000).trimEnd().split('\n').slice(-2);
+  return tail.some((line) => /^\s*(?:\/\/[#@]|\/\*[#@])\s*sourceMappingURL=\S+/.test(line));
 }
 /** The reason an override gives, so callers can tell the reader's choice from a detected signal. */
 export const OVERRIDE_REASON = 'Your override for this repository and path';
 export function effectiveFileKinds(kinds: FileKinds, override?: FileKindOverride): FileKinds {
   return {
+    ...kinds,
     generated:
       override?.generated === undefined
         ? kinds.generated

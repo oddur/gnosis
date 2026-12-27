@@ -1,7 +1,7 @@
 import type { Octokit } from '@octokit/rest';
 import type { PrChanges, PrChangeFile, PrFileContents } from '../lib/pr-changes';
-import { classificationKey, fileSource, generatedHeader, minifiedText, pathFileKinds, type FileKinds } from '../lib/file-kinds';
-import { generatedAttribute, type AttributeFile } from '../lib/git-attributes';
+import { buildOutput, classificationKey, fileSource, generatedHeader, minifiedText, pathFileKinds, type FileKinds } from '../lib/file-kinds';
+import { categoryAttributes, generatedAttribute, type AttributeFile } from '../lib/git-attributes';
 import { githubCacheFor } from '../lib/github-client';
 import { withGitHubPriority } from '../lib/github-scheduler';
 import { readBlobs } from '../lib/github-graphql-batch';
@@ -47,8 +47,9 @@ export function createFileClassificationService(
     }
     return s;
   }
-  // v2: .gitattributes read from the base branch, and minified files (lib/noise-safety.ts).
-  const storageKey = (s: PrChanges) => 'file-kinds:v2:' + classificationKey(s);
+  // v2: .gitattributes read from the base branch, and minified files (lib/noise-safety.ts). v3: vendored and
+  // documentation attributes, committed builds, and the wider detection list (lib/file-kinds.ts).
+  const storageKey = (s: PrChanges) => 'file-kinds:v3:' + classificationKey(s);
   async function record(client: Octokit, snapshot: PrChanges) {
     const s = state(client),
       key = storageKey(snapshot);
@@ -151,6 +152,11 @@ export function createFileClassificationService(
         for (const file of group.files) {
           const kinds = pathFileKinds(file.path),
             declaration = generatedAttribute(file.path, attrs);
+          const category = categoryAttributes(file.path, attrs);
+          if (category.vendored) kinds.vendored = category.vendored;
+          if (category.documentation) kinds.documentation = category.documentation;
+          // `-linguist-generated` (or `=false`) is a declaration too: nothing then guesses the file generated, not its
+          // name, its header or its minified text.
           if (declaration) {
             kinds.generated = declaration;
             value.declared[file.path] = true;
@@ -177,10 +183,10 @@ export function createFileClassificationService(
       // says so, must not set it aside (lib/noise-safety.ts). A deleted file's side is its base.
       const base = contents.before;
       if (base.kind !== 'text') return;
-      const signal = (text: string) => (minifiedText(text, file.path) ? 'Minified file' : generatedHeader(text) ? 'Generated-code header' : undefined);
+      const signal = (text: string) =>
+        minifiedText(text, file.path) ? 'Minified file' : generatedHeader(text) ? 'Generated-code header' : buildOutput(text, file.path) ? 'Committed build output' : undefined;
       const reason = signal(side.content);
       if (!reason || !signal(base.content)) return;
-      const minified = reason === 'Minified file';
       const version = githubCacheFor(client)?.version(),
         value = await record(client, snapshot);
       if (value.headers[file.path]) return;
@@ -188,7 +194,8 @@ export function createFileClassificationService(
       if (!value.declared[file.path])
         value.kinds[file.path] = {
           ...pathFileKinds(file.path),
-          generated: { value: true, reason: minified ? 'Minified file' : 'Generated-code header' },
+          ...(value.kinds[file.path] ?? {}),
+          generated: { value: true, reason },
         };
       save(client, snapshot, value, version);
     },

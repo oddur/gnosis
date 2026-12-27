@@ -12,7 +12,11 @@ import { patchOf } from './syntax-scope';
  * - `config/noise.yaml`: a key re-indented out of its mapping (code, never hidden), and a respaced value.
  * - `src/noise/imports.ts`: a name added from a module the file already imports (quiet once Imports is on), an import
  *   of a package the file never imported (a new dependency, never hidden), and a code change.
- * - `package-lock.json`: a version bump from the same registry, so Lockfiles and generated files sets it aside.
+ * - `package-lock.json`: a version bump from the same registry, so Lockfiles and generated files sets it aside, and
+ *   Dependency bumps folds it under its one-line summary.
+ * - `web/package-lock.json`: a bump whose package now comes from another host, and a new transitive package: the
+ *   summary shows both as chips, and nothing folds that holds them.
+ * - `src/noise/reorder.go`: Go imports sorted, and a code change: Sorted imports folds the imports.
  */
 const filler = (prefix: string, count: number, comment = '//') =>
   Array.from({ length: count }, (_, i) => (i % 5 === 4 ? `${comment} ${prefix} section ${i}.` : `const ${prefix}${i} = ${i};`));
@@ -215,6 +219,32 @@ const lockAfter = lockBefore.map((line) =>
   line.replace('"18.2.0"', '"18.3.1"').replace('react-18.2.0.tgz', 'react-18.3.1.tgz').replace('sha512-AAAAAAAA', 'sha512-BBBBBBBB')
 );
 
+// The same lockfile, but the bump now comes from another host and brings a new package: both always show.
+const riskyBefore = lockBefore;
+const riskyAfter = [
+  '{',
+  '  "name": "noise",',
+  '  "lockfileVersion": 3,',
+  '  "packages": {',
+  '    "node_modules/loose-envify": {',
+  '      "version": "1.4.0",',
+  '      "resolved": "https://registry.npmjs.org/loose-envify/-/loose-envify-1.4.0.tgz",',
+  '      "integrity": "sha512-CCCCCCCC"',
+  '    },',
+  '    "node_modules/react": {',
+  '      "version": "18.3.1",',
+  '      "resolved": "https://npm.example.net/react/-/react-18.3.1.tgz",',
+  '      "integrity": "sha512-BBBBBBBB"',
+  '    }',
+  '  }',
+  '}',
+];
+
+// Go imports sorted (as gofmt and goimports do), and a code change further down.
+const goFiller = Array.from({ length: 12 }, (_, i) => `var v${i} = ${i}`);
+const reorderBefore = ['package noise', '', 'import (', '\t"strings"', '\t"fmt"', '\t"os"', ')', '', ...goFiller, '', 'func Limit() int {', '\treturn len(os.Args) * 2', '}', '', 'func Name() string { return fmt.Sprint(strings.ToUpper("a")) }'];
+const reorderAfter = ['package noise', '', 'import (', '\t"fmt"', '\t"os"', '\t"strings"', ')', '', ...goFiller, '', 'func Limit() int {', '\treturn len(os.Args) * 3', '}', '', 'func Name() string { return fmt.Sprint(strings.ToUpper("a")) }'];
+
 export const NOISE_FILES = {
   prettier: 'src/noise/prettier.ts',
   format: 'src/noise/format.ts',
@@ -224,6 +254,8 @@ export const NOISE_FILES = {
   yaml: 'config/noise.yaml',
   imports: 'src/noise/imports.ts',
   lockfile: 'package-lock.json',
+  riskyLockfile: 'web/package-lock.json',
+  reorder: 'src/noise/reorder.go',
 } as const;
 const SOURCES: [string, string[], string[]][] = [
   [NOISE_FILES.format, formatBefore, formatAfter],
@@ -234,6 +266,8 @@ const SOURCES: [string, string[], string[]][] = [
   [NOISE_FILES.yaml, yamlBefore, yamlAfter],
   [NOISE_FILES.imports, importsBefore, importsAfter],
   [NOISE_FILES.lockfile, lockBefore, lockAfter],
+  [NOISE_FILES.riskyLockfile, riskyBefore, riskyAfter],
+  [NOISE_FILES.reorder, reorderBefore, reorderAfter],
 ];
 const text = (lines: string[]) => `${lines.join('\n')}\n`;
 export const noiseFilterFiles: PrChangeFile[] = SOURCES.map(([path, before, after], i) => {

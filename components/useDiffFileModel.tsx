@@ -48,6 +48,7 @@ import { inspectionData } from '../lib/inspection-cache';
 import { SinceReviewDiffContext, UNCHANGED_SINCE, type SinceReviewFile } from './SinceReviewDiff';
 import { pinnedTopicLost } from '../lib/local-explanation';
 import { useSemanticNoise } from '../lib/use-semantic-noise';
+import { dependencyBlocks, dependencyFormat, dependencySummary } from '../lib/dependency-summary';
 import { useFileMoves } from '../lib/use-moved-symbols';
 import type { MoveMark } from '../lib/moved-symbols-store';
 import { blockKey, fileNoise, patchHunks, quietLines as quietNoiseLines, type FileNoise, type NoiseBlock, type NoiseFilter } from '../lib/semantic-noise';
@@ -360,16 +361,23 @@ export function useDiffFileModel({
         : undefined,
     [fileMoves, noiseFilter.moves, movedShown, revealKey]
   );
+  // A lockfile's dependency summary, read from its patch (lib/dependency-summary.ts): its lines fold under the summary
+  // as `dependency` blocks, in place of the syntax comparison's, and the lines that matter for security stay code.
+  const dependencies = useMemo(() => (status === 'modified' && dependencyFormat(path) ? dependencySummary(path, patch) : undefined), [status, path, patch]);
+  const lockBlocks = useMemo(() => (dependencies ? dependencyBlocks(path, patch, dependencies) : undefined), [dependencies, path, patch]);
+  const lockKinds = useMemo(() => (lockBlocks ? new Map<string, QuietClass>(lockBlocks.map((block) => [blockKey(block), block])) : undefined), [lockBlocks]);
+  const noiseBlocks = lockBlocks ?? noise.blocks;
+  const noiseKinds = lockKinds ?? noise.kinds;
   // What the reader opened stays open for the session, though the file's diff unmounts as it scrolls away.
   // Read live from the session's store: the PR's Hidden list can open a block of a file before or while it shows.
   const noiseShown = useSyncExternalStore(onKeptNoise, () => keptDiff(revealKey)?.noise ?? NO_SHOWN_NOISE);
   // Changed lines the reader hides and has not opened: the outline leaves them out.
-  const quietLines = useMemo(() => (noise.blocks ? quietNoiseLines(noise.blocks, noiseFilter, noiseShown) : undefined), [noise.blocks, filterKey, noiseShown]);
+  const quietLines = useMemo(() => (noiseBlocks ? quietNoiseLines(noiseBlocks, noiseFilter, noiseShown) : undefined), [noiseBlocks, filterKey, noiseShown]);
   const diffNoise = useMemo((): DiffNoise | undefined => {
-    const file = noise.blocks ? fileNoise(noise.blocks, noiseFilter) : undefined;
+    const file = noiseBlocks ? fileNoise(noiseBlocks, noiseFilter) : undefined;
     return {
-      kinds: noise.kinds,
-      blocks: noise.blocks,
+      kinds: noiseKinds,
+      blocks: noiseBlocks,
       filter: noiseFilter,
       shown: noiseShown,
       show: (keys, anchor = true) => {
@@ -377,9 +385,9 @@ export function useDiffFileModel({
         showNoiseBlocks(revealKey, keys);
       },
       file,
-      fileHidden: !!file?.all && !noise.blocks?.some((block) => noiseShown.has(blockKey(block))),
+      fileHidden: !!file?.all && !noiseBlocks?.some((block) => noiseShown.has(blockKey(block))),
     };
-  }, [noise.kinds, noise.blocks, filterKey, noiseShown, revealKey]);
+  }, [noiseKinds, noiseBlocks, filterKey, noiseShown, revealKey]);
   // An added file has no old side, so every symbol in it is added; a deleted file has no new side, so every symbol in
   // it is removed.
   const fileDefinitions = useMemo(
@@ -754,6 +762,7 @@ export function useDiffFileModel({
     quietSymbols,
     outlinePending,
     noise: diffNoise,
+    dependencies,
     moves,
     publicApi,
     gapStatus,

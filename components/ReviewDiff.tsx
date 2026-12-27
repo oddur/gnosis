@@ -596,6 +596,7 @@ export function ReviewDiff({
           rails={model.rails}
           onCollapseScope={model.collapseScope}
           noise={model.noise}
+          dependencies={model.dependencies}
           moves={model.moves}
           symbolNotes={symbolNotes}
           outline={
