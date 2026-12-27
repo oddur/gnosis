@@ -121,6 +121,13 @@ void describe('token marks', () => {
     assert.equal(marks, undefined);
   });
 
+  void test('a large block that changed throughout gives up and keeps the word marks', async () => {
+    const before = Array.from({ length: 300 }, (_, i) => `const a${i} = first(${i}, "x");`);
+    const after = Array.from({ length: 300 }, (_, i) => `let b${i} = second[${i * 7}] ?? 'y';`);
+    const { marks } = await marksOf('typescript', lines(...before), lines(...after));
+    assert.equal(marks, undefined);
+  });
+
   void test('a parse error in the block keeps the word marks', async () => {
     const { marks } = await marksOf('typescript', lines('const x = call(alpha);'), lines('const x = call(alpha,, ];'));
     assert.equal(marks, undefined);

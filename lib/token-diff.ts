@@ -19,13 +19,24 @@ import { COMMENTS, STRINGS, starts } from './semantic-noise';
  * Marks are display only: they never hide a line or a character. A block that cannot be read this way gets no marks
  * at all, and the diff keeps the inline mode the reader chose (Pierre's word marks): a side with a parse error or a
  * missing node in the block's lines, a line longer than Pierre's own limit for inline marks, more atoms than
- * TOKEN_DIFF_MAX_ATOMS, or a block that only adds or only removes lines, where Pierre marks nothing either.
+ * TOKEN_DIFF_MAX_ATOMS or more edits than TOKEN_DIFF_MAX_EDITS, a file past TOKEN_DIFF_FILE_ATOMS, or a block that only adds or only removes lines, where Pierre marks nothing either.
  */
 
 /** Pierre's own `maxLineDiffLength`: a longer line gets no inline marks there either. */
 export const TOKEN_DIFF_MAX_LINE = 1000;
 /** Atoms on one side of a block, at most: a larger block keeps the word marks. */
 export const TOKEN_DIFF_MAX_ATOMS = 4000;
+/**
+ * Atoms added and removed in a block, at most. Myers' cost grows with the edits times the atoms: a block of 4,000
+ * atoms a side that changed throughout took about a second in the worker; with this cap a block gives up in about
+ * 15 ms and keeps the word marks.
+ */
+export const TOKEN_DIFF_MAX_EDITS = 600;
+/**
+ * Atoms read in one file's comparison, at most: past it, the file's later blocks keep the word marks, so a file of
+ * many large blocks costs the worker a bounded time on top of its parse.
+ */
+export const TOKEN_DIFF_FILE_ATOMS = 60_000;
 /** A block whose changed characters are more than this share of both sides is a rewrite: no marks. */
 export const REWRITE_SHARE = 0.7;
 /** An unchanged run this short between two changed runs joins them when one of them is at least JOIN_NEAR long. */
@@ -62,7 +73,14 @@ const WORDS = /[\p{L}\p{N}\p{M}_$]+|[^\S\n]+|\n|[^\s\p{L}\p{N}\p{M}_$]/gu;
  * The atoms of rows `row`…`row + count - 1` of a side, or undefined when they cannot be read: an error or a missing
  * node reaches them, or there are too many.
  */
-export function blockAtoms(tree: TreeSitter.Tree, text: string, lineStarts: readonly number[], row: number, count: number): Atom[] | undefined {
+export function blockAtoms(
+  tree: TreeSitter.Tree,
+  text: string,
+  lineStarts: readonly number[],
+  row: number,
+  count: number,
+  limit = TOKEN_DIFF_MAX_ATOMS
+): Atom[] | undefined {
   const from = lineStarts[row] ?? text.length;
   const to = lineStarts[row + count] ?? text.length;
   const atoms: Atom[] = [];
@@ -74,7 +92,7 @@ export function blockAtoms(tree: TreeSitter.Tree, text: string, lineStarts: read
     return rowHint;
   };
   const push = (key: string, start: number, end: number, blank = false) => {
-    if (atoms.length >= TOKEN_DIFF_MAX_ATOMS) {
+    if (atoms.length >= limit) {
       failed = true;
       return;
     }
@@ -143,7 +161,7 @@ export function blockAtoms(tree: TreeSitter.Tree, text: string, lineStarts: read
   }
   if (failed) return undefined;
   if (covered < to) words('t', covered, to, false);
-  return atoms.length > TOKEN_DIFF_MAX_ATOMS ? undefined : atoms;
+  return atoms.length > limit ? undefined : atoms;
 }
 
 /** Spans on each row of a side, from its atoms and which of them changed, with the readability joins. */
@@ -180,7 +198,9 @@ export function blockMarks(
   sides: {
     before: { tree: TreeSitter.Tree | null; text: string; starts: readonly number[]; row: number; count: number };
     after: { tree: TreeSitter.Tree | null; text: string; starts: readonly number[]; row: number; count: number };
-  }
+  },
+  /** Atoms the file's comparison may still read (TOKEN_DIFF_FILE_ATOMS); what this block reads comes off it. */
+  budget = { atoms: Infinity }
 ): BlockMarks | undefined {
   const { before, after } = sides;
   if (!before.count || !after.count || !before.tree || !after.tree) return undefined;
@@ -198,17 +218,22 @@ export function blockMarks(
   const oldLines = lineOf(before),
     newLines = lineOf(after);
   if (!oldLines || !newLines) return undefined;
-  const oldAtoms = blockAtoms(before.tree, before.text, before.starts, before.row, before.count);
-  const newAtoms = oldAtoms && blockAtoms(after.tree, after.text, after.starts, after.row, after.count);
+  const oldAtoms = blockAtoms(before.tree, before.text, before.starts, before.row, before.count, Math.min(TOKEN_DIFF_MAX_ATOMS, budget.atoms));
+  if (oldAtoms) budget.atoms -= oldAtoms.length;
+  const newAtoms = oldAtoms && blockAtoms(after.tree, after.text, after.starts, after.row, after.count, Math.min(TOKEN_DIFF_MAX_ATOMS, budget.atoms));
+  if (newAtoms) budget.atoms -= newAtoms.length;
   if (!oldAtoms || !newAtoms) return undefined;
   const oldChanged = oldAtoms.map(() => false),
     newChanged = newAtoms.map(() => false);
   let i = 0,
     j = 0;
-  for (const part of diffArrays(
+  const parts = diffArrays(
     oldAtoms.map((atom) => atom.key),
-    newAtoms.map((atom) => atom.key)
-  )) {
+    newAtoms.map((atom) => atom.key),
+    { maxEditLength: TOKEN_DIFF_MAX_EDITS }
+  );
+  if (!parts) return undefined;
+  for (const part of parts) {
     const n = part.count ?? part.value.length;
     if (part.removed) for (let k = 0; k < n; k++) oldChanged[i++] = true;
     else if (part.added) for (let k = 0; k < n; k++) newChanged[j++] = true;
@@ -246,12 +271,17 @@ export function comparisonMarks(
 ): (BlockMarks | undefined)[] {
   const oldStarts = starts(texts.before),
     newStarts = starts(texts.after);
+  const budget = { atoms: TOKEN_DIFF_FILE_ATOMS };
   return texts.blocks.map((block) => {
+    if (budget.atoms <= 0) return undefined;
     try {
-      return blockMarks({
-        before: { tree: beforeTree, text: texts.before, starts: oldStarts, row: block.oldRow, count: block.oldCount },
-        after: { tree: afterTree, text: texts.after, starts: newStarts, row: block.newRow, count: block.newCount },
-      });
+      return blockMarks(
+        {
+          before: { tree: beforeTree, text: texts.before, starts: oldStarts, row: block.oldRow, count: block.oldCount },
+          after: { tree: afterTree, text: texts.after, starts: newStarts, row: block.newRow, count: block.newCount },
+        },
+        budget
+      );
     } catch {
       return undefined;
     }
