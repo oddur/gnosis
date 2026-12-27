@@ -143,6 +143,7 @@ void app.whenReady().then(async () => {
     semicolons: 'diff.hide.semicolons',
     comments: 'diff.hide.comments',
     imports: 'diff.hide.imports',
+    renames: 'diff.hide.renames',
     moves: 'diff.hide.moved',
     generated: 'diff.hide.generated',
   };
@@ -229,10 +230,10 @@ void app.whenReady().then(async () => {
     await openMenu();
     assert.deepEqual(
       await toggles(),
-      { whitespace: true, 'line-breaks': true, quotes: true, commas: true, semicolons: true, comments: false, imports: false, moves: true, generated: false },
-      'Spaces, line breaks and formatting are hidden, comments and imports shown, moves dimmed, nothing set aside'
+      { whitespace: true, 'line-breaks': true, quotes: true, commas: true, semicolons: true, comments: false, imports: false, renames: false, moves: true, generated: false },
+      'Spaces, line breaks and formatting are hidden, comments, imports and rename sites shown, moves dimmed, nothing set aside'
     );
-    assert.equal(await js(`document.querySelectorAll('[role=dialog][aria-label="Diff appearance"] [data-noise-info]').length`), 9, 'Every switch has an info button');
+    assert.equal(await js(`document.querySelectorAll('[role=dialog][aria-label="Diff appearance"] [data-noise-info]').length`), 10, 'Every switch has an info button');
     assert.deepEqual(
       await js(`[...document.querySelectorAll('[role=dialog][aria-label="Diff appearance"] [data-noise-switch]')].map(e=>e.dataset.settingKey)`),
       Object.values(KEYS),

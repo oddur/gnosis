@@ -375,7 +375,7 @@ export function classifiedNoise(requests: readonly NoiseRequest[], answers: read
 export type ClassifiedNoise = ReturnType<typeof classifiedNoise>;
 /** The reason a hunk is quiet, or undefined when any of its blocks is code. */
 export function quietReason(kinds: readonly NoiseKind[] | undefined): string | undefined {
-  if (!kinds?.length || kinds.some((kind) => kind === 'code' || kind === 'imports')) return undefined;
+  if (!kinds?.length || kinds.some((kind) => kind === 'code' || kind === 'imports' || kind === 'rename')) return undefined;
   if (kinds.every((kind) => kind === 'whitespace')) return 'whitespace';
   if (kinds.every((kind) => kind === 'whitespace' || kind === 'formatting')) return 'formatting';
   if (kinds.every((kind) => kind === 'comments')) return 'comments only';

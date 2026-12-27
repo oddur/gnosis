@@ -1,5 +1,6 @@
 import type { GapHunk } from './diff-gaps';
-import type { MoveMark } from './moved-symbols-store';
+import type { MoveMark, SymbolMark } from './moved-symbols-core';
+import { isSymbolMark } from './moved-symbols-view';
 import { TOP_LEVEL_ID, bodySymbol, visibleSymbols, type ChangedSymbol, type SymbolChange } from './symbol-outline';
 import type { DefinitionKind, SyntaxDefinition, SyntaxLanguage } from './syntax-scope';
 
@@ -65,9 +66,9 @@ export interface TreeSymbolNode {
    * The old copy of a symbol that moved (or was renamed) and is reviewed at its new copy (`moveInto` there): no item
    * of its own. It reads viewed with the new copy (`movedMirrorId`), and goes to it.
    */
-  moveAway?: MoveMark;
+  moveAway?: SymbolMark;
   /** The new copy of a moved or renamed symbol: one item for the move, its tick also the old copy's. */
-  moveInto?: MoveMark;
+  moveInto?: SymbolMark;
   /**
    * Its own changed lines are all trivial (blank, brackets, quiet; lib/symbol-outline.ts `trivialSymbols`): with a
    * changed symbol under it, it is a context row for review (lib/tree-symbol-review.ts).
@@ -112,7 +113,7 @@ export function symbolTree(
         }
         parent = node;
       }
-    const move = moves.find((mark) => mark.side === symbol.side && mark.start === symbol.definition.start && mark.name === symbol.definition.name);
+    const move = moves.filter(isSymbolMark).find((mark) => mark.side === symbol.side && mark.start === symbol.definition.start && mark.name === symbol.definition.name);
     const own = {
       definition: symbol.definition,
       change: symbol.change,
@@ -161,7 +162,7 @@ export const movedMirrorId = (start: number) => `${MOVED_PREFIX}${start}`;
 export function movedAwayIds(symbols: readonly ChangedSymbol[], marks: readonly MoveMark[]): Set<string> {
   return new Set(
     symbols
-      .filter((symbol) => marks.some((mark) => mark.side === 'before' && symbol.side === 'before' && mark.start === symbol.definition.start && mark.name === symbol.definition.name))
+      .filter((symbol) => marks.some((mark) => isSymbolMark(mark) && mark.side === 'before' && symbol.side === 'before' && mark.start === symbol.definition.start && mark.name === symbol.definition.name))
       .map((symbol) => symbol.id)
   );
 }

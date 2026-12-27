@@ -1,8 +1,10 @@
 import { clickControl } from './workbench-controls';
-import { loadWorkbenchPage, waitDiffLayout, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, screenshotsEnabled, waitDiffLayout, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import fs from 'node:fs';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
-import { LARGE_MOVES, MOVE_FILES } from './fixtures/moved-symbols';
+import { BLOCK_EDITED_LINE, BLOCK_FILES, LARGE_MOVES, MOVE_FILES } from './fixtures/moved-symbols';
 import { assertPerf } from './perf-budget';
 
 /**
@@ -17,11 +19,17 @@ import { assertPerf } from './perf-budget';
  *   first row, where it heads the hunk's code.
  * - A note's place is a link: to another file (Changes selects it and lands on the line), or within the file (the
  *   line is marked "here").
+ * - Moved blocks of lines (lib/moved-blocks.ts) have the same note, as lines: "Lines moved from
+ *   src/blocks/report.ts:6 · unchanged"; a moved-and-edited block dims only what it kept, and its edited line keeps its
+ *   colour with token marks; an extract says "Extracted from line 5 · flushAll()" and its link marks the old place.
+ * - With Renamed names on (it is off by default), a rename's call sites fold (lib/rename-sites.ts): a file that only
+ *   follows the rename folds whole, a site with another edit and the declaration stay open.
  * - An Explanation topic of the same files shows the same notes (AGENTS.md, diff parity).
  * - `?moved-symbols-large`: the cost on a large PR, printed as `MOVED SYMBOLS PERF`. Fingerprints run in the worker
  *   below every other parse; the match is one short task in the worker.
  *
- * With GNOSIS_MOVES_SHOTS=1 it prints `MOVESHOT <name> <base64 PNG>` lines.
+ * With GNOSIS_SCREENSHOT_DIR it writes `moved-symbols-<name>.png` there; with GNOSIS_MOVES_SHOTS=1 it prints
+ * `MOVESHOT <name> <base64 PNG>` lines.
  */
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -58,14 +66,20 @@ void app.whenReady().then(async () => {
     );
     if (await js('!!document.querySelector(".commit-diff-stream")')) await waitSettled(win.webContents, 'diff-stream');
   };
-  const shots = !!process.env.GNOSIS_MOVES_SHOTS;
+  // GNOSIS_SCREENSHOT_DIR (suite.yml's screenshots) takes PNG files; GNOSIS_MOVES_SHOTS=1 prints them as base64.
+  const shotDir = process.env.GNOSIS_SCREENSHOT_DIR;
+  const shots = !!process.env.GNOSIS_MOVES_SHOTS || screenshotsEnabled();
   const capture = async (name: string, selector: string) => {
     if (!shots) return;
     await settle();
     const r = await js<{ x: number; y: number; width: number; height: number }>(
       `(()=>{const b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();const x=Math.max(0,Math.round(b.left)),y=Math.max(0,Math.round(b.top));return {x,y,width:Math.min(innerWidth-x,Math.round(b.width)),height:Math.min(innerHeight-y,Math.round(b.height))}})()`
     );
-    console.log(`MOVESHOT ${name} ${(await win.webContents.capturePage(r)).toPNG().toString('base64')}`);
+    const png = (await win.webContents.capturePage(r)).toPNG();
+    if (shotDir) {
+      fs.mkdirSync(shotDir, { recursive: true });
+      fs.writeFileSync(path.join(shotDir, `moved-symbols-${name}.png`), png);
+    } else console.log(`MOVESHOT ${name} ${png.toString('base64')}`);
   };
   const row = (path: string) => `.commit-stream-row[data-file=${JSON.stringify(path)}]`;
   const install = () =>
@@ -109,6 +123,18 @@ void app.whenReady().then(async () => {
       }
     );
   /** A container's move notes, in order, as read: "Moved from src/moves/store.ts:35 · 1 line edited". */
+  /**
+   * A container's moved-block notes by their attributes, not their wording: the block's kind, the side, the other end's
+   * place (`path:line` or `line N`), the function an extract or inline names, whether it is unchanged, and its edited
+   * line count.
+   */
+  const blockNotes = (scope: string) =>
+    js<{ kind: string; side: string; place: string; there: string | null; exact: boolean; edits: string | null }[]>(
+      `window.deepAll('[data-move-note][data-move-block]',document.querySelector(${JSON.stringify(scope)})).map(n=>({kind:n.dataset.moveBlock,side:n.dataset.moveNote,
+        place:(n.querySelector('[data-move-jump] code,.diff-move-place')?.textContent??'').trim(),there:n.querySelector('[data-move-scope] code')?.textContent.trim()??null,
+        exact:n.hasAttribute('data-move-exact'),edits:n.querySelector('[data-move-edits]')?.getAttribute('data-move-edits')??null}))
+        .sort((a,b)=>(a.side+a.place).localeCompare(b.side+b.place,undefined,{numeric:true}))`
+    );
   const notes = (scope: string) =>
     js<string[]>(
       `window.deepAll('[data-move-note]',document.querySelector(${JSON.stringify(scope)})).map(n=>n.textContent.replace(/\\s+/g,' ').replace(/ · /g,' · ').trim())`
@@ -343,6 +369,96 @@ void app.whenReady().then(async () => {
       assert.deepEqual(await notes(row(path)), [], `${path}: a tie shows no move`);
     }
 
+    // ── Moved blocks: a block of lines says where it came from, as a symbol does, and dims only what it kept ──
+    await openFile(BLOCK_FILES.summary);
+    await wait(`window.deepAll('[data-move-block]',document.querySelector(${JSON.stringify(row(BLOCK_FILES.summary))})).length===2`, 750);
+    const summaryNotes = await blockNotes(row(BLOCK_FILES.summary));
+    console.log('summary.ts block notes:', JSON.stringify(summaryNotes));
+    assert.deepEqual(
+      summaryNotes.map((n) => [n.kind, n.side, n.place, n.exact]),
+      [
+        ['move', 'after', `${BLOCK_FILES.report}:6`, true],
+        ['move', 'after', `${BLOCK_FILES.report}:24`, false],
+      ],
+      'Each moved block says where it came from'
+    );
+    assert.equal(summaryNotes[1].edits, '1', 'The moved-and-edited block counts its one edited line');
+    const summaryRows = `window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row(BLOCK_FILES.summary))})).filter(e=>e.dataset.lineType==='change-addition').map(e=>({text:e.textContent,moved:e.hasAttribute('data-moved-line'),painted:e.hasAttribute('data-token-diff'),marks:[...e.querySelectorAll('[data-diff-span][data-token-diff]')].map(m=>m.textContent)}))`;
+    await wait(`${summaryRows}.filter(r=>r.moved).length===13`, 300).catch(async (error: unknown) => {
+      console.log('summary.ts rows:', JSON.stringify(await js(summaryRows)));
+      throw error;
+    });
+    const editedRow = (await js<{ text: string; moved: boolean; painted: boolean; marks: string[] }[]>(summaryRows)).find((r) => r.text === BLOCK_EDITED_LINE);
+    assert.equal(editedRow?.moved, false, 'The moved block’s edited line keeps its colour');
+    // Its token marks come from the move's line diff against the old line: only the new argument.
+    await wait(`${summaryRows}.some(r=>r.painted&&r.marks.join('')===', true')`, 300).catch(async (error: unknown) => {
+      console.log('summary.ts edited row:', JSON.stringify(editedRow));
+      throw error;
+    });
+    await capture('block-moved-and-edited', row(BLOCK_FILES.summary));
+    await openFile(BLOCK_FILES.report);
+    await wait(`window.deepAll('[data-move-block="move"]',document.querySelector(${JSON.stringify(row(BLOCK_FILES.report))})).length===2`, 300);
+    const reportNotes = await blockNotes(row(BLOCK_FILES.report));
+    assert.deepEqual(
+      reportNotes.map((n) => [n.kind, n.side, n.place, n.exact, n.exact || n.edits]),
+      [
+        ['move', 'before', `${BLOCK_FILES.summary}:6`, true, true],
+        ['move', 'before', `${BLOCK_FILES.summary}:26`, false, '1'],
+      ],
+      'Each moved block says where it went'
+    );
+    await capture('block-moved', row(BLOCK_FILES.report));
+
+    // ── An extract names the function the lines came from, and its link marks the old place ──
+    await openFile(BLOCK_FILES.flush);
+    await wait(`window.deepAll('[data-move-block="extract"]',document.querySelector(${JSON.stringify(row(BLOCK_FILES.flush))})).length===2`, 300);
+    assert.deepEqual(
+      (await blockNotes(row(BLOCK_FILES.flush))).map((n) => [n.kind, n.side, n.place.replace(/\D+/g, ''), n.there, n.exact]),
+      [
+        ['extract', 'after', '5', 'flushAll()', true],
+        ['extract', 'before', '12', 'applyBatch()', true],
+      ],
+      'An extract names the function at the other end'
+    );
+    await capture('block-extract', row(BLOCK_FILES.flush));
+    await waitMoveJump(BLOCK_FILES.flush);
+    await js(
+      `window.deepAll('[data-move-note="after"][data-move-block="extract"]',document.querySelector(${JSON.stringify(row(BLOCK_FILES.flush))}))[0].querySelector('[data-move-jump]').click()`
+    );
+    await wait(
+      `window.deepAll('[data-here]',document.querySelector(${JSON.stringify(row(BLOCK_FILES.flush))})).some(e=>e.textContent.includes('totals.x0 ='))`,
+      300
+    );
+    console.log('Extract jump: marked the old place in flushAll');
+
+    // ── Rename sites fold under Renamed names, once the reader turns it on (off by default: sites match by text) ──
+    // (--noise-filter checks the switch is off by default.)
+    await js(
+      `Promise.all([import('/lib/use-diff-appearance.ts'),import('/lib/quiet-changes.ts')]).then(([a,q])=>{const c=a.currentDiffAppearance();q.saveQuietChanges({hide:{...c.hide,'diff.hide.renames':true}})})`
+    );
+    // The bar names the rename's both names (its wording is the switch's).
+    const renameBar = (attribute: string) => `.some(e=>/loadSettings/.test(e.dataset.${attribute})&&/readSettings/.test(e.dataset.${attribute}))`;
+    await openFile(BLOCK_FILES.useA);
+    await wait(`window.deepAll('[data-noise-file]',document.querySelector(${JSON.stringify(row(BLOCK_FILES.useA))}))${renameBar('noiseFile')}`, 750).catch(async (error: unknown) => {
+      console.log('use-a.ts bars:', JSON.stringify(await js(`window.deepAll('[data-noise-file],[data-noise-bar]',document.querySelector(${JSON.stringify(row(BLOCK_FILES.useA))})).map(e=>e.dataset.noiseFile??e.dataset.noiseBar)`)), JSON.stringify(await stats()));
+      throw error;
+    });
+    await capture('rename-folded', row(BLOCK_FILES.useA));
+    await openFile(BLOCK_FILES.useC);
+    await wait(`window.deepAll('[data-noise-bar]',document.querySelector(${JSON.stringify(row(BLOCK_FILES.useC))}))${renameBar('noiseBar')}`, 300);
+    assert.ok(
+      await js(`window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row(BLOCK_FILES.useC))})).some(e=>e.dataset.lineType==='change-addition'&&e.textContent.includes('{ strict: true }'))`),
+      'A site with another edit stays open'
+    );
+    await capture('rename-site-open', row(BLOCK_FILES.useC));
+    await openFile(BLOCK_FILES.config);
+    await wait(`window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row(BLOCK_FILES.config))})).some(e=>e.dataset.lineType==='change-addition'&&e.textContent.includes('export function readSettings('))`, 300);
+    assert.equal(
+      await js(`window.deepAll('[data-noise-bar],[data-noise-file]',document.querySelector(${JSON.stringify(row(BLOCK_FILES.config))})).length`),
+      0,
+      'The declaration stays open'
+    );
+
     // ── A note's link goes to the other end: another file ──
     await openFile(MOVE_FILES.queue);
     await waitMoveJump(MOVE_FILES.queue);
@@ -381,7 +497,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js('!!document.querySelector(".commit-diff-stream")'), false, 'Changes never opened');
     const topic = '[data-explanation-section="1"]';
     await wait(
-      `window.deepAll('[data-move-note]',document.querySelector(${JSON.stringify(topic)})).length>=3`,
+      `window.deepAll('[data-move-note]',document.querySelector(${JSON.stringify(topic)})).length>=7`,
       1500
     ).catch(async (error: unknown) => {
       console.log('MOVES DEBUG', JSON.stringify(await stats()));
@@ -395,6 +511,14 @@ void app.whenReady().then(async () => {
       'Moved down to line 49 · unchanged',
     ])
       assert.ok(topicNotes.includes(note), `The topic shows "${note}" as Changes does`);
+    // Moved blocks: the same notes as Changes, on the shared diff, by their attributes.
+    const topicBlocks = JSON.stringify(await blockNotes(topic));
+    for (const note of [...summaryNotes, ...reportNotes]) assert.ok(topicBlocks.includes(JSON.stringify(note)), `The topic shows the block note ${JSON.stringify(note)} as Changes does`);
+    assert.equal(
+      await js(`window.deepAll('[data-move-block="move"]',document.querySelector(${JSON.stringify(topic)})).length`),
+      4,
+      'The topic shows the moved blocks’ notes on both ends'
+    );
     // The topic leaves out store.ts's third hunk: formatEntry's new copy and parseHeader's removal are not shown.
     assert.ok(
       !topicNotes.some((note) => /from line 3|readHeader/.test(note)),
@@ -402,7 +526,7 @@ void app.whenReady().then(async () => {
     );
     // The dimming lands once the topic's diff has the move's lines, which can be after its notes show.
     const dimmed = `window.deepAll('[data-line][data-moved-line]',document.querySelector(${JSON.stringify(topic)})).length`;
-    await wait(`${dimmed}>=8`, 300).catch(async () => {
+    await wait(`${dimmed}>=8+13+13`, 300).catch(async () => {
       assert.fail(`The topic dims the lines a move carried over, as Changes does: ${await js<number>(dimmed)} lines dimmed`);
     });
     await capture('explanation-moved-from', `${topic} .review-file-group`);

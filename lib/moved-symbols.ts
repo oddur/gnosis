@@ -2,6 +2,7 @@ import type * as TreeSitter from 'web-tree-sitter';
 import { diffArrays } from 'diff';
 import type { DefinitionKind, SyntaxDefinition, SyntaxLanguage } from './syntax-scope';
 import { COMMENTS } from './semantic-noise';
+import type { BlocksResult, FileChanges } from './moved-blocks';
 
 /**
  * Moved and renamed symbols (#398): functions, methods and classes matched across files and positions by their
@@ -109,6 +110,8 @@ export interface FilePrints {
   after: SymbolPrint[];
   /** A side held more than `MAX_FILE_CANDIDATES` candidates: the ones past it went unseen, so its family is refused. */
   capped?: boolean;
+  /** The file's change blocks, for the block pass after the symbol pass (lib/moved-blocks.ts). */
+  changes?: FileChanges;
 }
 
 // ── Hashing ─────────────────────────────────────────────────────────────────
@@ -367,6 +370,8 @@ export interface MovesResult {
   /** A limit was reached: the similarity pass was dropped, or candidates were left out. */
   capped: boolean;
   ms: number;
+  /** The block pass after the symbol pass (lib/moved-blocks.ts `matchBlocks`), when it ran. */
+  blocks?: BlocksResult;
 }
 
 interface Candidate {
@@ -416,7 +421,7 @@ const end = (candidate: Candidate): MoveEnd => ({
  * Old and new lines that differ, by a line diff of the bodies' per-line token hashes (lines without code skipped), and
  * the lines it matched. Undefined for bodies too long to diff (`MAX_EDIT_LINES`): a view then neither dims nor counts.
  */
-export function moveEdits(move: Pick<SymbolMove, 'from' | 'to' | 'lines'>): MoveEdits | undefined {
+export function moveEdits(move: { from: { start: number }; to: { start: number }; lines: SymbolMove['lines'] }): MoveEdits | undefined {
   const lines = (start: number, all: Uint32Array) => {
     const numbers: number[] = [],
       hashes: number[] = [];

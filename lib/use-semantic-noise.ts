@@ -12,6 +12,8 @@ import type { SyntaxPriority } from './syntax-parse-queue';
 import type { GapHunk } from './diff-gaps';
 import { whenSettled } from './use-syntax-contents';
 import { settledSubscription } from './settled-subscription';
+import { withRenameSites, type RenameSite } from './rename-sites';
+import { onMoves } from './moved-symbols-store';
 
 const NO_KINDS: ReadonlyMap<string, QuietClass> = new Map();
 
@@ -51,6 +53,7 @@ export function useSemanticNoise({
   priority,
   whole,
   imports,
+  renames,
 }: {
   fileKey: string;
   url: string;
@@ -67,6 +70,8 @@ export function useSemanticNoise({
    * imports compare as such.
    */
   imports?: { path: string; patch: readonly RowHunk[]; before?: string };
+  /** The file's rename sites (lib/rename-sites.ts): code blocks that only rename fold as their own kind. */
+  renames?: readonly RenameSite[];
 }): { blocks?: readonly NoiseBlock[]; kinds: ReadonlyMap<string, QuietClass>; key?: string; pending: boolean } {
   const language = enabled && after !== undefined && hunks?.length ? syntaxLanguage(path) : undefined;
   const base = language && hunks ? noiseKey(fileKey, hunks) : undefined;
@@ -92,7 +97,8 @@ export function useSemanticNoise({
   }, [key, after]);
   const settled = !!key && state?.key === key;
   // A topic's comparison with imports replaces the one without, once its old side is read: until it lands, the first shows.
-  const blocks = !key ? undefined : settled ? state.blocks : (peekNoise(key) ?? (base && base !== key ? peekNoise(base) : undefined));
+  const compared = !key ? undefined : settled ? state.blocks : (peekNoise(key) ?? (base && base !== key ? peekNoise(base) : undefined));
+  const blocks = withRenameSites(compared, renames);
   const kinds = useMemo((): ReadonlyMap<string, QuietClass> => (blocks ? new Map(blocks.map((block) => [blockKey(block), block])) : NO_KINDS), [blocks]);
   return { blocks, kinds, key, pending: !!key && !settled && !blocks };
 }
@@ -131,7 +137,15 @@ export interface QuietSummary {
  * Comparisons as they land, told once the view is still: while the reader scrolls, files compared one after another
  * would each make every list of files go through its files again, in the frames of the scroll.
  */
-const settledNoise = settledSubscription(onNoise, whenSettled);
+// Moves bring rename sites (lib/rename-sites.ts), which a file's comparison then reads as their own kind.
+const settledNoise = settledSubscription((listener) => {
+  const stopNoise = onNoise(listener);
+  const stopMoves = onMoves(listener);
+  return () => {
+    stopNoise();
+    stopMoves();
+  };
+}, whenSettled);
 const EMPTY: QuietSummary = { files: new Map(), compared: 0, quiet: 0, touched: 0, lines: noSwitchLines(), could: noSwitchLines(), shown: 0, kept: 0 };
 const SEP = '\u0000';
 const lineList = (lines: SwitchLines) => BLOCK_SWITCHES.map((id) => lines[id]).join(',');

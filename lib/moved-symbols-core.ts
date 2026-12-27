@@ -8,9 +8,12 @@ import {
   type MovesResult,
   type SymbolMove,
 } from './moved-symbols';
-import { movesFilePlan, movesLanguage } from './moved-symbols-plan';
+import { MOVE_LANGUAGES, movesFilePlan, movesLanguage } from './moved-symbols-plan';
 import { patchHunks } from './semantic-noise';
 import { wholeFileText } from './syntax-contents';
+import type { BlockEnd, BlockKind, BlockMove } from './moved-blocks';
+import { declarationRenames, provenRenames, renameSites, type Rename, type RenameSite } from './rename-sites';
+import type { LineMark } from './token-diff';
 
 /**
  * A PR's moved and renamed symbols (#398), on the page, as a store with its worker calls passed in, so the unit tests
@@ -36,14 +39,15 @@ export const MOVES_PR_ENTRIES = 24;
 export interface MoveMark {
   /** The side of this file the symbol is on: `after` for a symbol that came here, `before` for one that left. */
   side: 'before' | 'after';
-  kind: DefinitionKind;
+  /** `block` for a moved block of lines (lib/moved-blocks.ts): no symbol, its `name` and `label` empty. */
+  kind: DefinitionKind | 'block';
   name: string;
   label: string;
   start: number;
   end: number;
   signatureEnd: number;
   /** The other end: where it came from (an old side) or went to (a new side). */
-  other: SymbolMove['from'];
+  other: SymbolMove['from'] | BlockEnd;
   /** Both ends are in this file. */
   sameFile: boolean;
   exact: boolean;
@@ -56,10 +60,24 @@ export interface MoveMark {
    * to the other end's (carried over unchanged). Undefined when the bodies are too long to diff: nothing dims or counts.
    */
   edits?: { changed: readonly number[]; kept: readonly number[] };
+  /**
+   * A moved block's kind, with an extract's or inline's functions: `here` holds the lines now (or held them), `there` is
+   * the other end's.
+   */
+  block?: { kind: BlockKind; here?: string; there?: string };
+  /** Token marks on this side's edited lines of a moved block, by line (lib/token-diff.ts `LineMark`). */
+  tokens?: readonly (readonly [number, LineMark])[];
 }
 export interface FileMoves {
   marks: readonly MoveMark[];
+  /** Change blocks whose only change is a proven rename (lib/rename-sites.ts), for the Renamed names switch. */
+  renames?: readonly RenameSite[];
 }
+const NO_MARKS: readonly MoveMark[] = [];
+/** A file with no moves and no rename sites, kept so a view's every render does not read its patch again. */
+const NONE: FileMoves = { marks: NO_MARKS };
+/** A moved symbol's mark, not a moved block's: what the outline and the symbol tree read. */
+export type SymbolMark = MoveMark & { kind: DefinitionKind; other: SymbolMove['from'] };
 
 type FileState =
   | { family: string; state: 'waiting' | 'reading' }
@@ -80,6 +98,12 @@ interface PrState {
   planned: Map<string, { snapshot: PrChanges; file: PrChangeFile; language: SyntaxLanguage }>;
   /** Each file's moves, as matched; its marks are made when a view first shows the file (`peek`). */
   moves: Map<string, SymbolMove[]>;
+  /** Each file's moved blocks, as matched after its family's symbols (lib/moved-blocks.ts). */
+  blocks: Map<string, BlockMove[]>;
+  /** Every file the views list, with its patch and family: rename sites are read from patches. */
+  listed: Map<string, { path: string; patch?: string; family?: string }>;
+  /** Each family's proven renames, made when a view first asks; dropped when the family is matched again. */
+  renames: Map<string, Rename[]>;
   marks: Map<string, FileMoves>;
   /** The files and the Settings it was planned from: either changing plans it again. */
   signature: string;
@@ -135,6 +159,8 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
   const prs = new Map<string, PrState>();
   /** Each tracked file revision's PR revision. */
   const byKey = new Map<string, string>();
+  /** Each listed file revision's PR revision, planned or not: its rename sites are found by it. */
+  const listedBy = new Map<string, string>();
   const listeners = new Set<() => void>();
   let version = 0;
   const changed = () => {
@@ -153,6 +179,7 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
     if (!pr) return false;
     prs.delete(revision);
     for (const key of pr.files.keys()) if (byKey.get(key) === revision) byKey.delete(key);
+    for (const key of pr.listed.keys()) if (listedBy.get(key) === revision) listedBy.delete(key);
     return true;
   }
 
@@ -269,10 +296,13 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
       }
       const done = entries.flatMap((entry) => (entry?.state === 'done' ? [entry] : []));
       if (done.length < entries.length) continue;
-      const moveFiles = done.flatMap((entry) =>
-        entry.prints.before.length || entry.prints.after.length ? [entry.file] : []
-      );
-      if (!moveFiles.some((f) => f.prints.before.length) || !moveFiles.some((f) => f.prints.after.length)) {
+      // A file with candidates, or with changed lines for the block pass (lib/moved-blocks.ts).
+      const removes = (f: MoveFile) => !!f.prints.before.length || !!f.prints.changes?.runs.some((run) => run.oldLines.length);
+      const adds = (f: MoveFile) => !!f.prints.after.length || !!f.prints.changes?.runs.some((run) => run.newLines.length);
+      // A file whose changed lines were too many to send stays in: the block pass then matches no block of its family.
+      const capped = (f: MoveFile) => !!f.prints.changes?.capped;
+      const moveFiles = done.flatMap((entry) => (removes(entry.file) || adds(entry.file) || capped(entry.file) ? [entry.file] : []));
+      if (!moveFiles.some(removes) || !moveFiles.some(adds)) {
         state.state = 'matched';
         state.result = { moves: [], candidates: { before: 0, after: 0 }, compared: 0, capped: false, ms: 0 };
         continue;
@@ -290,7 +320,7 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
           }
           state.state = 'matched';
           state.result = result;
-          publish(pr, state.files, result.moves);
+          publish(pr, family, state.files, result.moves, result.blocks?.blocks ?? []);
         },
         () => {
           if (pr.families.get(family) === state) state.state = 'incomplete';
@@ -299,32 +329,67 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
     }
   }
 
-  /** A family's moves: they replace whatever its files had, so a family matched again never shows a note twice. */
-  function publish(pr: PrState, keys: readonly string[], moves: readonly SymbolMove[]) {
+  /**
+   * A family's moves and moved blocks: they replace whatever its files had, so a family matched again never shows a
+   * note twice. Its renames may have changed: every listed file of the family makes its rename sites again.
+   */
+  function publish(pr: PrState, family: string, keys: readonly string[], moves: readonly SymbolMove[], blocks: readonly BlockMove[]) {
     const byFile = new Map<string, SymbolMove[]>();
     for (const move of moves)
       for (const key of new Set([move.from.file, move.to.file])) byFile.set(key, [...(byFile.get(key) ?? []), move]);
+    const blocksByFile = new Map<string, BlockMove[]>();
+    for (const block of blocks)
+      for (const key of new Set([block.from.file, block.to.file])) blocksByFile.set(key, [...(blocksByFile.get(key) ?? []), block]);
     let touched = false;
     for (const key of keys) {
-      const list = byFile.get(key);
+      const list = byFile.get(key),
+        found = blocksByFile.get(key);
       // Both go: a file's marks are made from its moves, and old marks would outlive a match again.
       const hadMoves = pr.moves.delete(key),
+        hadBlocks = pr.blocks.delete(key),
         hadMarks = pr.marks.delete(key);
-      const had = hadMoves || hadMarks;
+      const had = hadMoves || hadBlocks || hadMarks;
       if (list) pr.moves.set(key, list);
-      touched ||= had || !!list;
+      if (found) pr.blocks.set(key, found);
+      touched ||= had || !!list || !!found;
+    }
+    const renamed = moves.some((move) => move.renamed);
+    if (renamed || pr.renames.has(family)) {
+      pr.renames.delete(family);
+      for (const [key, entry] of pr.listed) if (entry.family === family && pr.marks.delete(key)) touched = true;
+      touched ||= renamed;
     }
     if (touched) changed();
+  }
+
+  /** A family's proven renames: moved symbols with a new name, and declarations renamed in place in its patches. */
+  function renamesOf(pr: PrState, family: string): Rename[] {
+    const known = pr.renames.get(family);
+    if (known) return known;
+    const moved = (pr.families.get(family)?.result?.moves ?? []).flatMap((move) =>
+      move.renamed ? [{ from: move.from.name, to: move.to.name, files: [move.from.diffPath, move.to.diffPath] }] : []
+    );
+    const patches = [...pr.listed.values()].flatMap((entry) => (entry.family === family ? [{ path: entry.path, patch: entry.patch }] : []));
+    const value = provenRenames(moved, declarationRenames(patches));
+    pr.renames.set(family, value);
+    return value;
   }
 
   /** A file's marks, made from its moves the first time a view shows it: the line diff of each body runs then. */
   function marksOf(pr: PrState, key: string): FileMoves | undefined {
     const known = pr.marks.get(key);
-    if (known) return known;
-    const moves = pr.moves.get(key);
-    if (!moves) return undefined;
+    if (known) return known === NONE ? undefined : known;
+    const moves = pr.moves.get(key),
+      blocks = pr.blocks.get(key);
+    const listed = pr.listed.get(key);
+    const renames = listed?.family ? renamesOf(pr, listed.family) : [];
+    const sites = renames.length && listed ? renameSites(listed.path, listed.patch, renames) : [];
+    if (!moves && !blocks && !sites.length) {
+      pr.marks.set(key, NONE);
+      return undefined;
+    }
     const marks: MoveMark[] = [];
-    for (const move of moves) {
+    for (const move of moves ?? []) {
       const edits = moveEdits(move);
       const common = {
         sameFile: move.from.file === move.to.file,
@@ -355,7 +420,39 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
         });
       }
     }
-    const value = { marks: marks.sort((a, b) => a.start - b.start) };
+    for (const move of blocks ?? []) {
+      const edits = moveEdits(move);
+      for (const [here, other, side] of [
+        [move.to, move.from, 'after'],
+        [move.from, move.to, 'before'],
+      ] as const) {
+        if (here.file !== key) continue;
+        const scopes = move.scopes && (side === 'after' ? { here: move.scopes.to, there: move.scopes.from } : { here: move.scopes.from, there: move.scopes.to });
+        const tokens = side === 'after' ? move.marks?.after : move.marks?.before;
+        marks.push({
+          side,
+          kind: 'block',
+          name: '',
+          label: '',
+          start: here.start,
+          end: here.end,
+          signatureEnd: here.start,
+          other,
+          sameFile: move.from.file === move.to.file,
+          exact: move.exact,
+          renamed: false,
+          similarity: move.similarity,
+          commentsChanged: false,
+          edits: edits && {
+            changed: side === 'after' ? edits.after : edits.before,
+            kept: side === 'after' ? edits.kept.after : edits.kept.before,
+          },
+          block: { kind: move.block, ...scopes },
+          ...(tokens?.length ? { tokens } : {}),
+        });
+      }
+    }
+    const value: FileMoves = { marks: marks.length ? marks.sort((a, b) => a.start - b.start) : NO_MARKS, ...(sites.length ? { renames: sites } : {}) };
     pr.marks.set(key, value);
     return value;
   }
@@ -369,7 +466,7 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
     revision: () => version,
     /** A file revision's moves, once its PR's family is matched. */
     peek(fileKey: string): FileMoves | undefined {
-      const pr = prs.get(byKey.get(fileKey) ?? '');
+      const pr = prs.get(byKey.get(fileKey) ?? listedBy.get(fileKey) ?? '');
       if (!pr) return undefined;
       // A PR a view shows is in use: it is the last to leave.
       pr.at = now();
@@ -396,6 +493,8 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
       }
       const waiting: { snapshot: PrChanges; file: PrChangeFile }[] = [];
       let dropped = false;
+      /** A family's renames were read again for a newly listed file: views showing its files must ask again. */
+      let relisted = false;
       // Held before anything leaves: nothing this call touches can make room for something else it touches.
       for (const revision of byRevision.keys()) holds.set(revision, (holds.get(revision) ?? 0) + 1);
       for (const [revision, list] of byRevision) {
@@ -424,6 +523,9 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
             files: new Map(),
             planned: new Map(),
             moves: new Map(),
+            blocks: new Map(),
+            listed: new Map(),
+            renames: new Map(),
             marks: new Map(),
             signature,
             at: now(),
@@ -452,6 +554,20 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
             }
         }
         pr.at = now();
+        // Every listed file, planned or not, for its rename sites: a call site of one changed line is never planned.
+        for (const { snapshot, file } of list) {
+          const key = keyOf(snapshot, file);
+          if (pr.listed.has(key)) continue;
+          const language = movesLanguage(file);
+          pr.listed.set(key, { path: file.path, patch: file.patch, family: language && MOVE_LANGUAGES.has(language) ? languageFamily(language) : undefined });
+          listedBy.set(key, revision);
+          // A family whose renames were read gains a file: they are read again.
+          const family = pr.listed.get(key)?.family;
+          if (family && pr.renames.delete(family)) {
+            for (const [other, entry] of pr.listed) if (entry.family === family) pr.marks.delete(other);
+            relisted = true;
+          }
+        }
         if (pr.skipped) continue;
         for (const [key, entry] of pr.files) {
           const plan = pr.planned.get(key);
@@ -472,7 +588,7 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
         if (!oldest || !drop(oldest.revision)) break;
         dropped = true;
       }
-      if (dropped) changed();
+      if (dropped || relisted) changed();
       let released = false;
       const release = () => {
         if (released) return;
@@ -534,7 +650,7 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
     stats() {
       return {
         files: [...prs.values()].reduce((n, pr) => n + pr.files.size, 0),
-        marked: [...prs.values()].reduce((n, pr) => n + pr.marks.size, 0),
+        marked: [...prs.values()].reduce((n, pr) => n + [...pr.marks.values()].filter((marks) => marks !== NONE).length, 0),
         prs: [...prs.values()].map((pr) => ({
           url: pr.url,
           skipped: !!pr.skipped,

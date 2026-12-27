@@ -55,7 +55,7 @@ import type { DiffMoves, DiffNoise } from './useDiffFileModel';
 import type { MoveMark } from '../lib/moved-symbols-store';
 import { MoveNavigation } from '../lib/use-moved-symbols';
 import { READER_SCROLLS, jumpPhase, readerScrolls, waitsForReveal } from '../lib/jump-retry';
-import { moveEditsLabel, moveNoteLines, moveWords, movedLineKeys } from '../lib/moved-symbols-view';
+import { moveEditsLabel, moveNoteLines, moveWords, movedLineKeys, withMoveTokens } from '../lib/moved-symbols-view';
 import { SINCE_CSS, markSince } from '../lib/since-viewed-marks';
 import { COMPARISON_HOLDER, diffHosts, lineElement } from '../lib/diff-line-lookup';
 import { registerSinceTarget } from '../lib/since-viewed-nav';
@@ -1147,16 +1147,26 @@ function MoveNote({ mark, words, onGo, lead }: { mark: MoveMark; words: MoveWord
   const { verb, place, where } = words;
   const edits = moveEditsLabel(mark);
   const rename = mark.renamed ? `, renamed ${into ? 'from' : 'to'} ${other.name}` : '';
-  const how = mark.exact ? 'the same code' : `${Math.round(mark.similarity * 100)}% similar`;
+  // A moved block (lib/moved-blocks.ts): matched line by line, and an extract or inline names the function at the other end.
+  const block = mark.block;
+  const scope = block?.there ? `, ${block.there}` : '';
+  const how = block
+    ? mark.exact
+      ? 'line by line, the same lines'
+      : `line by line, ${Math.round(mark.similarity * 100)}% similar`
+    : mark.exact
+      ? 'by structure, the same code'
+      : `by structure, ${Math.round(mark.similarity * 100)}% similar`;
   return (
     <div
       className="diff-gap diff-move-note"
       role="note"
-      aria-label={`${verb} ${where}${rename}, ${edits}`}
-      title={`${verb} ${where}${rename}. Matched by structure: ${how}.`}
+      aria-label={`${verb} ${where}${scope}${rename}, ${edits}`}
+      title={`${verb} ${where}${scope}${rename}. Matched ${how}.`}
       data-trailing=""
       data-move-note={mark.side}
       data-move-exact={mark.exact || undefined}
+      data-move-block={block?.kind}
       data-move-lead={lead}
     >
       {/* Spaces between the parts keep the note's text readable when copied; the flex gap lays it out. */}
@@ -1170,6 +1180,16 @@ function MoveNote({ mark, words, onGo, lead }: { mark: MoveMark; words: MoveWord
         ) : (
           <code className="diff-move-place">{place}</code>
         )}{' '}
+        {block?.there && (
+          <>
+            <span className="diff-gap-dot" aria-hidden="true">
+              ·
+            </span>{' '}
+            <span className="diff-gap-count" data-move-scope="">
+              <code>{block.there}</code>
+            </span>{' '}
+          </>
+        )}
         {mark.renamed && (
           <>
             <span className="diff-gap-dot" aria-hidden="true">
@@ -1547,7 +1567,11 @@ export function ChangesDiff<A>({
   // Changed syntax tokens inside changed lines (lib/token-diff.ts), from the file's compared blocks: Pierre draws
   // them in place of its word marks (lib/token-marks-paint.ts), and keeps its word marks where there are none.
   const syntaxTokens = !!(options as Record<string, unknown>)[SYNTAX_TOKENS];
-  const tokenMarks = useMemo(() => (syntaxTokens ? lineMarks(noise?.blocks) : undefined), [syntaxTokens, noise?.blocks]);
+  // A moved block's edited lines carry marks against the other end's (lib/moved-blocks.ts), on both surfaces.
+  const tokenMarks = useMemo(
+    () => (syntaxTokens ? withMoveTokens(lineMarks(noise?.blocks), moves?.marks) : undefined),
+    [syntaxTokens, noise?.blocks, moves?.marks]
+  );
   const stableOptions = useStableOptions({
     ...options,
     // One text node per line (lib/diff-token-flatten.ts).

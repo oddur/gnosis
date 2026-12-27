@@ -22,7 +22,8 @@ Each kind of quiet change has its own switch:
 - **Semicolons and extra parentheses**
 - **Comment-only changes**
 - **Added imports**: more names from a module that the file already imports.
-- **Moved code**: dims the lines of a function or class that moved with no change.
+- **Renamed names** (off by default): places where the only change is the new name of a renamed function, class or variable.
+- **Moved code**: dims the lines of code that moved with no change, such as a function, a class or a block of lines.
 - **Lockfiles and generated files**: puts them in a folder at the end of the file list, collapsed.
 
 To set the switches:
@@ -89,6 +90,12 @@ Each language has its own rule for what is public, for example `export` in TypeS
 When a PR moves a function to a different place, Changes keeps both copies and notes the move on each. The new copy says where it came from, for example "Moved from src/queue.ts:22". The old copy says where it went.
 
 The note also tells you how many lines changed in the move, and has a link to the other copy. Lines that did not change are dimmed, so that the edits stand out.
+
+Gnosis also finds blocks of lines that moved, such as statements that moved from one function to another, in the same file or in a different file. The note starts with "Lines moved from". In a block that moved and changed, the changed lines keep their color, and the changed words are marked.
+
+When a block of lines moves into a new function, and the old place now calls that function, the note says "Extracted from" and gives the name of the old function. When the lines of a removed function move into the function that called it, the note says "Inlined from".
+
+When a PR renames a function, a class or a variable, Gnosis collapses each place where the new name is the only change. The collapsed bar says, for example, "Renamed loadSettings → readSettings". The declaration always shows, and a place that has a different change too always shows. A place collapses only in the file that declares the name, or in a file whose changed import brings the name from that file. A name after a dot (`cache.load`), a property or argument name, a file where the name is also a parameter or local, and text inside a string or a comment always show. **Renamed names** is off by default, because Gnosis matches the name by its text and doesn't yet check which declaration each place refers to. Turn it on to collapse these places.
 
 <DocShot
   name="moved-symbols"
