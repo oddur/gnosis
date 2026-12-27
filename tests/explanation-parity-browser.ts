@@ -1,5 +1,7 @@
 import { clickControl } from './workbench-controls';
-import { DIFF_LAYOUT_KEYS, loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { DIFF_LAYOUT_KEYS, loadWorkbenchPage, screenshotsEnabled, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import fs from 'node:fs';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { scopeAfter, scopeBefore } from './fixtures/syntax-scope';
@@ -146,6 +148,51 @@ void app.whenReady().then(async () => {
     await js(`document.documentElement.classList.toggle('dark',false)`);
     await settle();
   };
+  /**
+   * With screenshots on: three changed lines of src/scope.ts in Changes, in the app's light and dark themes, with Syntax
+   * tokens on (after) and off (before: Pierre's word marks), written to GNOSIS_SCREENSHOT_DIR as
+   * token-diff-<line>-<before|after>-<theme>.png.
+   */
+  const tokenShots = async () => {
+    const dir = process.env.GNOSIS_SCREENSHOT_DIR ?? path.resolve('.impeccable/review/explanation-parity');
+    fs.mkdirSync(dir, { recursive: true });
+    const rowOf = (text: string) =>
+      `window.deepAll('[data-line]',document.querySelector('.commit-stream-row[data-file="src/scope.ts"]')).find(e=>e.dataset.lineType==='change-addition'&&e.textContent.trim()===${JSON.stringify(text)})`;
+    const lines: [string, string][] = [
+      ['call', 'result.push(join(root, name.trim()));'],
+      ['string', "expect(resolvePaths('/r', [' a '])).toEqual(['/r/a']);"],
+      ['operator', 'total += 30 * 2;'],
+    ];
+    const shoot = async (label: string) => {
+      for (const [name, text] of lines) {
+        await wait(`!!${rowOf(text)}`);
+        await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const r=${rowOf(text)};s.scrollTop+=r.getBoundingClientRect().top-s.getBoundingClientRect().top-160})()`);
+        await waitDiffLayout(win.webContents, [...DIFF_LAYOUT_KEYS], 30_000);
+        for (const dark of [false, true]) {
+          await js(`document.documentElement.classList.toggle('dark',${dark})`);
+          await settle();
+          const r = await js<{ x: number; y: number; width: number; height: number }>(region('.commit-diff-stream', 80, 200));
+          fs.writeFileSync(path.join(dir, `token-diff-${name}-${label}-${dark ? 'dark' : 'light'}.png`), (await win.webContents.capturePage(r)).toPNG());
+        }
+      }
+      await js(`document.documentElement.classList.toggle('dark',false)`);
+      await settle();
+    };
+    const operator = rowOf('total += 30 * 2;');
+    const toggle = async (on: boolean) => {
+      const button = `[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.getAttribute('title')==='Diff appearance'||e.textContent.trim()==='Diff appearance'))`;
+      await wait(`!!${button}`);
+      await js(`(()=>{const e=${button};e.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));e.click()})()`);
+      await wait(`!!document.querySelector('[data-syntax-tokens-toggle]')`);
+      await js(`(()=>{const e=document.querySelector('[data-syntax-tokens-toggle]');if(e.checked!==${on})e.click()})()`);
+      await js(`document.querySelector('[role=dialog]')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+      await wait(`!!${operator}&&${operator}.hasAttribute('data-token-diff')===${on}`);
+    };
+    await shoot('after');
+    await toggle(false);
+    await shoot('before');
+    await toggle(true);
+  };
   /** A region of a scroller: its full width, from `top` px below its top edge, `height` tall. */
   const region = (scroller: string, top: number, height: number) =>
     `(()=>{const b=document.querySelector(${JSON.stringify(scroller)}).getBoundingClientRect();return {x:Math.round(b.left),y:Math.round(b.top+${top}),width:Math.round(b.width),height:Math.round(Math.min(${height},b.height-${top}))}})()`;
@@ -262,6 +309,11 @@ void app.whenReady().then(async () => {
         crumbs:[...h.querySelectorAll('.diff-gap-where > .diff-gap-scope:not([data-provisional]) .diff-gap-crumb')].map(c=>c.textContent.trim()).join(' › '),
         range:h.querySelector('.diff-gap-range > [aria-hidden]')?.textContent,counts:h.querySelector('.diff-gap-counts > [aria-hidden]')?.textContent,
         show:h.querySelector('[data-show-definition]')?.textContent.trim()}));
+      // Token marks (lib/token-diff.ts) on the rows whose text is \`text\`: whether the row is painted, the text of each
+      // token mark, and how many of Pierre's word marks are left.
+      window.tokenRows=(root,text)=>window.deepAll('[data-line]',root).filter(e=>e.textContent.trim()===text).map(r=>({type:r.dataset.lineType,
+        painted:r.hasAttribute('data-token-diff'),marks:[...r.querySelectorAll('[data-diff-span][data-token-diff]')].map(m=>m.textContent),
+        words:r.querySelectorAll('[data-diff-span]:not([data-token-diff])').length}));
       // The code tier's colours, as the reader sees them.
       window.palette=root=>{const c=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
         const rgb=v=>{c.clearRect(0,0,1,1);c.fillStyle='#000';c.fillStyle=v;c.fillRect(0,0,1,1);const d=c.getImageData(0,0,1,1).data;return '#'+[d[0],d[1],d[2]].map(n=>n.toString(16).padStart(2,'0')).join('')};
@@ -283,6 +335,26 @@ void app.whenReady().then(async () => {
     console.log('Changes headers:', JSON.stringify(changes));
     // Changes' rows of src/scope.ts, `type:line:text`, for the focused section's ranges below (#563).
     const changesRows = await js<string[]>(`window.deepAll('[data-line]',document.querySelector(${JSON.stringify(changesRow)})).map(e=>e.dataset.lineType+':'+e.dataset.line+':'+e.textContent)`);
+    // Token marks: in the changed pair `total += 30;` → `total += 30 * 2;`, only the new tokens are marked, on Pierre's
+    // own mark element, and the unchanged `total += 30` is not.
+    const tokenCheck = async (surface: string, root: string) => {
+      const rows = `window.tokenRows(document.querySelector(${JSON.stringify(root)}),'total += 30 * 2;').concat(window.tokenRows(document.querySelector(${JSON.stringify(root)}),'total += 30;'))`;
+      await wait(`(()=>{const r=${rows};return r.length===2&&r.every(x=>x.painted)})()`).catch(async (error: unknown) => {
+        throw new Error(`${surface}: token marks never painted: ${JSON.stringify(await js(rows))}\n${String(error)}`);
+      });
+      const found = await js<{ type: string; painted: boolean; marks: string[]; words: number }[]>(rows);
+      assert.deepEqual(
+        found.map((row) => [row.type, row.marks, row.words]),
+        [
+          ['change-addition', ['* 2'], 0],
+          ['change-deletion', [], 0],
+        ],
+        `${surface}: only the changed tokens are marked, and Pierre's word marks are replaced`
+      );
+      return found;
+    };
+    const changesTokens = await tokenCheck('Changes', changesRow);
+    if (screenshotsEnabled()) await tokenShots();
     await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const h=document.querySelector(${JSON.stringify(changesRow)}+' [data-show-definition]').closest('.diff-gap');s.scrollTop+=h.getBoundingClientRect().top-s.getBoundingClientRect().top-140})()`);
     await capture('changes-unpinned', region('.commit-diff-stream', 0, 420));
     if (shots) {
@@ -391,6 +463,7 @@ void app.whenReady().then(async () => {
     assert.ok(await js(`!!document.querySelector(${JSON.stringify(topic)}+' .diff-gap[data-gap]')`), 'Gap bars between hunks');
     const slidePalette = await js<Palette>(`window.palette(document.querySelector(${JSON.stringify(topic)}))`);
     assert.deepEqual(slidePalette, changesPalette, 'The topic takes Changes’ code-tier palette');
+    assert.deepEqual(await tokenCheck('Topic', topic), changesTokens, 'The topic marks the same tokens as Changes');
     // The inline explanation sits on its line.
     await wait(`[...document.querySelectorAll(${JSON.stringify(topic)}+' .inline-code-explanation')].some(e=>e.textContent.includes('Doubling only the 30th step'))`);
     await js(`(()=>{const s=document.querySelector('.explanation-document');const h=document.querySelector(${JSON.stringify(topic)});s.scrollTop+=h.getBoundingClientRect().top-s.getBoundingClientRect().top-20})()`);

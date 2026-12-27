@@ -6,7 +6,7 @@ import { diffThemeName } from '../lib/diff-worker-pool';
 import { applyCodePalette } from '../lib/diff-code-palette';
 import { useDiffAppearance } from '../lib/use-diff-appearance';
 import { useDiffLayout } from '../lib/use-diff-layout';
-import { diffContextLines } from '../lib/review-diff';
+import { diffContextLines, syntaxTokensOption } from '../lib/review-diff';
 import { NO_NOISE_FILTER } from '../lib/semantic-noise';
 import { quietHeader } from '../lib/quiet-changes-header';
 import { afterLines, hunksFromDiff, withPins, type GapHunk } from '../lib/diff-gaps';
@@ -239,6 +239,7 @@ export function ConflictFileDiff<A>({
     hunkSeparators: 'simple',
     diffIndicators: appearance.indicators,
     lineDiffType: appearance.inline,
+    ...syntaxTokensOption(appearance),
     disableBackground: !appearance.backgrounds,
     disableLineNumbers: bare || !appearance.lineNumbers,
     overflow: appearance.wrap ? 'wrap' : 'scroll',

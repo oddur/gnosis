@@ -13,7 +13,7 @@ import { DIFF_HIGHLIGHTER } from '@/lib/diff-highlighter';
 import { registerSettled } from '@/lib/test-settled';
 import { CODE_THEMES } from '@/lib/constants';
 import { outlineSignature, publishOutline } from '@/lib/section-symbols';
-import { DEFAULT_DIFF_APPEARANCE, diffContextLines, reviewFileStatus, type DiffAppearance } from '@/lib/review-diff';
+import { DEFAULT_DIFF_APPEARANCE, diffContextLines, reviewFileStatus, syntaxTokensOption, type DiffAppearance } from '@/lib/review-diff';
 import { useNoiseFilter } from '@/lib/use-semantic-noise';
 import { reviewGapHunks, type ReviewPin } from '@/lib/review-gap-hunks';
 import type { ElsewhereChange, HiddenChange, HiddenTarget } from '@/lib/diff-gaps';
@@ -143,6 +143,7 @@ export function reviewDiffRenderOptions({
     disableLineNumbers: !appearance.lineNumbers,
     overflow: appearance.wrap ? 'wrap' : 'scroll',
     lineDiffType: appearance.inline,
+    ...syntaxTokensOption(appearance),
   } satisfies FileDiffOptions<unknown, undefined>;
 }
 

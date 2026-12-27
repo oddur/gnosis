@@ -1,5 +1,6 @@
 import type * as TreeSitter from 'web-tree-sitter';
 import { classifyNoise, comparisonTexts, comparisonTrees, formattingEquivalent, type NoiseBlock } from './semantic-noise';
+import { comparisonMarks } from './token-diff';
 import { importNodes, type ImportNode } from './import-nodes';
 import { isGraphLanguage, readGraphFacts, type FileFacts } from './dependency-graph-facts';
 import {
@@ -998,13 +999,15 @@ export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFil
       let symbols: FilePrints | undefined;
       let symbolsError: string | undefined;
       let imports: NoiseResult['imports'];
+      let marks: ReturnType<typeof comparisonMarks> | undefined;
       const blocks = classifyNoise(
         { parse: (text, previous) => parse(text, previous) },
         id,
         after,
         hunks,
-        withSymbols || withImports
-          ? (texts, beforeTree, afterTree) => {
+        (texts, beforeTree, afterTree) => {
+              // Token marks inside changed lines read the same two trees (lib/token-diff.ts): no parse of their own.
+              marks = comparisonMarks(texts, beforeTree, afterTree);
               if (withImports && beforeTree && afterTree) {
                 const after = importNodes(afterTree, id, texts.after);
                 const before = withImports === 'both' ? importNodes(beforeTree, id, texts.before) : undefined;
@@ -1024,8 +1027,9 @@ export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFil
                 symbolsError = error instanceof Error ? error.message : String(error);
               }
             }
-          : undefined
       );
+      // classifyNoise keeps comparisonTexts' blocks in order, one for one, when it reads the trees at all.
+      if (marks && marks.length === blocks.length) marks.forEach((mark, i) => mark && (blocks[i] = { ...blocks[i], marks: mark }));
       // No change blocks: nothing parsed, and nothing moved.
       if (withSymbols && !symbols && !blocks.length) symbols = { before: [], after: [] };
       if (withSymbols && !symbols) symbolsError ??= 'The file does not match its diff';
