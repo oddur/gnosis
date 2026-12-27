@@ -1,5 +1,6 @@
 import { syntaxLanguage, type SyntaxLanguage } from './syntax-scope';
 import { directed, type ImportNode } from './import-nodes';
+import { hasHiddenCharacters, sensitivePath } from './noise-safety';
 
 /**
  * Imports that only changed order: the `reorder` import rule, beside widening (lib/explanation-noise.ts
@@ -146,6 +147,9 @@ export function reorderedHunks(
   const none = hunks.map(() => false);
   const language = syntaxLanguage(path);
   if (!language || !reorderSwitch(path) || !imports?.before || beforeText === undefined || afterText === undefined) return none;
+  // The safety rules, for every caller (Changes, and the Explanation's rule cuts): a security-sensitive file, or a
+  // changed line with an invisible character, never folds.
+  if (sensitivePath(path) || hunks.some((rows) => rows.some((row) => row.type !== ' ' && hasHiddenCharacters(row.text)))) return none;
   const sides = { before: imports.before, after: imports.after };
   const tops = { before: sides.before.filter((node) => node.top === true), after: sides.after.filter((node) => node.top === true) };
   const lists = { before: statements(language, sides.before), after: statements(language, sides.after) };

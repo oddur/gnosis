@@ -438,6 +438,19 @@ void describe('rules: reordered imports', () => {
     const ts = (...imports: string[]) => text(...imports, '', 'run(a, b);');
     assert.deepEqual(await cuts('src/a.ts', ts("import { b } from './b';", "import { a } from './a';"), ts("import { a } from './a';", "import { b } from './b';"), 'aggressive'), [null]);
   });
+  void test('the Explanation never cuts a reorder with a hidden character or in a sensitive file, nor any lockfile hunk', async () => {
+    // A zero-width space on a moved import: Changes keeps it open, and so does Reduce noise.
+    const hidden = [text('use std::fmt;', 'use crate::error::Result;', '', 'fn f() {}'), text('use crate::error::Result;', 'use std::fmt;\u200b', '', 'fn f() {}')] as const;
+    assert.deepEqual(await cuts('src/a.rs', ...hidden, 'aggressive'), [null]);
+    const rs = [text('use std::fmt;', 'use crate::error::Result;', '', 'fn f() {}'), text('use crate::error::Result;', 'use std::fmt;', '', 'fn f() {}')] as const;
+    assert.deepEqual(await cuts('src/auth/session.rs', ...rs, 'aggressive'), [null], 'A sensitive path');
+    assert.deepEqual(await cuts('.github/actions/build/main.go', text('package a', '', 'import (', '\t"strings"', '\t"fmt"', ')', '', 'func F() {}'), text('package a', '', 'import (', '\t"fmt"', '\t"strings"', ')', '', 'func F() {}'), 'aggressive'), [null]);
+    // A whitespace-only hunk in a lockfile or a sensitive file is never cut by any rule.
+    const h = (path: string) => ({ ...hunk('@@ -1,1 +1,1 @@', ['-  "a":  1', '+  "a": 1']), filePath: path });
+    for (const path of ['package-lock.json', 'web/yarn.lock', '.github/workflows/ci.yml'])
+      assert.equal(ruleNoise([h(path)], {}, {}, { kinds: new Map([['hunk-0', ['whitespace']]]), imports: new Map() }, 'aggressive').size, 0, path);
+    assert.equal(ruleNoise([h('src/config.json')], {}, {}, { kinds: new Map([['hunk-0', ['whitespace']]]), imports: new Map() }, 'aggressive').size, 1, 'Elsewhere it is');
+  });
 });
 
 void describe('rules: comments a tool reads', () => {

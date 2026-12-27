@@ -436,3 +436,57 @@ void describe('dependency summary: aliases, registries and sensitive places', ()
     assert.ok(allFold('package-lock.json', patch), 'The same bump at the root folds');
   });
 });
+
+// ── Review round 2 ───────────────────────────────────────────────────────────
+
+void describe('dependency summary: sources that vanish, artifacts, go.mod blocks', () => {
+  void test('Cargo: a registry crate turned into a path crate (its source line removed) is a chip', () => {
+    const pathCrate = ['[[package]]', 'name = "anyhow"', 'version = "1.0.81"'].join('\n');
+    const patch = patchOf(cargoLock(crate('anyhow', '1.0.80'), crate('serde', '1.0.196')), cargoLock(pathCrate, crate('serde', '1.0.196')));
+    assert.match(patch, /^-source = "registry\+/m);
+    const summary = dependencySummary('Cargo.lock', patch);
+    assert.ok(has(summary, 'path', 'anyhow'), JSON.stringify(summary?.risks));
+    assert.equal(allFold('Cargo.lock', patch), false);
+  });
+
+  void test('uv and Poetry: another package\'s file, a file changed at the same version, a file outside any package', () => {
+    // requests 2.31.0's sdist now points at evilpkg, with a new hash.
+    const good = uvLock(uvPackage('requests', '2.31.0'));
+    const evil = good.replace('packages/aa/requests-2.31.0.tar.gz", hash = "sha256:requests2.31.0"', 'packages/aa/evilpkg-2.31.0.tar.gz", hash = "sha256:EVIL"');
+    assert.notEqual(evil, good);
+    const patch = patchOf(good, evil);
+    const summary = dependencySummary('uv.lock', patch);
+    assert.ok(has(summary, 'alias', 'requests'), JSON.stringify(summary?.risks));
+    assert.equal(allFold('uv.lock', patch), false);
+    // The same file name with another hash at the same version: never folds (a chip, or not understood when the
+    // package's name is out of view).
+    const rehashed = patchOf(good, good.replace('hash = "sha256:requests2.31.0w"', 'hash = "sha256:OTHER"'));
+    assert.equal(allFold('uv.lock', rehashed), false);
+    // A new wheel at the same version, under the right name, with the package in view: an integrity chip.
+    const wheel = '    { url = "https://files.pythonhosted.org/packages/cc/requests-2.31.0-py2-none-any.whl", hash = "sha256:new", size = 80 },';
+    const short = (text: string) => text.replace(/^sdist = .*\n/m, '').replace('source = { registry = "https://pypi.org/simple" }\n', '');
+    const added = patchOf(short(good), short(good).replace('wheels = [\n', `wheels = [\n${wheel}\n`));
+    assert.match(added, /name = "requests"/);
+    assert.ok(has(dependencySummary('uv.lock', added), 'integrity', 'requests'), 'A file added at the same version');
+    // A Poetry file line whose package is out of view: not understood.
+    const filler = Array.from({ length: 6 }, (_, i) => `    {file = "anyio-4.3.0-cp3${i}-none-any.whl", hash = "sha256:f${i}"},`);
+    const long = poetryLock(poetryPackage('anyio', '4.3.0').replace('files = [\n', `files = [\n${filler.join('\n')}\n`));
+    const tail = patchOf(long, long.replace('{file = "anyio-4.3.0.tar.gz", hash = "sha256:anyio4.3.0"}', '{file = "evil-1.0.tar.gz", hash = "sha256:x"}'));
+    assert.doesNotMatch(tail, /name = "anyio"/, 'The entry is out of view');
+    assert.equal(dependencySummary('poetry.lock', tail), undefined);
+    // A plain uv bump still folds.
+    assert.ok(allFold('uv.lock', patchOf(good, uvLock(uvPackage('requests', '2.32.0')))));
+  });
+
+  void test('go.mod: a replace in a block the hunk does not open is a chip, and an unknown block is not understood', () => {
+    const requires = Array.from({ length: 6 }, (_, i) => `\texample.com/m${i} v1.0.${i}`);
+    const mod = (extra: string) => ['module example.com/app', '', 'go 1.22', '', 'replace (', ...requires, extra, ')', ''].join('\n');
+    const patch = patchOf(mod('\texample.com/m9 v1.0.0 => example.com/m9 v1.0.1'), mod('\texample.com/m9 v1.0.0 => ../m9'));
+    assert.doesNotMatch(patch, /replace \(/, 'The opener is out of view');
+    const summary = dependencySummary('go.mod', patch);
+    assert.ok(has(summary, 'path', 'example.com/m9'), JSON.stringify(summary?.risks));
+    // An indented line in a block out of view, with no arrow: not understood.
+    const plain = patchOf(mod('\texample.com/m9 v1.0.0'), mod('\texample.com/m9 v1.0.1'));
+    assert.equal(dependencySummary('go.mod', plain), undefined);
+  });
+});

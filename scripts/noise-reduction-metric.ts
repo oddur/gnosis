@@ -24,7 +24,8 @@
  * The zero-miss check: every line a block move dims must read the same as the line it is paired with at the other
  * end, indentation relative to the block aside, and every folded rename site must differ, token by token, only by the
  * renamed names. A folded lockfile block must hold no line a security chip points to, add no package `name` (an
- * alias), and add no source from a registry its removed lines or the ecosystem's default did not use. A folded reorder
+ * alias), add no source from a registry its removed lines or the ecosystem's default did not use, remove no Cargo
+ * `source` without adding one, and hold no go.mod `=>`. A folded reorder
  * must leave the file's import statements the same as a multiset. A miss is printed, and the run exits 1.
  */
 import fs from 'node:fs';
@@ -345,6 +346,10 @@ async function measure(spec: string) {
         }
         const bases = (lines: string[]) => lines.flatMap((line) => (SOURCE_LINE.exec(line) ? [sourceBase(SOURCE_LINE.exec(line)?.slice(1).find(Boolean) ?? '')] : []));
         const old = new Set([...bases(rows.old), ...DEFAULT_SOURCES]);
+        // A removed Cargo `source` with none added (a path crate), or a go.mod replacement.
+        if (rows.old.some((line) => /^source = "/.test(line)) && !rows.now.some((line) => /^source = "/.test(line)))
+          misses.push(`${file.filename}:${block.newStart}: a folded block removes a source`);
+        if ([...rows.old, ...rows.now].some((line) => line.includes('=>'))) misses.push(`${file.filename}:${block.newStart}: a folded block holds a replacement`);
         for (const line of rows.now) {
           if (/^\s{6,}"name":/.test(line)) misses.push(`${file.filename}:${block.newStart}: a folded block adds a name: ${line.trim()}`);
           for (const base of bases([line])) if (!old.has(base)) misses.push(`${file.filename}:${block.newStart}: a folded block adds a source: ${base}`);

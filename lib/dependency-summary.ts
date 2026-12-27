@@ -157,7 +157,7 @@ interface Parsed {
   /** Changed rows that need no entry but carry a risk of their own (a path in a pnpm importer, a Go replace). */
   looseRisks: DependencyRisk[];
   /** Artifacts by URL or file name, with their hash, on each side (uv, Poetry). */
-  artifacts: { side: Side; key: string; hash: string; host?: string; line: number; changed: boolean }[];
+  artifacts: { side: Side; key: string; hash: string; host?: string; line: number; changed: boolean; entry?: Entry }[];
   /** Direct names the lockfile states outside any entry (pnpm importers, go.mod). */
   direct: Set<string>;
   /** Names whose lines the lockfile marks indirect (go.mod `// indirect`). */
@@ -190,6 +190,8 @@ const DEFAULT_REGISTRIES = new Set([
 /** Hosts a uv or Poetry artifact may come from without a chip of its own: PyPI's. */
 const ARTIFACT_HOSTS = new Set(['pypi.org', 'files.pythonhosted.org']);
 
+/** A Python package or file name, as PEP 503 compares them: lowercase, with runs of `-`, `_` and `.` the same. */
+const pep503 = (text: string) => text.toLowerCase().replace(/[-_.]+/g, '-');
 /** A registry tarball URL's package name and registry base: `https://r.example/@s/n/-/n-1.0.0.tgz`. */
 function registryTarball(url: string): { name: string; file: string; base: string } | undefined {
   const clean = url.split(/[#?]/)[0];
@@ -709,7 +711,9 @@ function readToml(rows: readonly Row[], format: 'cargo' | 'uv' | 'poetry'): Pars
       if (/^\s*#/.test(text)) continue;
       const artifact = format !== 'cargo' ? artifactOf(text) : undefined;
       if (artifact) {
-        parsed.artifacts.push({ side, ...artifact, line, changed });
+        // An artifact belongs to its package: a changed one outside any package the patch shows is not understood.
+        if (changed && !st.entry) fail(`${format}: a changed file outside any package: ${text.trim()}`);
+        parsed.artifacts.push({ side, ...artifact, line, changed, entry: st.entry });
         if (st.entry && changed) st.entry.changed.push(line);
         continue;
       }
@@ -825,6 +829,8 @@ function readGoMod(rows: readonly Row[]): Parsed {
   const parsed: Parsed = { entries: [], looseRisks: [], artifacts: [], direct: new Set(), indirect: new Set() };
   const block: Record<Side, string | undefined> = { before: undefined, after: undefined };
   for (const row of rows) {
+    // A block the hunk does not open is not known.
+    if (row.first) block.before = block.after = undefined;
     const changed = row.type !== ' ';
     const text = row.text.replace(/\s+$/, '');
     for (const side of sidesOf(row)) {
@@ -840,8 +846,13 @@ function readGoMod(rows: readonly Row[]): Parsed {
         continue;
       }
       const single = /^(require|replace|exclude|retract|godebug|tool|ignore)\s+(.*)$/.exec(text);
-      const kind = single ? single[1] : /^\s/.test(text) ? (block[side] ?? 'require') : undefined;
       const body = (single ? single[2] : text).trim();
+      // Any changed `=>` is a replacement, whatever block it is in; an indented line in a block out of view is not known.
+      const kind = changed && body.includes('=>') ? 'replace' : single ? single[1] : /^\s/.test(text) ? block[side] : undefined;
+      if (!kind && /^\s/.test(text)) {
+        if (changed) fail(`go.mod: a line in a block the patch does not open: ${text.trim()}`);
+        continue;
+      }
       if (!kind) {
         if (/^(?:module|go|toolchain)\s/.test(text)) continue;
         if (changed) fail(`go.mod: ${text}`);
@@ -968,6 +979,17 @@ function summarize(format: DependencyFormat, parsed: Parsed): DependencySummary 
         mark(entry, source.line);
       }
     }
+    // A source that appears or disappears: Cargo writes none for a path crate, so a registry crate turned into a path
+    // one only loses its `source` line.
+    if (before.length && after.length) {
+      const lost = before.find((e) => e.source?.changed) && !after.some((e) => e.source);
+      const gained = after.find((e) => e.source?.changed) && !before.some((e) => e.source);
+      if (lost || gained) {
+        const entry = after.find((e) => e.changed.length) ?? after[0];
+        risks.push({ kind: 'path', name, version: entry.version, label: lost ? `Source removed (a local path?): ${name}` : `Source added: ${name}`, side: 'after', line: entry.line });
+        for (const e of [...before, ...after]) if (e.changed.length) mark(e);
+      }
+    }
     // An install script it did not have.
     for (const entry of after)
       if (entry.script && (entry.script.changed || entry.headerChanged) && !before.some((e) => e.script)) {
@@ -981,11 +1003,32 @@ function summarize(format: DependencyFormat, parsed: Parsed): DependencySummary 
   for (const artifact of parsed.artifacts) {
     if (artifact.side !== 'after') continue;
     const old = oldArtifacts.get(artifact.key);
+    const file = artifact.key.split('/').at(-1) ?? artifact.key;
+    let flagged = false;
     if (old && old.hash !== artifact.hash && (old.changed || artifact.changed)) {
-      const name = artifact.key.split('/').at(-1) ?? artifact.key;
-      risks.push({ kind: 'integrity', name, label: `Hash changed for the same file: ${name}`, side: 'after', line: artifact.line });
+      risks.push({ kind: 'integrity', name: file, label: `Hash changed for the same file: ${file}`, side: 'after', line: artifact.line });
       riskLines.add(lineKey('after', artifact.line));
       riskLines.add(lineKey('before', old.line));
+      flagged = true;
+    }
+    // uv and Poetry files belong to a package entry; go.sum's lines are their own modules.
+    if (artifact.changed && (format === 'uv' || format === 'poetry')) {
+      const entry = artifact.entry;
+      if (!entry?.name || !entry.version) fail(`a changed file whose package the patch does not name: ${file}`);
+      // The file must be its package's, at its version (PEP 503 names: case, and runs of - _ . are the same).
+      const prefix = pep503(`${entry.name}-${entry.version}`);
+      const normal = pep503(file);
+      if (normal !== prefix && !normal.startsWith(`${prefix}-`)) {
+        risks.push({ kind: 'alias', name: entry.name, version: entry.version, label: `Another package's file: ${entry.name} ${entry.version} uses ${file}`, side: 'after', line: artifact.line });
+        riskLines.add(lineKey('after', artifact.line));
+        flagged = true;
+      }
+      // A file that changed while its package's version did not.
+      const sameVersion = parsed.entries.some((e) => e.side === 'before' && e.kind === 'package' && e.name === entry.name && e.version === entry.version);
+      if (sameVersion && !flagged) {
+        risks.push({ kind: 'integrity', name: entry.name, version: entry.version, label: `A file changed for the same version: ${entry.name} ${entry.version}`, side: 'after', line: artifact.line });
+        riskLines.add(lineKey('after', artifact.line));
+      }
     }
     if (artifact.changed && artifact.host && !ARTIFACT_HOSTS.has(artifact.host) && !oldArtifactHosts.has(artifact.host)) {
       const name = artifact.key.split('/').at(-1) ?? artifact.key;

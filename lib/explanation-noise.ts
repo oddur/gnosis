@@ -1,4 +1,5 @@
 import { toolReadComment } from './tool-read-comments';
+import { isLockfile, sensitivePath } from './noise-safety';
 import { blockKey, changeBlocks, HIDDEN_CHARACTERS_REASON, NOISE_MAX_CHARACTERS, patchHunks, type NoiseBlock, type NoiseKind } from './semantic-noise';
 import { syntaxLanguage, type SyntaxLanguage } from './syntax-scope';
 import { importBindings, type ImportNode } from './import-nodes';
@@ -429,6 +430,8 @@ export function ruleNoise(
     });
   }
   for (const hunk of hunks) {
+    // A security-sensitive file, or a lockfile (Changes reads it under its summary, with its risks), is never cut.
+    if (sensitivePath(hunk.filePath) || isLockfile(hunk.filePath)) continue;
     if (reordered.has(hunk.id)) {
       cuts.set(hunk.id, 'imports reordered');
       continue;
