@@ -92,9 +92,9 @@ export const NOISE_SWITCHES: readonly NoiseSwitchInfo[] = [
     id: 'renames',
     key: 'diff.hide.renames',
     label: 'Renamed names',
-    description: 'Places where only a renamed function, class or variable changed.',
+    description: 'Places where only a renamed function, class or variable changed. Off by default: names are matched by text.',
     detail:
-      'Only once the rename is proven: its declaration changed only its name, or the symbol moved with a new name. A place with any other change, or the name inside a string, shows. The declaration always shows.',
+      'Only once the rename is proven: its top-level declaration changed only its name, or the symbol moved with a new name. A place folds only in the declaring file or a file that imports the name from it. A place with any other change, the name after a dot, as a property or argument name, or inside a string or comment, shows. The declaration always shows.',
     word: 'renames',
   },
   {
@@ -163,7 +163,8 @@ export function legacySwitches(legacy?: LegacyQuietToggles): NoiseSwitches {
     semicolons: formatting,
     comments,
     imports,
-    renames: true,
+    // Off until rename sites are checked by binding through the tree: a site is matched by its text.
+    renames: false,
     moves: true,
     generated: false,
   };

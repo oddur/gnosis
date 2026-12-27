@@ -314,9 +314,14 @@ void describe('rename sites', () => {
       plain.map((block) => block.kind),
       ['rename', 'rename']
     );
-    assert.ok(plain.every((block) => hidden(block, DEFAULT_SWITCHES)));
+    // Renamed names is off by default (sites are matched by text): they fold once the reader turns it on.
+    const on = { ...DEFAULT_SWITCHES, renames: true };
+    assert.equal(DEFAULT_SWITCHES.renames, false);
+    assert.ok(plain.every((block) => !hidden(block, DEFAULT_SWITCHES)));
+    assert.ok(plain.every((block) => hidden(block, on)));
     assert.ok(plain.every((block) => !hidden(block, NO_SWITCHES)));
-    const load = readingLoad([{ key: 'u', path: 'src/use0.ts', additions: 2, deletions: 2, blocks: plain }], DEFAULT_SWITCHES);
+    assert.equal(readingLoad([{ key: 'u', path: 'src/use0.ts', additions: 2, deletions: 2, blocks: plain }], DEFAULT_SWITCHES).toRead, 4);
+    const load = readingLoad([{ key: 'u', path: 'src/use0.ts', additions: 2, deletions: 2, blocks: plain }], on);
     assert.equal(load.toRead, 0);
     assert.equal(load.hidden.renames, 4);
     assert.deepEqual(
@@ -390,6 +395,44 @@ void describe('rename sites', () => {
       own.map((site) => site.newStart),
       [3]
     );
+  });
+
+  void test('a property, shorthand, keyword argument or JSX attribute name never folds, nor a site where the name is also a parameter or local', () => {
+    const renames = [{ from: 'loadAll', to: 'readAll', files: ['src/a.ts'] }];
+    const site = (before: string, after: string) => renameSites('src/a.ts', patchOf(['x();', before, 'y();'], ['x();', after, 'y();']), renames);
+    for (const [before, after] of [
+      ['export const api = { loadAll };', 'export const api = { readAll };'],
+      ['export const api = { loadAll: loadAll };', 'export const api = { readAll: readAll };'],
+      ['const { loadAll, b } = api;', 'const { readAll, b } = api;'],
+      ['run(loadAll=1)', 'run(readAll=1)'],
+      ['export const v = <List loadAll={x} />;', 'export const v = <List readAll={x} />;'],
+    ])
+      assert.deepEqual(site(before, after), [], before);
+    assert.equal(site('export const all = loadAll();', 'export const all = readAll();').length, 1);
+    // An import's braces name the import: it folds.
+    assert.equal(site("import { loadAll } from './a';", "import { readAll } from './a';").length, 1);
+
+    // a.ts renames `load`, and also binds `load` as a parameter: that use is the parameter, not the function.
+    const shadow = [{ from: 'load', to: 'readAll', files: ['src/a.ts'] }];
+    const before = ['export function load(): Data {', '  return fetchData();', '}', '', 'export function run(load: Loader) {', '  return load();', '}'];
+    const after = ['export function readAll(): Data {', '  return fetchData();', '}', '', 'export function run(load: Loader) {', '  return readAll();', '}'];
+    assert.deepEqual(renameSites('src/a.ts', patchOf(before, after), shadow), []);
+    const local = (name: string) => [`  const ${name} = pick();`, '  use(load);'];
+    assert.deepEqual(renameSites('src/a.ts', patchOf(['function f() {', ...local('load'), '}'], ['function f() {', '  const load = pick();', '  use(readAll);', '}']), shadow), []);
+    assert.deepEqual(renameSites('src/a.ts', patchOf(['function f() {', '  const readAll = pick();', '  use(load);', '}'], ['function f() {', '  const readAll = pick();', '  use(readAll);', '}']), shadow), []);
+  });
+
+  void test('an import reaches a declaring file only by a relative path from the importing file, never by a package name', () => {
+    const renames = [{ from: 'load', to: 'readAll', files: ['src/utils.ts', 'lib/store/index.ts', 'pkg/config.py'] }];
+    const use = (path: string, before: string, after: string) => renameSites(path, patchOf([before, '', 'export const v = load();'], [after, '', 'export const v = readAll();']), renames).length > 0;
+    assert.equal(use('src/use.ts', "import { load } from './utils';", "import { readAll } from './utils';"), true);
+    assert.equal(use('src/deep/use.ts', "import { load } from '../utils.js';", "import { readAll } from '../utils.js';"), true);
+    assert.equal(use('lib/use.ts', "import { load } from './store';", "import { readAll } from './store';"), true, 'An index file’s folder');
+    assert.equal(use('src/use.ts', "import { load } from 'vendor-sdk/utils';", "import { readAll } from 'vendor-sdk/utils';"), false, 'A package of the same name');
+    assert.equal(use('lib/use.ts', "import { load } from './utils';", "import { readAll } from './utils';"), false, 'lib/utils is another file');
+    const py = (before: string, after: string) => renameSites('pkg/use.py', patchOf([before, '', 'v = load()'], [after, '', 'v = readAll()']), renames).length > 0;
+    assert.equal(py('from .config import load', 'from .config import readAll'), true);
+    assert.equal(py('from pkg.config import load', 'from pkg.config import readAll'), false, 'An absolute module names no file here');
   });
 
   void test('a name read on a receiver never folds: it may be another method of the same name', () => {
@@ -481,13 +524,15 @@ void describe('moved blocks: the note and the dimmed lines', () => {
     assert.deepEqual([...movedLineKeys([mark({})])], ['a12', 'a13', 'a15', 'a16', 'a17']);
   });
 
-  void test("an edited line's token marks join the diff's, and a line the comparison marked keeps its own", () => {
-    const own = { key: 't1', lines: new Map([['a14', [10, 0, 2]]]) };
-    const marks = [mark({ tokens: [[14, [10, 3, 5]], [15, [8, 1, 2]]] })];
+  void test("a moved block's marks win on the lines it edited; elsewhere a line the comparison marked keeps its own", () => {
+    const own = { key: 't1', lines: new Map<string, [number, number, number]>([['a14', [10, 0, 2]], ['a16', [6, 0, 1]]]) };
+    // Line 14 is the move's edit (`edits.changed`); 16 is not.
+    const marks = [mark({ tokens: [[14, [10, 3, 5]], [15, [8, 1, 2]], [16, [6, 2, 4]]] })];
     const merged = withMoveTokens(own, marks);
     assert.ok(merged);
-    assert.deepEqual(merged.lines.get('a14'), [10, 0, 2]);
+    assert.deepEqual(merged.lines.get('a14'), [10, 3, 5], 'The move paired line 14 with the line it came from');
     assert.deepEqual(merged.lines.get('a15'), [8, 1, 2]);
+    assert.deepEqual(merged.lines.get('a16'), [6, 0, 1], 'Not an edit of the move: the comparison keeps it');
     assert.notEqual(merged.key, own.key);
     assert.equal(withMoveTokens(own, [mark({})]), own);
   });

@@ -148,7 +148,8 @@ const moveTokenKeys = new WeakMap<readonly MoveMark[], string>();
 let nextMoveTokens = 0;
 /**
  * A diff's token marks (lib/token-diff.ts `lineMarks`) with those of its moved blocks' edited lines, which the line diff
- * of a move pairs with the other end's (lib/moved-blocks.ts): a line the comparison already marked keeps its own.
+ * of a move pairs with the other end's (lib/moved-blocks.ts). On a line the move edited (`edits.changed`) the move's
+ * marks win: the comparison paired it with whatever sat at the old place, not with the line it came from.
  */
 export function withMoveTokens(base: TokenMarks | undefined, marks: readonly MoveMark[] | undefined): TokenMarks | undefined {
   if (!marks?.some((mark) => mark.tokens?.length)) return base;
@@ -156,7 +157,7 @@ export function withMoveTokens(base: TokenMarks | undefined, marks: readonly Mov
   for (const mark of marks)
     for (const [line, value] of mark.tokens ?? []) {
       const key = `${mark.side === 'after' ? 'a' : 'b'}${line}`;
-      if (!lines.has(key)) lines.set(key, value);
+      if (!lines.has(key) || mark.edits?.changed.includes(line)) lines.set(key, value);
     }
   let key = moveTokenKeys.get(marks);
   if (!key) moveTokenKeys.set(marks, (key = `m${++nextMoveTokens}`));

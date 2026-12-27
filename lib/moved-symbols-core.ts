@@ -493,6 +493,8 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
       }
       const waiting: { snapshot: PrChanges; file: PrChangeFile }[] = [];
       let dropped = false;
+      /** A family's renames were read again for a newly listed file: views showing its files must ask again. */
+      let relisted = false;
       // Held before anything leaves: nothing this call touches can make room for something else it touches.
       for (const revision of byRevision.keys()) holds.set(revision, (holds.get(revision) ?? 0) + 1);
       for (const [revision, list] of byRevision) {
@@ -561,7 +563,10 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
           listedBy.set(key, revision);
           // A family whose renames were read gains a file: they are read again.
           const family = pr.listed.get(key)?.family;
-          if (family && pr.renames.delete(family)) for (const [other, entry] of pr.listed) if (entry.family === family) pr.marks.delete(other);
+          if (family && pr.renames.delete(family)) {
+            for (const [other, entry] of pr.listed) if (entry.family === family) pr.marks.delete(other);
+            relisted = true;
+          }
         }
         if (pr.skipped) continue;
         for (const [key, entry] of pr.files) {
@@ -583,7 +588,7 @@ export function createMovesStore(worker: MovesWorker, now: () => number = Date.n
         if (!oldest || !drop(oldest.revision)) break;
         dropped = true;
       }
-      if (dropped) changed();
+      if (dropped || relisted) changed();
       let released = false;
       const release = () => {
         if (released) return;

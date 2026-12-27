@@ -845,3 +845,41 @@ void test('A family with a file whose changed lines were too many to send, and n
   assert.deepEqual(sent.map((paths) => [...paths].sort()), [['src/a.ts', 'src/b.ts', 'src/data.ts']], 'The capped file goes to the match');
   assert.equal(store.peek(keyOf(pr, to)), undefined, 'No block pairs while a file of the family was not read');
 });
+
+void test('A newly listed file of a family whose renames were read tells the views to ask again', async () => {
+  const config: PrChangeFile = {
+    path: 'src/config.ts',
+    status: 'modified',
+    additions: 1,
+    deletions: 1,
+    changeId: 'c',
+    patch: '@@ -1,3 +1,3 @@\n-export function loadSettings(path: string): Settings {\n+export function readSettings(path: string): Settings {\n   return parse(path);\n }',
+  };
+  const useOf = (name: string): PrChangeFile => ({
+    path: `src/${name}.ts`,
+    status: 'modified',
+    additions: 2,
+    deletions: 2,
+    changeId: name,
+    patch: "@@ -1,3 +1,3 @@\n-import { loadSettings } from './config';\n+import { readSettings } from './config';\n \n-export const s = loadSettings(\"a.json\");\n+export const s = readSettings(\"a.json\");",
+  });
+  const worker: MovesWorker = {
+    readSymbols: () => Promise.resolve({ before: [], after: [] }),
+    readMoves: () => Promise.resolve({ moves: [], candidates: { before: 0, after: 0 }, compared: 0, capped: false, ms: 0 }),
+  };
+  const store = createMovesStore(worker);
+  const pr = snapshot(9);
+  const first = useOf('use-a');
+  const release = store.track([config, first].map((file) => ({ snapshot: pr, file })), allowed, () => ({ after: text('x\n') }));
+  await flush();
+  // A view reads the family's renames.
+  assert.equal(store.peek(keyOf(pr, first))?.renames?.length, 2);
+  const before = store.revision();
+  // A second view lists one more file of the family: the renames are read again, and the views are told.
+  const second = useOf('use-b');
+  const again = store.track([config, first, second].map((file) => ({ snapshot: pr, file })), allowed, () => ({ after: text('x\n') }));
+  assert.ok(store.revision() > before, 'The store says it changed');
+  assert.equal(store.peek(keyOf(pr, second))?.renames?.length, 2);
+  again.release();
+  release.release();
+});

@@ -454,7 +454,11 @@ function similarRanges(files: readonly MoveFile[], before: Side, after: Side, ma
       const ratio = Math.max(from.tokens, to.tokens) / Math.min(from.tokens, to.tokens);
       const pair = { from, to, similarity, matchable: ratio <= BLOCK_SIZE_RATIO };
       pairs.push(pair);
-      for (const u of [from, to]) partners.set(u, [...(partners.get(u) ?? []), pair]);
+      for (const u of [from, to]) {
+        const list = partners.get(u);
+        if (list) list.push(pair);
+        else partners.set(u, [pair]);
+      }
     }
   }
   const free = (u: Unit) => !anyConsumed(u.side, u.first, u.count);

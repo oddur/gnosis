@@ -18,8 +18,9 @@ import { HIDDEN_CHARACTERS_REASON, SENSITIVE_REASON, patchHunks, type ChangeBloc
  * removed line with every proven rename applied (whole identifiers only) reads exactly as its added line, and at least
  * one name changed. It folds only in a file that declares the name, or one whose changed import line names it from a
  * file that does. A block with any other change, a space included, stays open. So do: a block where the old name sits
- * inside a string literal (a rename of the text a program shows is not a rename of the code), or on a receiver
- * (`cache.load`, which may be another method); a block with a row the trees read inside a multi-line string or comment,
+ * inside a string literal (a rename of the text a program shows is not a rename of the code), on a receiver
+ * (`cache.load`, which may be another method), or as a property, keyword argument or JSX attribute name; every block of
+ * a file whose patch also binds either name as a parameter or local; a block with a row the trees read inside a multi-line string or comment,
  * or that the trees did not read (`plainRows`); a block with a bidirectional control or a zero-width character; every
  * block of a security-sensitive file (lib/noise-safety.ts); and the declaration itself, where the reader sees the
  * rename.
@@ -191,44 +192,120 @@ function inString(line: string, offset: number): boolean {
 /** A name read on a receiver (`cache.load`, `self->load`, `Config::load`): maybe another thing of the same name. */
 const MEMBER = /(?:\.|->|::)\s*$/;
 const IMPORT_LINE = /^\s*(?:import\b|from\s+\S+\s+import\b|export\s.*\bfrom\b|(?:pub(?:\([^)]*\))?\s+)?use\s|using\s|.*\brequire\s*\()/;
-const MODULE_WORDS = /[\p{L}\p{N}_$-]+/gu;
-/** The word an import names a file by: its name less its extension, or its folder's for an index file. */
-function moduleWord(path: string): string {
-  const parts = path.split('/');
-  const name = (parts.at(-1) ?? '').replace(/\.[^.]*$/, '');
-  return /^(?:index|mod|__init__|lib|main)$/.test(name) && parts.length > 1 ? parts[parts.length - 2] : name;
+/** A path with `.` and `..` read, `undefined` when it climbs out of the repository. */
+function normalize(parts: readonly string[]): string | undefined {
+  const out: string[] = [];
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (!out.length) return undefined;
+      out.pop();
+    } else out.push(part);
+  }
+  return out.join('/');
+}
+/**
+ * The repository path a relative import names, from the importing file, less any extension: `./config` in
+ * `src/use.ts` is `src/config`, Python's `from .config import` in `pkg/use.py` is `pkg/config`. A package name (bare
+ * `vendor-sdk/utils`, Python's absolute `from pkg.config`) names no file of the PR: undefined.
+ */
+export function importTarget(path: string, line: string): string | undefined {
+  const dir = path.split('/').slice(0, -1);
+  const strip = (target: string | undefined) => target?.replace(/\.[^./]*$/, '');
+  const quoted = /(?:from|import|require\s*\(|import\s*\()\s*['"]([^'"]+)['"]/.exec(line)?.[1];
+  if (quoted !== undefined) return quoted.startsWith('./') || quoted.startsWith('../') ? strip(normalize([...dir, ...quoted.split('/')])) : undefined;
+  const python = /^\s*from\s+(\.+)([\w.]*)\s+import\b/.exec(line);
+  if (python) {
+    const up = python[1].length - 1;
+    if (up > dir.length) return undefined;
+    return normalize([...dir.slice(0, dir.length - up), ...python[2].split('.')]);
+  }
+  return undefined;
+}
+/** Whether an import's target is a file: the file less its extension, or the folder of its index file. */
+function targets(target: string, file: string): boolean {
+  const bare = file.replace(/\.[^./]*$/, '');
+  if (target === bare) return true;
+  const parts = bare.split('/');
+  return /^(?:index|mod|__init__)$/.test(parts.at(-1) ?? '') && parts.slice(0, -1).join('/') === target;
 }
 /**
  * Whether a file may fold a rename's sites: it declares the name, or one of its changed import lines named the old
- * name from a file that declares it and names the new one now. An import the diff does not show proves nothing.
+ * name from a declaring file, by a relative path resolved from this file, and names the new one now. An import the
+ * diff does not show, or one of a package, proves nothing.
  */
 function renameReaches(path: string, rename: Rename, blocks: readonly { old: string[]; now: string[]; oldCount: number; newCount: number }[]): boolean {
   const files = rename.files ?? [];
   if (files.includes(path)) return true;
-  const words = new Set(files.map(moduleWord));
   const named = (line: string, name: string) => new RegExp(`${BOUNDARY_BEFORE}${escape(name)}${BOUNDARY_AFTER}`, 'u').test(line);
   return blocks.some(
     (block) =>
       block.oldCount === block.newCount &&
-      block.old.some(
-        (old, i) => IMPORT_LINE.test(old) && named(old, rename.from) && named(block.now[i], rename.to) && (old.match(MODULE_WORDS) ?? []).some((word) => words.has(word))
-      )
+      block.old.some((old, i) => {
+        if (!IMPORT_LINE.test(old) || !named(old, rename.from) || !named(block.now[i], rename.to)) return false;
+        const target = importTarget(path, old);
+        return target !== undefined && files.some((file) => targets(target, file));
+      })
   );
 }
 
 /**
- * The rename sites of one file's patch, for its family's proven renames. A name read on a receiver never folds, and a
- * rename folds only in a file it reaches (`renameReaches`).
+ * Whether a name at `offset` of a line is in a shape where it may name another thing: a property key (`load:`), a
+ * shorthand property or destructured name (`{ load }`), a keyword argument, an assignment or a JSX attribute (`load=`).
+ * An import's braces name the import itself.
+ */
+function unsafeShape(line: string, offset: number, name: string): boolean {
+  const after = line.slice(offset + name.length);
+  if (/^\s*:(?!:)/.test(after) || /^\s*=(?![=>])/.test(after)) return true;
+  if (IMPORT_LINE.test(line)) return false;
+  if (!/^\s*[,}]/.test(after)) return false;
+  // The bracket the name sits in: a `{` is an object, a pattern or a block.
+  let depth = 0;
+  for (let i = offset - 1; i >= 0; i--) {
+    const c = line[i];
+    if (c === ')' || c === ']' || c === '}') depth++;
+    else if (c === '(' || c === '[' || c === '{') {
+      if (depth === 0) return c === '{';
+      depth--;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a patch also binds a name as a parameter or a local, on any line it shows: there, the name may be that
+ * binding and not the renamed thing.
+ */
+function bindsLocally(rows: readonly string[], name: string): boolean {
+  const n = `${escape(name)}${BOUNDARY_AFTER}`;
+  const local = new RegExp(`^\\s+(?:(?:const|let|var|function)\\s+${n}|${n}\\s*=(?![=>]))`, 'u');
+  const word = new RegExp(`${BOUNDARY_BEFORE}${n}`, 'u');
+  const head = /\bfunction\b|=>|^\s*(?:async\s+)?def\s|\bfn\s|\bfunc\s|\)\s*(?::[^={]*)?\{\s*$/;
+  return rows.some((row) => {
+    if (local.test(row)) return true;
+    if (!head.test(row)) return false;
+    for (const group of row.matchAll(/\(([^()]*)\)/g)) if (word.test(group[1]) && !new RegExp(`${n}\\s*\\(`, 'u').test(group[1])) return true;
+    return false;
+  });
+}
+
+/**
+ * The rename sites of one file's patch, for its family's proven renames. A name read on a receiver, or in a shape where
+ * it may name another thing (`unsafeShape`), never folds; a rename folds only in a file it reaches (`renameReaches`) and
+ * whose patch binds neither name as a parameter or local (`bindsLocally`).
  */
 export function renameSites(path: string, patch: string | undefined, renames: readonly Rename[]): RenameSite[] {
   if (!renames.length || !patch) return [];
   const blocks = patchBlocks(patch);
   if (sensitiveChange(path, blocks.flatMap((block) => [...block.old, ...block.now]))) return [];
   const byName = new Map(renames.map((rename) => [rename.from, rename]));
+  // Every row the patch shows, context too: where a parameter or a local of either name would be seen.
+  const rows = (patchHunks(patch) ?? []).flatMap((hunk) => hunk.rows.map((row) => row.text));
   const reaches = new Map<string, boolean>();
   const reached = (rename: Rename) => {
     let known = reaches.get(rename.from);
-    if (known === undefined) reaches.set(rename.from, (known = renameReaches(path, rename, blocks)));
+    if (known === undefined)
+      reaches.set(rename.from, (known = renameReaches(path, rename, blocks) && !bindsLocally(rows, rename.from) && !bindsLocally(rows, rename.to)));
     return known;
   };
   const pattern = new RegExp(`${BOUNDARY_BEFORE}(?:${[...byName.keys()].sort((a, b) => b.length - a.length).map(escape).join('|')})${BOUNDARY_AFTER}`, 'gu');
@@ -246,7 +323,7 @@ export function renameSites(path: string, patch: string | undefined, renames: re
       }
       const renamed = old.replace(pattern, (name: string, offset: number) => {
         const rename = byName.get(name);
-        if (!rename || inString(old, offset) || MEMBER.test(old.slice(0, offset)) || !reached(rename)) {
+        if (!rename || inString(old, offset) || MEMBER.test(old.slice(0, offset)) || unsafeShape(old, offset, name) || !reached(rename)) {
           ok = false;
           return name;
         }

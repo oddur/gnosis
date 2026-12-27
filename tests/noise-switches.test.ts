@@ -45,7 +45,8 @@ void describe('noise switches', () => {
       semicolons: true,
       comments: false,
       imports: false,
-      renames: true,
+      // Off by default: rename sites are matched by text, not by binding.
+      renames: false,
       moves: true,
       generated: false,
     });
