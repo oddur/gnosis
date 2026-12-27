@@ -422,6 +422,43 @@ void app.whenReady().then(async () => {
     await setToggle('imports', false);
     await closeMenu();
 
+    // ── Lockfiles and generated files: the lockfile moves to the end of the list, collapsed, tagged and listed ──
+    await setToggle('generated', true);
+    await closeMenu();
+    const aside = 'Lockfiles and generated/package-lock.json';
+    await wait(`window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='Lockfiles and generated')`, 500);
+    await released();
+    await js(`(()=>{const s=document.querySelector('.commit-diff-stream');s.scrollTop=s.scrollHeight})()`);
+    await settle();
+    await wait(`[...document.querySelectorAll('.commit-stream-row')].at(-1)?.dataset.file===${JSON.stringify(aside)}`, 500);
+    assert.equal(await js(`!!document.querySelector(${JSON.stringify(row(aside) + ' [data-set-aside]')})`), true, 'Its header says it is set aside');
+    assert.equal(await js(`!!document.querySelector(${JSON.stringify(row(aside) + ' .changes-diff')})`), false, 'It starts collapsed');
+    // The folder says what it holds; the lockfile with something to flag stays in the list.
+    await wait(`/1 lockfile/.test(window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='Lockfiles and generated')?.textContent??'')`, 500);
+    assert.equal(await js(`!!document.querySelector(${JSON.stringify(row('Lockfiles and generated/web/package-lock.json'))})`), false, 'A lockfile with something to flag is not set aside');
+    await js(`document.querySelector('[data-noise-ledger-chip]').click()`);
+    await wait(`!!document.querySelector('.quiet-popover [data-ledger-category=generated] [data-ledger-entry]')`);
+    await capture('set-aside', box('.quiet-popover', 6));
+    await js(`document.querySelector('.quiet-popover')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+    await wait(`!document.querySelector('.quiet-popover')`);
+    await setToggle('generated', false);
+    await closeMenu();
+    await wait(`!window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='Lockfiles and generated')`, 500);
+    // The reader is on the lockfile: setting it aside keeps it selected, under its new key, open and in view; and back.
+    await openFile('package-lock.json');
+    const active = `document.querySelector('.commit-stream-row[data-active=true]')?.dataset.file??null`;
+    await wait(`${active}==='package-lock.json'`);
+    await setToggle('generated', true);
+    await closeMenu();
+    await wait(`${active}===${JSON.stringify(aside)}`, 500).catch(async (error: unknown) => {
+      console.log('SELECTION DEBUG', JSON.stringify(await js(`[...document.querySelectorAll('.commit-stream-row')].map(e=>[e.dataset.file,e.dataset.active])`)));
+      throw error;
+    });
+    await wait(`!!document.querySelector(${JSON.stringify(row(aside) + ' .changes-diff')})`, 500);
+    await setToggle('generated', false);
+    await closeMenu();
+    await wait(`${active}==='package-lock.json'`, 500);
+
     // ── Sorted imports: Go imports in another order are one bar; the code change beside them shows ──
     const reorder = 'src/noise/reorder.go';
     await openFile(reorder);
@@ -476,43 +513,6 @@ void app.whenReady().then(async () => {
     );
     await js(`document.querySelector('.quiet-popover')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
     await wait(`!document.querySelector('.quiet-popover')`);
-
-    // ── Lockfiles and generated files: the lockfile moves to the end of the list, collapsed, tagged and listed ──
-    await setToggle('generated', true);
-    await closeMenu();
-    const aside = 'Lockfiles and generated/package-lock.json';
-    await wait(`window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='Lockfiles and generated')`, 500);
-    await released();
-    await js(`(()=>{const s=document.querySelector('.commit-diff-stream');s.scrollTop=s.scrollHeight})()`);
-    await settle();
-    await wait(`[...document.querySelectorAll('.commit-stream-row')].at(-1)?.dataset.file===${JSON.stringify(aside)}`, 500);
-    assert.equal(await js(`!!document.querySelector(${JSON.stringify(row(aside) + ' [data-set-aside]')})`), true, 'Its header says it is set aside');
-    assert.equal(await js(`!!document.querySelector(${JSON.stringify(row(aside) + ' .changes-diff')})`), false, 'It starts collapsed');
-    // The folder says what it holds; the lockfile with something to flag stays in the list.
-    await wait(`/1 lockfile/.test(window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='Lockfiles and generated')?.textContent??'')`, 500);
-    assert.equal(await js(`!!document.querySelector(${JSON.stringify(row('Lockfiles and generated/web/package-lock.json'))})`), false, 'A lockfile with something to flag is not set aside');
-    await js(`document.querySelector('[data-noise-ledger-chip]').click()`);
-    await wait(`!!document.querySelector('.quiet-popover [data-ledger-category=generated] [data-ledger-entry]')`);
-    await capture('set-aside', box('.quiet-popover', 6));
-    await js(`document.querySelector('.quiet-popover')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
-    await wait(`!document.querySelector('.quiet-popover')`);
-    await setToggle('generated', false);
-    await closeMenu();
-    await wait(`!window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='Lockfiles and generated')`, 500);
-    // The reader is on the lockfile: setting it aside keeps it selected, under its new key, open and in view; and back.
-    await openFile('package-lock.json');
-    const active = `document.querySelector('.commit-stream-row[data-active=true]')?.dataset.file??null`;
-    await wait(`${active}==='package-lock.json'`);
-    await setToggle('generated', true);
-    await closeMenu();
-    await wait(`${active}===${JSON.stringify(aside)}`, 500).catch(async (error: unknown) => {
-      console.log('SELECTION DEBUG', JSON.stringify(await js(`[...document.querySelectorAll('.commit-stream-row')].map(e=>[e.dataset.file,e.dataset.active])`)));
-      throw error;
-    });
-    await wait(`!!document.querySelector(${JSON.stringify(row(aside) + ' .changes-diff')})`, 500);
-    await setToggle('generated', false);
-    await closeMenu();
-    await wait(`${active}==='package-lock.json'`, 500);
 
     // ── Formatting off: formatting shows, whitespace stays hidden; then whitespace off too ──
     await openFile('src/noise/prettier.ts');
