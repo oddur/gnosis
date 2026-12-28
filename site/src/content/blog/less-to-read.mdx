@@ -172,7 +172,7 @@ I count lines to read with a script in the repository, [`scripts/noise-reduction
 
 Those 14 PRs have 34,199 changed lines. With the default switches, Gnosis leaves 26,309 of them to read: about 23% fewer.
 
-The script also checks every fold it makes against the code. A moved block must match the code at its other end. A folded lockfile block must not hold a line that a chip points to, add a package or change a source. A folded import reorder must keep the same imports. If any fold hides a real change, the script fails. On this set it found none.
+Formatting folds only happen when Gnosis can show the code does the same thing before and after. For the other folds, the script checks each one against the code. A moved block must match the code at its other end. A folded lockfile block must not hold a line that a chip points to, add a package or change a source. A folded import reorder must keep the same imports. If any fold hides a real change, the script fails. On this set it found none.
 
 The average hides a wide spread. Formatter runs and lockfile-only updates shrink a lot, some to a small fraction of their size. A feature PR with no formatting churn barely changes, and that's what I want. Fourteen PRs is a small set, so read 23% as a result on these PRs, not a promise for yours.
 
