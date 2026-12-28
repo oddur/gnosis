@@ -4,7 +4,11 @@ description: Gnosis now folds formatting, moved code, sorted imports and lockfil
 date: 2026-12-28
 ---
 
-A lot of what I read in a PR is not a change to the program. A formatter re-wraps a call, a function moves to another file, imports get sorted, a lockfile bumps forty versions. I still have to look at all of it to find the lines that matter.
+Gnosis exists to help you understand what a PR really changes. Every diff mixes two kinds of change. Some change what the program does: new logic, a changed condition, a different value. Others only change how the code looks: formatting, syntax style, code moved from one place to another, imports put in a new order, versions bumped in a lockfile. The first kind is the work you need to review. The second kind is accidental complexity, and it buries the first. Gnosis tries to take out as much of it as it safely can, by every means it has, so that what you read is the real change.
+
+This round of noise reduction is one step in that direction.
+
+A formatter re-wraps a call, a function moves to another file, imports get sorted, a lockfile bumps forty versions. Before, I still had to look at all of it to find the lines that matter.
 
 Over the last few weeks I changed how Gnosis handles that noise. It now folds more of it, it tells you what it folded and why, and it keeps a short list of things in view no matter what you turn on. The rule I held to is simple: Gnosis never hides a real change to get the number down. When it isn't sure, it shows the change.
 
