@@ -32,6 +32,7 @@ const fields: Record<SettingsSection, Field[]> = {
     ['Apply project conventions', ['claudeContext'], '[aria-label*="Claude conventions"]'],
     ['Explanation model and effort', ['model', 'provider', 'effort', 'thinking'], '[aria-label="Explanation model"]'],
     ['Hide noise in diffs · Whitespace, line breaks, comments, moved code, lockfiles', ['diffAppearance'], '[data-settings-noise]'],
+    ['Sync Viewed with GitHub', ['syncViewed'], '[aria-label="Sync Viewed with GitHub"]'],
     ['Show changed symbols in the file tree', ['treeSymbols'], '[aria-label="Show changed symbols in the file tree"]'],
     ['Mark symbols viewed on scroll', ['autoViewSymbols'], '[aria-label^="Mark a symbol viewed"]'],
     ['Peek at symbols on hover', ['peekOnHover'], '[aria-label^="Peek at a symbol"]'],

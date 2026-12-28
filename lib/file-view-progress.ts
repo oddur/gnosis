@@ -15,6 +15,8 @@ export interface Progress {
 }
 const storageKey = FILE_PROGRESS_KEY;
 let state: Progress | undefined;
+/** The saved marks could not be read, so the store started empty: its "not Viewed" says nothing about the reader. */
+let loadFailed = false;
 let version = 0;
 const listeners = new Set<() => void>();
 function load(): Progress {
@@ -24,10 +26,16 @@ function load(): Progress {
       state =
         saved?.aliases && saved.marks ? { aliases: saved.aliases, marks: saved.marks, prints: saved.prints ?? {} } : { aliases: {}, marks: {}, prints: {} };
     } catch {
+      loadFailed = true;
       state = { aliases: {}, marks: {}, prints: {} };
     }
   }
   return state;
+}
+/** Whether the marks are the reader's saved ones: "Sync Viewed with GitHub" reports nothing from an empty fallback. */
+export function viewedMarksLoaded() {
+  load();
+  return !loadFailed;
 }
 function changed(patch: FileProgressPatch) {
   version++;
@@ -146,7 +154,17 @@ export function registerChangeProgress(snapshot: PrChanges) {
 export function registerSharedChangeProgress(snapshot: PrChanges, shared: ReadonlyMap<string, string>) {
   registerChanges(snapshot, shared);
 }
+/** Told of each PR snapshot registered under its own keys (not a worktree's shared ones): lib/viewed-sync-client.ts. */
+const registeredListeners = new Set<(snapshot: PrChanges) => void>();
+export function onChangesRegistered(listener: (snapshot: PrChanges) => void) {
+  registeredListeners.add(listener);
+  return () => registeredListeners.delete(listener);
+}
 function registerChanges(snapshot: PrChanges, shared?: ReadonlyMap<string, string>) {
+  registerAliases(snapshot, shared);
+  if (!shared) for (const listener of registeredListeners) listener(snapshot);
+}
+function registerAliases(snapshot: PrChanges, shared?: ReadonlyMap<string, string>) {
   const store = load();
   const now = Date.now();
   let dirty = false;
@@ -260,7 +278,8 @@ export function markSymbolsViewed(fileKey: string, symbolIds: readonly string[],
   }
   return Object.keys(marks).length ? changed({ aliases: {}, marks, prints: saved }) : Promise.resolve(true);
 }
-function subscribeProgress(callback: () => void) {
+/** Told after every change to Viewed marks. */
+export function subscribeProgress(callback: () => void) {
   listeners.add(callback);
   return () => listeners.delete(callback);
 }

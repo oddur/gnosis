@@ -434,8 +434,8 @@ export function createAppDataStore() {
         schedule();
         return;
       }
-      // A state nobody has taken stays readable.
-      if (name in all) all[name] = applyPatch(all[name], change);
+      // A state nobody has taken stays readable, also one this patch creates: a later read must find its rows.
+      if (!taken.has(name)) all[name] = applyPatch(all[name], change);
       if (late()) { lose(name); return; }
       // A queued whole state already carries the change; otherwise queue the rows. Rows apply after
       // whole states in the same transaction.

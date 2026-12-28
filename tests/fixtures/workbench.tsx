@@ -1193,6 +1193,13 @@ const fixtureOptimistic = new Set<(event: { url: string; discussion: unknown }) 
 Object.assign(window, {
   fixtureOptimistic: { emit: (url: string, discussion: unknown) => fixtureOptimistic.forEach((callback) => callback({ url, discussion })) },
 });
+let viewedSyncStatus: import('../../lib/viewed-sync').ViewedSyncStatus = { needsAccess: [] };
+const viewedSyncListeners = new Set<(status: import('../../lib/viewed-sync').ViewedSyncStatus) => void>();
+(window as unknown as { fixtureViewedSyncStatus: (status: import('../../lib/viewed-sync').ViewedSyncStatus) => void }).fixtureViewedSyncStatus = (status) => {
+  viewedSyncStatus = status;
+  viewedSyncListeners.forEach((listener) => listener(status));
+};
+
 const mocks = {
   getPrBadgePreview: (url:string) => {
     const item=items.find(item=>item.subject.members.some(member=>member.url===url));
@@ -1506,6 +1513,16 @@ const mocks = {
     const fixtureWindow = window as unknown as { fixtureUsageExports?: { days: number; csv: string }[]; fixtureUsageCsv?: Partial<Record<UsagePeriod, string>> };
     (fixtureWindow.fixtureUsageExports ??= []).push({ days, csv: fixtureWindow.fixtureUsageCsv?.[days] ?? '' });
     return Promise.resolve(`/tmp/gnosis-usage-${days}-days.csv`);
+  },
+  // "Sync Viewed with GitHub" (lib/viewed-sync.ts): the renderer's reports are kept, and the suite sets main's status
+  // with `window.fixtureViewedSyncStatus`. Nothing reaches GitHub.
+  reportViewed: (report: import('../../lib/viewed-sync').ViewedReport) => {
+    ((window as unknown as { fixtureViewedReports?: unknown[] }).fixtureViewedReports ??= []).push(report);
+  },
+  getViewedSyncStatus: () => Promise.resolve(viewedSyncStatus),
+  onViewedSyncStatus: (callback: (status: import('../../lib/viewed-sync').ViewedSyncStatus) => void) => {
+    viewedSyncListeners.add(callback);
+    return () => void viewedSyncListeners.delete(callback);
   },
   onUsageHistoryChanged: (callback: () => void) => {
     const fixtureWindow = window as unknown as { fixtureUsageChanged?: () => void };

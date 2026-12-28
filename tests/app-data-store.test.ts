@@ -806,3 +806,22 @@ void test('a write keeps a snapshot: changing the object before the flush never 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+void test('a row state created by a patch reads back at once, before and after a restart', async () => {
+  const dir = fixture();
+  let store = createAppDataStore();
+  try {
+    await store.open(dir);
+    const name = `starred-prs:${'2'.repeat(64)}`;
+    assert.equal(store.read(name), undefined);
+    store.patch(name, { put: { a: { at: 1 } } });
+    assert.deepEqual(store.read(name), { entries: { a: { at: 1 } } });
+    store.patch(name, { put: { b: { at: 2 } } });
+    await store.close();
+    store = createAppDataStore();
+    await store.open(dir);
+    assert.deepEqual(store.read(name), { entries: { a: { at: 1 }, b: { at: 2 } } });
+  } finally {
+    await store.close();
+  }
+});

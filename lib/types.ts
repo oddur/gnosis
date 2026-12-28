@@ -676,6 +676,11 @@ export interface Preferences {
    * `treeSymbols`. Off, resting the pointer on a symbol row opens no peek; Space still does. See lib/review-peek.ts.
    */
   peekOnHover?: boolean;
+  /**
+   * Settings › Review › "Sync Viewed with GitHub": on unless false. Gnosis's Viewed marks and GitHub's "Viewed" boxes
+   * follow each other for the signed-in viewer. See lib/viewed-sync.ts.
+   */
+  syncViewed?: boolean;
   /** Width of each chat surface's side panel, in pixels. See lib/chat-preferences.ts. */
   chatPanelWidths?: import('./chat-preferences').ChatPanelWidths;
   /** The model each chat surface sends its next question to. See lib/chat-preferences.ts. */
