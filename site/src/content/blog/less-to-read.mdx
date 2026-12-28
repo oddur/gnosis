@@ -1,22 +1,32 @@
 ---
 title: Less to read in every PR, and nothing real hidden
-description: Gnosis now folds formatting, moved code, sorted imports and lockfile bumps, lists every fold, and keeps anything risky in view. On a fixed set of real PRs, the defaults leave 23% fewer changed lines to read, with no real change hidden.
+description: Gnosis now hides the changes that only alter how code looks, such as formatting, moved code, sorted imports and dependency bumps. It lists everything it hid and never hides anything risky. On a fixed set of real PRs, there are about 23% fewer lines to read, with no real change hidden.
 date: 2026-12-28
 ---
 
-Gnosis exists to help you understand what a PR really changes. Every diff mixes two kinds of change. Some change what the program does: new logic, a changed condition, a different value. Others only change how the code looks: formatting, syntax style, code moved from one place to another, imports put in a new order, versions bumped in a lockfile. The first kind is the work you need to review. The second kind is accidental complexity, and it buries the first. Gnosis tries to take out as much of it as it safely can, by every means it has, so that what you read is the real change.
+Gnosis exists to help you understand what a pull request really changes. Every pull request mixes two kinds of change. Some change what the program does: new logic, a changed condition, a different value. Others only change how the code looks: formatting, code moved from one place to another, a list of imports put in a new order, or version numbers bumped in a file that tracks dependencies. The first kind is the work you need to review. The second kind is accidental complexity, and it buries the first. Gnosis tries to take out as much of it as it safely can, by every means it has, so that what you read is the real change.
 
-This round of noise reduction is one step in that direction.
+This round of work is one step in that direction. I'll go through what Gnosis now does, with a screenshot of each part.
 
-A formatter re-wraps a call, a function moves to another file, imports get sorted, a lockfile bumps forty versions. Before, I still had to look at all of it to find the lines that matter.
-
-Over the last few weeks I changed how Gnosis handles that noise. It now folds more of it, it tells you what it folded and why, and it keeps a short list of things in view no matter what you turn on. The rule I held to is simple: Gnosis never hides a real change to get the number down. When it isn't sure, it shows the change.
+The rule I held to throughout is simple: Gnosis never hides a real change to make the pile smaller. When it isn't sure whether a change matters, it shows it.
 
 All of this is on `main` and ships in the next release.
 
+## A few words first
+
+If you don't review code every day, these terms come up a lot below:
+
+- A **pull request** (PR) is a proposed set of changes to a codebase that someone asks a teammate to review before it's accepted.
+- The **diff** is the list of lines that were removed and added. Reviewing a PR mostly means reading its diff.
+- A **hunk** is one block of nearby changed lines in a diff. A big diff has many hunks.
+- An **import** is a line at the top of a file that pulls in code from somewhere else.
+- A **lockfile** is a file that a package manager writes by machine. It records the exact version and download source of every library the project uses, so it often changes by hundreds of lines when someone updates one library.
+
 ## See what was hidden, and why
 
-Every fold now has a name and a place in a list. **Hidden** in the Changes toolbar opens the Hidden list. It starts with how much you actually read ("You read 53 of 86 changed lines"), then lists each hidden piece under the switch that hid it. **Show** takes you to the piece and opens it.
+When Gnosis hides a piece of a diff, it folds it into a single bar that says what it is. You can always see where it was, and one click opens it again.
+
+Every hidden piece also goes into a list. Select **Hidden** in the Changes toolbar to open it. The list starts with how much you actually have to read, for example "You read 53 of 86 changed lines". Below that, it groups each hidden piece under the setting that hid it. **Show** takes you to the piece and opens it.
 
 <BlogShot
   src="less-to-read/hidden-list"
@@ -25,30 +35,30 @@ Every fold now has a name and a place in a list. **Hidden** in the Changes toolb
   caption="The Hidden list: what you read, every hidden piece by switch, and what a safety rule kept open."
 />
 
-Each file also has its own Hidden list under its last change. You see the same list in Changes and in an explanation's diffs.
+Each file has its own short version of the list under its last change. The list is the same whether you read the diff in Changes or inside an explanation.
 
-The old single "quiet changes" toggle is now a set of named switches. Each one says what it hides and how many lines it would hide in this PR. These are on by default:
+## Choose what to hide
 
-- Spaces and indentation
-- Line breaks
-- Quote style and number spelling
-- Trailing commas
-- Semicolons and extra parentheses
-- Sorted imports (Rust, Java, C# and Go)
-- Dependency bumps in lockfiles
-- Moved code
+The kinds of noise Gnosis can hide each have their own switch, and each switch says how many lines it would hide in the PR you're reading. These are on from the start:
 
-These are off by default, and you can turn them on:
+- **Spaces and indentation**: changes that only add or remove spaces.
+- **Line breaks**: a long line split over several lines, or the reverse.
+- **Quote style and number spelling**: `'text'` becoming `"text"`, or `1000` becoming `1_000`.
+- **Trailing commas**: a comma added after the last item in a list.
+- **Semicolons and extra parentheses**: punctuation that the language doesn't need.
+- **Sorted imports**: imports put in a new order, in languages where order can't matter (more on this below).
+- **Dependency bumps in lockfiles**: version updates in a lockfile (more on this below).
+- **Moved code**: code that moved without changing (more on this below).
 
-- Comment-only changes
-- Added imports
-- Import order in JS, TS and Python
-- Renamed names
-- Lockfiles and generated files
+These are off until you turn them on, because each one hides something some reviewers want to see:
 
-You find the switches in **Diff appearance**, in the Hidden list, and in **Settings › Review › Hide noise in diffs**. A repository can set its own switches in **Settings › Repositories**, and those come before yours. Press <Kbd keys="w" /> to show or hide everything at once.
+- **Comment-only changes**
+- **Added imports**
+- **Import order in JS, TS and Python**
+- **Renamed names**
+- **Lockfiles and generated files**
 
-A hidden piece folds to a bar that says what it is, so you can see where it was and open it.
+You find the switches in **Diff appearance**, in the Hidden list, and in **Settings › Review › Hide noise in diffs**. A team can also set them for a repository in **Settings › Repositories**, and the repository's choice comes before yours. Press <Kbd keys="w" /> to show or hide everything at once.
 
 <BlogShot
   src="less-to-read/quote-fold"
@@ -57,19 +67,21 @@ A hidden piece folds to a bar that says what it is, so you can see where it was 
   caption="A hunk that only changed quote style, folded under its switch."
 />
 
-## Some changes always stay in view
+## Some changes are never hidden
 
-A few safety rules apply whatever switches you turn on. They exist because the cheapest way to sneak something into a PR is to make it look like noise.
+Hiding things is risky in one specific way: the easiest way to slip something past a reviewer is to make it look like noise. So a few safety rules apply no matter which switches you turn on.
 
-- **Hidden characters.** A line with a bidirectional control character or a zero-width character always shows, even inside an import.
-- **Sensitive files.** Nothing in a CI workflow, a Dockerfile, `CODEOWNERS`, `.gitattributes`, registry settings such as `.npmrc`, keys and certificates, or auth, crypto, permissions and secrets code is ever folded or set aside. The same goes for `package.json` when the change touches an install script.
-- **Risky lockfile changes.** A lockfile stays open when it adds a package, gets a package from a new source, changes a checksum for the same version, or adds an install script.
+- **Invisible characters.** Some characters change how text displays or how code runs without showing up on screen. Any line that contains one always shows.
+- **Sensitive files.** Gnosis never hides anything in files that control security or how the project is built and shipped: build and deploy pipelines, container files, the file that says who must approve changes, settings for where libraries are downloaded from, keys and certificates, and code for logins, encryption, permissions and secrets.
+- **Risky dependency changes.** A lockfile always stays open when it adds a new library, downloads a library from a new place, changes a library's fingerprint without changing its version, or adds a script that runs during install.
 
-The Hidden list names the files a safety rule kept open, and the reason.
+When a safety rule keeps something open, the Hidden list says which rule and why.
 
 ## See only the part of a line that changed
 
-When a line changes, Gnosis now marks only the code tokens that changed. If someone splits a call over three lines and adds one argument, only that argument lights up. A rename lights up only the name.
+When someone edits a line, the old line and the new line both appear in the diff, and you have to spot the difference yourself. Gnosis used to help by marking the words that changed. Now it understands the code well enough to mark only the actual piece of code that changed.
+
+If someone adds one argument to a function call and splits the call over three lines while they're at it, only the new argument lights up. If someone renames something, only the name lights up.
 
 <BlogShot
   src="less-to-read/syntax-tokens"
@@ -77,13 +89,15 @@ When a line changes, Gnosis now marks only the code tokens that changed. If some
   caption="Only the changed tokens are marked: here, the new .trim()."
 />
 
-This works in TypeScript, TSX, JavaScript, Rust, Go, Python, Java, C#, JSON and YAML. For other languages, or when Gnosis can't read a line, it falls back to the word marks you had before. The **Syntax tokens** switch in **Diff appearance** turns it off. It only changes how lines are marked, and it hides nothing.
+This works in TypeScript, JavaScript, Rust, Go, Python, Java, C#, JSON and YAML. For other languages, or when Gnosis can't make sense of a line, it marks changed words as before. You can turn it off with the **Syntax tokens** switch in **Diff appearance**. It only changes what's highlighted, and it never hides anything.
 
 ## Moved code reads as moved
 
-Gnosis already dimmed whole functions that moved. Now it also finds blocks of lines that moved, inside a file or to another file. A moved block gets a note at each end with a link to the other end.
+When code moves from one place to another, a plain diff shows it as deleted in one spot and added in another. You end up reading it twice and comparing the two by eye.
 
-If the block was edited on the way, the lines that stayed the same are dimmed, and only the edits keep their color.
+Gnosis already recognized whole functions that moved. Now it also recognizes any block of lines that moved, within a file or to another file. The moved lines are dimmed, and a note at each end links to the other end.
+
+If the block was also edited on the way, only the edited lines keep their color, so you see exactly what changed in the move.
 
 <BlogShot
   src="less-to-read/moved-and-edited"
@@ -92,7 +106,7 @@ If the block was edited on the way, the lines that stayed the same are dimmed, a
   caption="A block moved from another file with one line edited. Only the edit stands out."
 />
 
-When code moves into a new function, and the old place now calls that function, Gnosis says so at both ends: "Extracted to line 12 · applyBatch()" at the old place, and "Extracted from line 5 · flushAll()" at the new one. Inlining a function works the same way in reverse.
+A common cleanup is to take a few lines out of a function and put them in a new function of their own. Gnosis now spots this too. The old place says "Extracted to line 12 · applyBatch()" and the new place says "Extracted from line 5 · flushAll()". The reverse, folding a small function back into the place that used it, is marked the same way.
 
 <BlogShot
   src="less-to-read/extract"
@@ -101,11 +115,13 @@ When code moves into a new function, and the old place now calls that function, 
   caption="An extract: both ends name the other function."
 />
 
-The **Renamed names** switch can also fold the places where only a renamed function, class or variable changed. I left it off by default. It matches names by their text, and I want it to check what each name refers to before I trust it to hide anything. A place that changed anything else besides the name always stays open.
+There's also a **Renamed names** switch, which hides the places that changed only because something was renamed. I left it off by default. Right now it recognizes names by their spelling, and two different things can share a name. I want it to understand what each name refers to before I trust it to hide anything. A place that changed anything besides the name always stays open.
 
-## Sorted imports and lockfile bumps fold
+## Reordered imports and dependency updates fold
 
-**Sorted imports.** When a file has the same imports as before in a new order, that hunk folds under **Sorted imports only**. This is on by default in Rust, Java, C# and Go, where import order never changes the program. In JS, TS and Python a module can run code when it's imported, so order can matter. There it's a separate switch, **Import order in JS, TS and Python**, and it's off by default. If an import was added, removed or edited along with the reorder, nothing folds.
+**Reordered imports.** Tools often sort the imports at the top of a file, which shows up as a block of changed lines that means nothing. When a file has exactly the same imports as before in a new order, Gnosis folds that block.
+
+It only does this automatically in Rust, Java, C# and Go, where the order of imports can never change what the program does. In JavaScript, TypeScript and Python, importing something can run code, so the order can matter. For those languages it's a separate switch, **Import order in JS, TS and Python**, and it starts off. If an import was added, removed or edited along with the reorder, nothing folds.
 
 <BlogShot
   src="less-to-read/sorted-imports"
@@ -114,16 +130,16 @@ The **Renamed names** switch can also fold the places where only a renamed funct
   caption="Sorted Go imports fold. The code change below them stays."
 />
 
-**Lockfile bumps.** A changed lockfile now gets one summary line above its diff, such as `react 18.2.0 → 18.3.1 · 1 added`, and the rest of the lockfile folds under it. The Hidden list shows it as one entry. Gnosis reads npm, pnpm, Yarn, Cargo, Go, uv and Poetry lockfiles.
+**Dependency updates.** Updating one library can rewrite hundreds of lines of a lockfile. Gnosis now reads the lockfile and writes one summary line above it, such as `react 18.2.0 → 18.3.1 · 1 added`, and folds the rest. It understands the lockfiles of npm, pnpm, Yarn, Cargo, Go, uv and Poetry.
 
-Anything that matters for security shows as a chip on the summary, and its lines stay open. Select a chip to go to its line. Chips cover:
+Anything that could matter for security shows as a highlighted label on the summary, and those lines stay open. Select a label to jump to its line. Gnosis labels:
 
-- a new package, direct or not
-- a package that now comes from another registry, or a source that appears or goes away
-- a changed checksum for the same version
-- a new install script
-- an alias, where an entry now points at another package
-- a git, URL or path dependency
+- a library that wasn't there before, including ones pulled in by other libraries
+- a library that is now downloaded from a different place
+- a library whose fingerprint changed while its version stayed the same
+- a new script that runs during install
+- an entry that now points at a different library under the same name
+- a library taken straight from a code repository, a web address or a folder
 
 <BlogShot
   src="less-to-read/lockfile-summary"
@@ -132,13 +148,15 @@ Anything that matters for security shows as a chip on the summary, and its lines
   caption="A lockfile summary. The new package and the changed registry are chips, and their lines stay open."
 />
 
-If Gnosis can't read a line of the lockfile, it shows no summary and folds nothing.
+If Gnosis can't understand any line in the lockfile, it writes no summary and folds nothing.
 
-Gnosis also recognizes more generated files: source maps, generated protobuf, C# designer and Go files, translation catalogs, and minified bundles. With **Lockfiles and generated files** on, they move to a folder at the end of the file list, collapsed. It's off by default.
+Gnosis also recognizes more files that are written by tools rather than people, such as compressed web bundles and generated code. With **Lockfiles and generated files** turned on, they move to a collapsed folder at the end of the file list.
 
 ## Viewed marks match GitHub
 
-When you mark a file Viewed in Gnosis, the Viewed box on github.com gets checked too. When you check the box on GitHub, the file shows as Viewed in Gnosis. Unmarking works both ways too.
+When you review a large PR, you mark each file as Viewed once you've read it, so you know where you left off. GitHub has the same checkbox. Until now the two didn't know about each other.
+
+Now, when you mark a file Viewed in Gnosis, it's checked on GitHub too, and the other way round. Unmarking works both ways as well.
 
 <BlogShot
   src="less-to-read/viewed-sync"
@@ -146,13 +164,15 @@ When you mark a file Viewed in Gnosis, the Viewed box on github.com gets checked
   caption="Sync Viewed with GitHub, in Settings › Review."
 />
 
-It's on by default. If you'd rather keep the two apart, turn off <Setting name="Sync Viewed with GitHub" section="Review" /> in the app. Only your own Viewed marks are shared. If Gnosis shows a file at an older commit than the PR's head, the sync waits until you update. If GitHub refuses the change because your sign-in can't write to that repository, the setting shows a note with a way to sign in again.
+It's on by default. If you'd rather keep the two separate, turn off <Setting name="Sync Viewed with GitHub" section="Review" /> in the app. Only your own Viewed marks are shared. If GitHub doesn't let Gnosis make the change, because your sign-in can't write to that repository, the setting shows a note with a way to sign in again.
 
-## Changes since your review survives a rebase
+## "Changes since your review" survives a rebase
 
-Before, a rebase or a merge from the base branch broke **Changes since your review**. The base's changes got mixed in with the author's, or Gnosis gave up and showed the whole PR again.
+When you come back to a PR you already reviewed, **Changes since your review** shows only what the author changed after you looked, so you don't read the whole thing again.
 
-Now Gnosis compares the PR's own change at your review with its change now. The base's changes drop out, and you see only what the author changed since you last looked. The explanation's card says so, for example "Rebased since your review. Changes that came from the base are left out." The Changes filter says it too.
+That used to break in a common situation. While a PR is open, the main project keeps moving, and authors often bring their PR up to date with it. This is called a rebase, or merging in the main branch. Afterwards, all the new work from the main project looked like part of the PR, or Gnosis gave up and showed you the whole PR again.
+
+Now Gnosis compares the PR's own changes at the time of your review with its own changes today. Whatever came in from the main project drops out, and you see only what the author did. The summary card says so, for example "Rebased since your review. Changes that came from the base are left out."
 
 <BlogShot
   src="less-to-read/rebased-card"
@@ -160,7 +180,7 @@ Now Gnosis compares the PR's own change at your review with its change now. The 
   caption="After a rebase, the card says the base's changes are left out."
 />
 
-A reformat pushed after your review now folds too, under the same switches and safety rules as the rest of the diff. The fold bar says what it holds, for example "1 hunk with spaces only".
+The noise switches apply here too. If the author only reformatted something after your review, that part folds, and the bar says what it holds, for example "1 hunk with spaces only".
 
 <BlogShot
   src="less-to-read/rebased-fold"
@@ -168,23 +188,16 @@ A reformat pushed after your review now folds too, under the same switches and s
   caption="Only the real change shows. A hunk that only changed spacing since your review folds, and the bar says so."
 />
 
-When Gnosis can't compare a file this way (for example, the rebase had a conflict in it), it counts that whole file as changed. A missing answer never reads as "nothing changed".
+When Gnosis can't compare a file this way, for example because the author had to fix a clash between their changes and the main project's, it shows that whole file as changed. Gnosis never says "nothing changed" when it doesn't know.
 
 ## How I measured it
 
-I count lines to read with a script in the repository, [`scripts/noise-reduction-metric.ts`](https://github.com/oddur/gnosis/blob/main/scripts/noise-reduction-metric.ts). It runs the app's own rules on a fixed set of 14 real PRs: formatter runs, dependency updates, a refactor and feature work, in several languages. It makes no AI calls.
+I count the lines left to read with a script in the repository, [`scripts/noise-reduction-metric.ts`](https://github.com/oddur/gnosis/blob/main/scripts/noise-reduction-metric.ts). It runs Gnosis's own rules on a fixed set of 14 real PRs: formatting runs, dependency updates, a large cleanup and ordinary feature work, in several languages. It uses no AI.
 
-Those 14 PRs have 34,199 changed lines. With the default switches, Gnosis leaves 26,309 of them to read: about 23% fewer.
+Those 14 PRs have 34,199 changed lines. With the switches as they start, Gnosis leaves 26,309 of them to read, about 23% fewer.
 
-Formatting folds only happen when Gnosis can show the code does the same thing before and after. For the other folds, the script checks each one against the code. A moved block must match the code at its other end. A folded lockfile block must not hold a line that a chip points to, add a package or change a source. A folded import reorder must keep the same imports. If any fold hides a real change, the script fails. On this set it found none.
+The script also checks that nothing real was hidden. Formatting is only hidden when Gnosis can show the code does exactly the same thing before and after. For everything else, the script checks each hidden piece against the code: a moved block must match the code at its other end, a folded part of a lockfile must not contain anything a label points to, and reordered imports must be exactly the same imports. If any hidden piece turns out to be a real change, the script fails. On this set it found none.
 
-The average hides a wide spread. Formatter runs and lockfile-only updates shrink a lot, some to a small fraction of their size. A feature PR with no formatting churn barely changes, and that's what I want. Fourteen PRs is a small set, so read 23% as a result on these PRs, not a promise for yours.
+The 23% is an average over very different PRs. A PR that only reformats code or updates dependencies shrinks a lot, some to a small fraction of their size. A feature PR with no formatting changes barely shrinks, which is what I want. Fourteen PRs is a small set, so read 23% as a result on these PRs, not a promise for yours.
 
-## What's next
-
-- **A bigger test.** I want to measure on 48 PRs, with a check by hand of what each fold hid.
-- **Renamed names on by default,** once Gnosis checks what each name refers to, not only its text.
-- **Moves, sorted imports and lockfile summaries in Changes since your review.** Today, code moved after your review still shows as changed there. That errs toward showing more, but it's more to read than it should be.
-- **A repository config file** for the switches, so a team can agree on them in the repository.
-
-The docs cover the switches in more detail in [Code intelligence](/docs/code-intelligence/). If Gnosis folds something it shouldn't have, or shows you noise it should fold, please [open an issue](https://github.com/oddur/gnosis/issues).
+The docs cover each switch in more detail in [Code intelligence](/docs/code-intelligence/). If Gnosis hides something it shouldn't have, or shows you noise it should have hidden, please [open an issue](https://github.com/oddur/gnosis/issues).
