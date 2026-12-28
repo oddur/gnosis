@@ -691,6 +691,8 @@ export function PrChangesView({
   // and the viewed count follow the filter).
   // What the changes count from: the reader's review, or the version of the explanation they last read.
   const sincePhrase = sinceReview?.members.length && sinceReview.members.every((member) => member.baseline.kind === 'read') ? 'since you last read' : 'since your review';
+  // The PR's fork point moved since the review: the comparison left the base's changes out (lib/since-review-rebase.ts).
+  const sinceRebased = sinceReview?.members.map((member) => (member.state?.kind === 'files' ? member.state.rebased : undefined)).find(Boolean);
   const counted = changedSince ? entries.filter((e) => sinceReview?.fileChanged(e.snapshot.url, e.file.path, e.file.previousPath)) : entries;
   const viewedCount = counted.filter((entry) => progress.isFileViewed(viewKey(entry))).length;
   const collapseCounts = { viewed: collapseTargets(visible, 'viewed', collapseRead).length, tests: collapseTargets(visible, 'tests', collapseRead).length };
@@ -2388,6 +2390,12 @@ export function PrChangesView({
           {changedSince && !commit && (
             <p className="since-review-filter-note" role="status" data-since-review-filter-note="">
               {counted.length.toLocaleString()} of {entries.length.toLocaleString()} {entries.length === 1 ? 'file' : 'files'} changed {sincePhrase}
+              {sinceRebased && (
+                <span data-since-review-rebased={sinceRebased}>
+                  <span aria-hidden="true"> · </span>
+                  {sinceRebased === 'rebase' ? 'rebased, base changes left out' : 'base merged in, its changes left out'}
+                </span>
+              )}
               <span aria-hidden="true"> · </span>
               <button type="button" data-since-review-show-all="" onClick={() => setSinceChosen(false)}>
                 Show all files

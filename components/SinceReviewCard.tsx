@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { Check, ChevronRight, GitCompareArrows, RefreshCw } from 'lucide-react';
 import { Button } from './ui/button';
-import { NO_LINE_DETAILS, factsLine, sinceHeading, type SinceReviewBaseline } from '../lib/since-review';
+import { NO_LINE_DETAILS, factsLine, sinceHeading, type InterdiffRebase, type SinceReviewBaseline } from '../lib/since-review';
 import type { ChangedSection, ExplanationChanges } from '../lib/since-review-explanation';
 
 /** A changed section's generated sentence (phase 3): on its way, written, or failed (the facts stay). */
@@ -17,6 +17,8 @@ export interface SinceReviewGroup {
   label: string;
   number?: number;
   title?: string;
+  /** The PR's fork point moved since the review (lib/since-review-rebase.ts): the base's changes are left out. */
+  rebased?: InterdiffRebase;
 }
 
 /**
@@ -60,6 +62,12 @@ export function overallLine(view: Pick<SinceReviewView, 'sections' | 'totals'>):
 
 /** "since your review" or "since you last read": what the card's words count from. */
 const sincePhrase = (groups: readonly SinceReviewGroup[]) => (sinceHeading(groups) === 'Changes since you last read' ? 'since you last read' : 'since your review');
+
+/** What moved under the PR since the review, and that its changes are left out: "Rebased since your review. …". */
+export const rebasedText = (rebased: InterdiffRebase, since: string) =>
+  rebased === 'rebase'
+    ? `Rebased ${since}. Changes that came from the base are left out.`
+    : `The base was merged in ${since}. Changes that came with it are left out.`;
 
 /** Names in backticks show as code. */
 const withCode = (text: string) =>
@@ -162,6 +170,11 @@ export function SinceReviewCard({ view, onNavigate }: { view: SinceReviewView; o
               The explanation is older than these changes.
             </p>
           )}
+          {!view.stack && single?.rebased && (
+            <p className="since-review-behind" data-since-review-rebased={single.rebased}>
+              {rebasedText(single.rebased, since)}
+            </p>
+          )}
           {grouped.map(({ group, sections, uncovered, reverted }) => (
             <div key={group.url} className="since-review-group" data-since-review-group={group.url}>
               {view.stack && (
@@ -174,6 +187,11 @@ export function SinceReviewCard({ view, onNavigate }: { view: SinceReviewView; o
                     {group.detail}
                   </span>
                 </h3>
+              )}
+              {view.stack && group.rebased && (
+                <p className="since-review-behind" data-since-review-rebased={group.rebased}>
+                  {rebasedText(group.rebased, since)}
+                </p>
               )}
               {sections.length > 0 && (
                 <ol className="since-review-sections">

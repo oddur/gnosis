@@ -205,9 +205,13 @@ When you go to each changed section, or when you select **Mark changes as read**
 
 If the explanation was written before the last push, the card shows **The explanation is older than these changes**. Changes that are in no section show under **Not in any section**. If Gnosis cannot tell which lines of a file changed, for example in a file that is too large, the file shows **no line details**. Select **Update explanation** on the card to write the changed sections again.
 
+### When the author rebased or merged the base
+
+If the author rebased the PR, or merged the base branch into it, after your review, Gnosis compares the PR's own change at your review with its change now. Changes that came from the base are left out, and the card says so. A hunk whose only change since your review is one that Diff appearance hides, such as a reformat, folds with the unchanged hunks, and the bar names it, for example **1 hunk with spaces only**. If Gnosis cannot tell how a file changed, for example where the rebase had a conflict, the file counts as changed in full.
+
 ### When the branch was rewritten
 
-If the author force-pushed or rebased, the commit of your review can be gone from the branch. Then Gnosis cannot compare the lines. The explanation says so, and shows only which sections are new or rewritten since you read. Select **Open Changes** to see the PR diff.
+If the commit of your review is gone, and Gnosis cannot get it again, Gnosis cannot compare the lines. The explanation says so, and shows only which sections are new or rewritten since you read. Select **Open Changes** to see the PR diff.
 
 Local work has no reviews. It shows only the sections that changed since you read.
 

@@ -64,6 +64,7 @@ import { registerSinceTarget } from '../lib/since-viewed-nav';
 import type { SinceRemoved, SinceViewedLines } from '../lib/since-viewed';
 import { hunkChangedSince, interdiffWithin, unchangedRuns } from '../lib/since-review';
 import { InterdiffLabel, OnlyChangedToggle, UnchangedHunksBar, sameChange, type SinceReviewFile } from './SinceReviewDiff';
+import { quietInFold } from '../lib/since-review-noise';
 import type { InterdiffHunk } from '../lib/since-review';
 import { SinceRemovedNote } from './SinceRemovedNote';
 import { SymbolNoteView } from './SymbolNoteView';
@@ -2718,6 +2719,8 @@ export function ChangesDiff<A>({
       before: [number, number];
       keys: string[];
       trailing?: { hidden?: number };
+      /** Hunks of the run whose only changes since the review are hidden quiet ones (lib/since-review-noise.ts). */
+      quiet?: { hunks: number; label: string };
       /** Every line the bar stands for, with the gaps it absorbed: a jump to one of them opens the bar. */
       cover: { after: [number, number]; before: [number, number] };
     };
@@ -2772,8 +2775,12 @@ export function ChangesDiff<A>({
             trailing ? Math.max(trailing.gap.newEnd === undefined ? Infinity : trailing.gap.newEnd + trailing.gap.oldOffset, before[1]) : before[1],
           ] as [number, number],
         };
+        const quiet = quietInFold(
+          sinceReview.quiet,
+          members.map((block) => block.lines.after)
+        );
         members.forEach((block, i) =>
-          folded.set(block.key, { first: i === 0, count: run.count, after, before, keys, cover, ...(trailing ? { trailing: { hidden: trailing.hidden } } : {}) })
+          folded.set(block.key, { first: i === 0, count: run.count, after, before, keys, cover, ...(trailing ? { trailing: { hidden: trailing.hidden } } : {}), ...(quiet ? { quiet } : {}) })
         );
       }
     return { folded, changedSince, toggles, mergedTrailing, absorbed, outside: [...sinceReview.outside] };
@@ -2895,6 +2902,7 @@ export function ChangesDiff<A>({
       before={fold.before}
       trailing={fold.trailing}
       cover={fold.cover}
+      quiet={fold.quiet}
       onShow={() => setShownFolds((shown) => new Set([...shown, fold.keys[0]]))}
     />
   );

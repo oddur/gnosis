@@ -100,14 +100,14 @@ export function useSinceReview(subject: ReviewSubject, login: string | null, sig
   const pairs = useMemo(
     () => subject.members.flatMap((member) => {
       const baseline = baselines.get(member.url);
-      return baseline ? [{ url: member.url, from: baseline.sha, to: member.headSha }] : [];
+      return baseline ? [{ url: member.url, from: baseline.sha, to: member.headSha, baseSha: member.baseSha }] : [];
     }),
     [baselines, subject.members]
   );
   const pairsKey = pairs.map((pair) => `${pair.url}:${pair.from}..${pair.to}`).join(',');
   useEffect(() => {
     if (!pairs.length) return;
-    for (const pair of pairs) loadInterdiff(pair.url, pair.from, pair.to);
+    for (const pair of pairs) loadInterdiff(pair.url, pair.from, pair.to, false, pair.baseSha);
     return registerComparisons(Symbol(subject.id), pairs);
   }, [pairsKey]);
   // A failed read is tried again: on a timer while one has failed, at once when the window gets focus or the PR's

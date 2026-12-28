@@ -12,6 +12,8 @@ export type InterdiffState = Interdiff | { kind: 'loading' } | { kind: 'failed';
 const RETRY_MS = 30_000;
 const states = new Map<string, InterdiffState>();
 const views = new Map<string, InterdiffFileView | null>();
+/** The PR's base commit each comparison was asked with, so a retry asks the same. */
+const bases = new Map<string, string>();
 /** The comparison each PR's view shows now, by owner (a PR view), newest last. */
 const registered = new Map<symbol, readonly { url: string; from: string; to: string }[]>();
 const listeners = new Set<() => void>();
@@ -35,7 +37,7 @@ function registerReadsSettled() {
  * Reads a comparison once. A failed read is tried again after `RETRY_MS`, or at once with `force` (the window got
  * focus, the PR was refreshed). Without the API (an older preload) the read fails, so nothing waits for it.
  */
-export function loadInterdiff(url: string, from: string, to: string, force = false): void {
+export function loadInterdiff(url: string, from: string, to: string, force = false, baseSha?: string): void {
   registerReadsSettled();
   const id = key(url, from, to);
   const state = states.get(id);
@@ -48,14 +50,17 @@ export function loadInterdiff(url: string, from: string, to: string, force = fal
   }
   states.set(id, { kind: 'loading' });
   notify();
-  void read({ url, from, to })
+  // The PR's base commit lets main compare the PR's own patch then and now after a rebase (lib/since-review-rebase.ts).
+  if (baseSha) bases.set(id, baseSha);
+  const base = bases.get(id);
+  void read({ url, from, to, ...(base ? { baseSha: base } : {}) })
     .then((value) => states.set(id, value ?? { kind: 'failed', at: Date.now() }))
     .catch(() => states.set(id, { kind: 'failed', at: Date.now() }))
     .finally(notify);
 }
 /** Tries every failed comparison of `pairs` again: after `RETRY_MS`, or at once with `force`. */
-export function retryFailed(pairs: readonly { url: string; from: string; to: string }[], force = false): void {
-  for (const pair of pairs) if (states.get(key(pair.url, pair.from, pair.to))?.kind === 'failed') loadInterdiff(pair.url, pair.from, pair.to, force);
+export function retryFailed(pairs: readonly { url: string; from: string; to: string; baseSha?: string }[], force = false): void {
+  for (const pair of pairs) if (states.get(key(pair.url, pair.from, pair.to))?.kind === 'failed') loadInterdiff(pair.url, pair.from, pair.to, force, pair.baseSha);
 }
 export { RETRY_MS as INTERDIFF_RETRY_MS };
 export const interdiffState = (url: string, from: string, to: string): InterdiffState | undefined => states.get(key(url, from, to));

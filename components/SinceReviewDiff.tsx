@@ -1,7 +1,8 @@
-import { createContext } from 'react';
+import { createContext, Fragment } from 'react';
 import { GitCompareArrows } from 'lucide-react';
 import type { SinceViewedLines } from '../lib/since-viewed';
 import type { InterdiffHunk } from '../lib/since-review';
+import type { QuietSinceBlock } from '../lib/since-review-noise';
 
 /**
  * "Changes since your review" in a diff (lib/since-review.ts), shared by Changes and the Explanation's diffs through
@@ -14,8 +15,10 @@ export const SinceReviewDiffContext = createContext<{ fold: boolean } | undefine
 export interface SinceReviewFile {
   /** The comparison's hunks: what "Only what changed" shows. */
   hunks: readonly InterdiffHunk[];
-  /** Its lines in the head's numbers: marked as the since-viewed lines are. */
+  /** Its real changes in the head's numbers: marked as the since-viewed lines are. Hidden quiet changes are left out. */
   lines: SinceViewedLines;
+  /** The comparison's changes the noise switches hide (lib/since-review-noise.ts): their hunks fold, and say so. */
+  quiet?: readonly QuietSinceBlock[];
   fold: boolean;
   /** Changes none of the PR file's hunks touch, against all of them (lib/since-review.ts `outsideOfFile`). */
   outside: readonly InterdiffHunk[];
@@ -24,6 +27,17 @@ export interface SinceReviewFile {
 export const UNCHANGED_SINCE: SinceViewedLines = { kind: 'lines', changed: new Set(), runs: [], removed: [] };
 
 const hunks = (count: number) => `${count.toLocaleString()} unchanged ${count === 1 ? 'hunk' : 'hunks'}`;
+const hunkWord = (count: number) => (count === 1 ? 'hunk' : 'hunks');
+/**
+ * The bar's words: "3 unchanged hunks", or with hunks whose only changes since the review are hidden quiet ones,
+ * "2 unchanged hunks · 1 hunk with line breaks only" ("1 hunk with spaces only" when every hunk is quiet).
+ */
+export function foldWords(count: number, quiet?: { hunks: number; label: string }): string[] {
+  if (!quiet?.hunks) return [hunks(count)];
+  const rest = count - quiet.hunks;
+  const changes = `${quiet.hunks.toLocaleString()} ${hunkWord(quiet.hunks)} with ${quiet.label.charAt(0).toLowerCase()}${quiet.label.slice(1)}`;
+  return rest > 0 ? [hunks(rest), changes] : [changes];
+}
 const lines = (count: number) => `${count.toLocaleString()} more ${count === 1 ? 'line' : 'lines'}`;
 
 /**
@@ -37,6 +51,7 @@ export function UnchangedHunksBar({
   before,
   trailing,
   cover,
+  quiet,
   onShow,
 }: {
   count: number;
@@ -46,8 +61,11 @@ export function UnchangedHunksBar({
   trailing?: { hidden?: number };
   /** Every line the bar stands for, with the unchanged lines around its hunks that it took in. */
   cover?: { after: readonly [number, number]; before: readonly [number, number] };
+  /** Hunks of the run whose only changes since the review are hidden quiet ones, and their label. */
+  quiet?: { hunks: number; label: string };
   onShow: () => void;
 }) {
+  const words = foldWords(count, quiet);
   const end = trailing?.hidden !== undefined ? after[1] + trailing.hidden : after[1];
   const range = end > after[0] ? `L${after[0]}–${end}` : `L${after[0]}`;
   const spoken = end > after[0] ? `lines ${after[0]} to ${end}` : `line ${after[0]}`;
@@ -56,10 +74,11 @@ export function UnchangedHunksBar({
     <div
       className="diff-gap"
       role="group"
-      aria-label={`${hunks(count)} since your review${more ? `, and ${more}` : ''}, ${spoken}`}
+      aria-label={`${words.join(', ')} since your review${more ? `, and ${more}` : ''}, ${spoken}`}
       data-trailing=""
       data-since-review-fold={count}
       data-since-review-fold-trailing={trailing ? '' : undefined}
+      data-since-review-fold-quiet={quiet?.hunks || undefined}
       // A jump into its lines, or the lines around them it took in, opens it, as one into a quiet change's does
       // (lib/diff-here.ts `openQuietLine`; `Infinity` for the file's end when the patch does not say where it is).
       data-noise-bar="unchanged since your review"
@@ -67,7 +86,17 @@ export function UnchangedHunksBar({
       data-noise-before={(cover?.before ?? before).join('-')}
     >
       <span className="diff-gap-trailing">
-        <span className="diff-noise-label">{hunks(count)}</span>
+        <span className="diff-noise-label">{words[0]}</span>
+        {words.slice(1).map((word) => (
+          <Fragment key={word}>
+            <span className="diff-gap-dot" aria-hidden="true">
+              ·
+            </span>
+            <span className="diff-gap-count" data-since-review-fold-quiet-label="">
+              {word}
+            </span>
+          </Fragment>
+        ))}
         {more && (
           <>
             <span className="diff-gap-dot" aria-hidden="true">
@@ -90,7 +119,7 @@ export function UnchangedHunksBar({
           className="diff-context-button diff-gap-text"
           data-noise-show=""
           data-since-review-show=""
-          title="Show the hunks that did not change since your review"
+          title={quiet?.hunks ? 'Show the hunks with no real change since your review' : 'Show the hunks that did not change since your review'}
           onClick={onShow}
         >
           Show

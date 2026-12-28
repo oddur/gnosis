@@ -531,6 +531,7 @@ function ExplanationWorkspace({
         label: baselineLabel(member.baseline),
         number: member.number,
         title: member.title,
+        ...(member.state?.kind === 'files' && member.state.rebased ? { rebased: member.state.rebased } : {}),
       })),
       stack: item.subject.kind === 'stack',
       returnMode: reviewReturn,

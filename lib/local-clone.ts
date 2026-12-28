@@ -500,6 +500,19 @@ export class LocalClone {
       return null;
     }
   }
+  /**
+   * A file's bytes at a commit, where only a path missing from the commit's tree reads as null, and an entry that is
+   * not a file (a submodule, a directory, a link) as `other`. Any other failure throws, so a caller never takes a failed
+   * read for a missing file.
+   */
+  async fileAt(sha: string, filePath: string): Promise<Buffer | null | 'other'> {
+    await this.ensure(sha);
+    const listed = await this.text(['ls-tree', '-z', sha, '--', filePath]);
+    if (!listed) return null;
+    const [mode, type] = listed.slice(0, listed.indexOf('\t')).split(' ');
+    if (type !== 'blob' || mode === '120000') return 'other';
+    return this.git(['cat-file', 'blob', `${sha}:${filePath}`], { maxBuffer: BLOB_MAX_BUFFER, lazyFetch: true });
+  }
   async listDirectory(sha: string, directory: string, kind: 'file' | 'dir') {
     await this.ensure(sha);
     let output: string;
