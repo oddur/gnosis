@@ -3,6 +3,7 @@ import ThemePicker from './ThemePicker.astro';
 import Icon from './Icon.astro';
 const onChangelog = Astro.url.pathname.startsWith('/changelog');
 const onDocs = Astro.url.pathname.startsWith('/docs');
+const onBlog = Astro.url.pathname.startsWith('/blog');
 ---
 
 <header class="site-header frame">
@@ -25,6 +26,9 @@ const onDocs = Astro.url.pathname.startsWith('/docs');
     </a>
     <a href="/changelog/" class="nav-secondary" aria-current={onChangelog ? 'page' : undefined}>
       Changelog
+    </a>
+    <a href="/blog/" class="nav-secondary" aria-current={onBlog ? 'page' : undefined}>
+      Blog
     </a>
     <a class="nav-github" href="https://github.com/oddur/gnosis" aria-label="GitHub">
       <Icon name="github" /> <span>GitHub</span>

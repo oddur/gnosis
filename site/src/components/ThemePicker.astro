@@ -85,7 +85,9 @@ import Icon from './Icon.astro';
       meta.media = meta.dataset.scheme === theme ? 'all' : 'not all';
     }
     // A picture's media query follows the OS even when the page theme is overridden.
-    for (const source of document.querySelectorAll<HTMLSourceElement>('.wordmark source, .product-shot source')) {
+    for (const source of document.querySelectorAll<HTMLSourceElement>(
+      '.wordmark source, .product-shot source, .blog-shot source'
+    )) {
       source.media = theme === 'dark' ? 'all' : 'not all';
     }
     for (const link of document.querySelectorAll<HTMLAnchorElement>('.product-shot > a[data-dark]')) {

@@ -1,0 +1,32 @@
+---
+import { getCollection } from 'astro:content';
+import '../../styles/blog.css';
+import Base from '../../layouts/Base.astro';
+import { formatPostDate, newestFirst } from '../../lib/blog';
+
+const posts = newestFirst(await getCollection('blog'));
+const description = 'What’s new in Gnosis, and why it works the way it does.';
+---
+
+<Base title="Gnosis blog" description={description}>
+  <main id="main" class="blog frame">
+    <header class="blog-header">
+      <h1>Blog</h1>
+      <p>{description}</p>
+      <p class="blog-feed">
+        Follow new posts with the <a href="/blog/rss.xml">RSS feed</a>.
+      </p>
+    </header>
+    <ol class="blog-list">
+      {posts.map((post) => (
+        <li>
+          <time datetime={post.data.date.toISOString().slice(0, 10)}>{formatPostDate(post.data.date)}</time>
+          <h2>
+            <a href={`/blog/${post.id}/`}>{post.data.title}</a>
+          </h2>
+          <p>{post.data.description}</p>
+        </li>
+      ))}
+    </ol>
+  </main>
+</Base>
