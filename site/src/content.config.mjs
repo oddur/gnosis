@@ -16,4 +16,15 @@ const docs = defineCollection({
   }),
 });
 
-export const collections = { docs };
+// The blog at /blog: one MDX file per post, named for its URL. `date` is the day it goes out; the index lists the
+// newest first. `description` is the summary on the index, in the feed and in link previews.
+const blog = defineCollection({
+  loader: glob({ pattern: '*.mdx', base: './src/content/blog' }),
+  schema: z.object({
+    title: z.string(),
+    description: z.string(),
+    date: z.coerce.date(),
+  }),
+});
+
+export const collections = { docs, blog };

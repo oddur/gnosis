@@ -289,11 +289,11 @@ Primary hover changes the fill over 150ms. Text links use blue and gain an under
 
 The theme picker uses a native select with a visible focus ring and a compact icon at narrow widths. A manual Light or Dark choice on an individual docs screenshot stays local to that image. Other screenshots keep following the page.
 
-The header pairs a bold wordmark with Review, Explanations, Privacy, Docs, Changelog, GitHub, and the download action. Current-page links remain underlined. At widths up to 900px, the header removes Explanations, Privacy and Changelog; Review and Docs stay. Mobile also removes secondary GitHub text, then removes the GitHub icon at the narrowest breakpoint. The GitHub link has `aria-label="GitHub"`, so it keeps its name when only the icon shows.
+The header pairs a bold wordmark with Review, Explanations, Privacy, Docs, Changelog, Blog, GitHub, and the download action. Current-page links remain underlined. At widths up to 900px, the header removes Explanations, Privacy, Changelog and Blog; Review and Docs stay. Mobile also removes secondary GitHub text, then removes the GitHub icon at the narrowest breakpoint. The GitHub link has `aria-label="GitHub"`, so it keeps its name when only the icon shows.
 
 The opening has no separate row of project links; the header (GitHub, Docs) and the footer (source and license) carry them.
 
-The footer uses the same wordmark, a factual product description, a fine top border, and small text links: Docs, Changelog, Privacy, source and license. Links wrap onto a separate row on mobile. A keyboard-visible skip link precedes the header.
+The footer uses the same wordmark, a factual product description, a fine top border, and small text links: Docs, Changelog, Blog, Privacy, source and license. Links wrap onto a separate row on mobile. A keyboard-visible skip link precedes the header.
 
 ### Connected PR layers
 
@@ -401,6 +401,12 @@ Search uses Pagefind: `npm run build` indexes the `data-pagefind-body` article a
 Inline components: `<Kbd keys="⌘ K" />` draws key caps in the UI font; `<Setting name="…" section="…" />` writes "Settings › Section › **Name**"; `<Prerelease />` is a small bordered "Pre-release" tag, also shown beside pre-release page titles in the sidebar.
 
 `<DocShot name="…" alt="…" caption="…" />` shows a capture in a drawn macOS window: 10px corners, a 36px title bar with traffic lights and the window title, and a fine border. Each capture has light and dark files. `<picture>` shows the one that matches `prefers-color-scheme`; a small Light/Dark switch in the title bar changes only that screenshot and is not saved. The frame follows the shown theme. The image links to the full capture, like the homepage screenshots. A missing file fails the build. `scripts/check-docs.mjs` (run by `npm run build` and the root `npm test`) checks screenshots, shortcuts and setting labels against the app.
+
+### Blog
+
+The blog lives at `/blog`, one MDX post per file in `src/content/blog` (frontmatter `title`, `description`, `date` as YYYY-MM-DD). It is a Read surface with the docs' prose styles (`.docs-prose`) and its own `src/styles/blog.css`. The index lists the posts newest first: the date in muted 13px tabular numerals, the title as a blue 23px link, and the summary in muted 15px, with fine rules between them, in a 70ch column; a line under the list links the RSS feed (`/blog/rss.xml`). A post (`src/layouts/Post.astro`) has a "Blog" link back, the title, the date and the summary in muted 18px, then the post in a centred 70ch column. Pagefind indexes the post body, so docs search finds posts too.
+
+`<BlogShot src="…" alt="…" caption="…" />` shows a crop of the app (a popover, a hunk, a settings row) at its own size, centred on the surface tone inside a fine-bordered 12px frame, never wider than the frame and allowed wider than the text column. It takes light and dark files (`public/blog/<src>-light.webp` and `-dark.webp`), or one file with `themes="one"` when the capture exists in one theme only. Each one has alt text and a caption with the sample-repository label. `scripts/check-docs.mjs` checks the files, the alt text and captions, the frontmatter, and the posts' `<Kbd>` and `<Setting>` tags.
 
 ## Do's and Don'ts
 

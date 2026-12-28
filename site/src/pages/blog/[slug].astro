@@ -1,0 +1,19 @@
+---
+import { getCollection, render } from 'astro:content';
+import Post from '../../layouts/Post.astro';
+import BlogShot from '../../components/blog/BlogShot.astro';
+import Setting from '../../components/docs/Setting.astro';
+import Kbd from '../../components/docs/Kbd.astro';
+
+export async function getStaticPaths() {
+  const posts = await getCollection('blog');
+  return posts.map((post) => ({ params: { slug: post.id }, props: { post } }));
+}
+
+const { post } = Astro.props;
+const { Content } = await render(post);
+---
+
+<Post title={post.data.title} description={post.data.description} date={post.data.date}>
+  <Content components={{ BlogShot, Setting, Kbd }} />
+</Post>

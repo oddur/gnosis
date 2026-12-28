@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Checks that the user docs (site/src/content/docs/*.mdx) agree with the app and with their screenshots.
+// Checks that the user docs (site/src/content/docs/*.mdx) agree with the app and with their screenshots. Blog posts
+// (site/src/content/blog/*.mdx) get b and c too, and a check of their frontmatter and screenshots (checkBlog).
 //
 //  a. Every <DocShot name="…"> has its light and dark captures (1600 and 960 pixels wide, each with a .json sidecar)
 //     and a capture recipe in the root scripts/docs-screenshots.json (the capture pipeline's file). A placeholder
@@ -30,9 +31,14 @@ const SHORTCUTS_PAGE = 'keyboard-shortcuts.mdx';
 
 // ---------------------------------------------------------------- docs
 
-/** The docs' MDX files, with code blocks and inline code blanked so examples don't count. Keeps line numbers. */
-function readDocs(siteDir) {
-  const dir = join(siteDir, 'src/content/docs');
+/**
+ * The docs' MDX files (or the blog's, named blog/<file>), with code blocks and inline code blanked so examples don't
+ * count. Keeps line numbers.
+ */
+function readDocs(siteDir, collection = 'docs') {
+  const dir = join(siteDir, 'src/content', collection);
+  if (!existsSync(dir)) return [];
+  const prefix = collection === 'docs' ? '' : `${collection}/`;
   return readdirSync(dir)
     .filter((name) => name.endsWith('.mdx'))
     .sort()
@@ -40,7 +46,7 @@ function readDocs(siteDir) {
       const raw = readFileSync(join(dir, name), 'utf8').replace(/\r\n/g, '\n');
       const blank = (match) => match.replace(/[^\n]/g, ' ');
       const text = raw.replace(/^```[\s\S]*?^```/gm, blank).replace(/`[^`\n]*`/g, blank);
-      return { name, raw, text };
+      return { name: prefix + name, raw, text };
     });
 }
 
@@ -407,8 +413,7 @@ function settingsLabels(repoDir, report) {
   }
   const settings = readSource(repoDir, 'lib/settings-search.ts', report);
   const registry = /export const settingsSections\s*=\s*\{([\s\S]*?)\n\}/.exec(settings)?.[1] ?? '';
-  for (const match of registry.matchAll(/^\s*\w+:\s*\[(['"])(.*?)\1,/gm))
-    sections.add(comparable(match[2]));
+  for (const match of registry.matchAll(/^\s*\w+:\s*\[(['"])(.*?)\1,/gm)) sections.add(comparable(match[2]));
   if (!labels.size) report.errors.push('No setting labels were found in components/*Setting*.tsx.');
   if (!sections.size)
     report.errors.push('No Settings sections were found in settingsSections in lib/settings-search.ts.');
@@ -470,6 +475,41 @@ function checkPages(docs, report) {
   report.stats.pages = docs.length;
 }
 
+// ---------------------------------------------------------------- blog
+
+/**
+ * Blog posts (src/content/blog): the frontmatter, and every <BlogShot src="…"> has alt text, a caption and its files in
+ * public/blog (<src>-light.webp and <src>-dark.webp, or <src>.webp with themes="one"). Their <Kbd> and <Setting> tags go through
+ * the same checks as the docs'.
+ */
+function checkBlog(siteDir, posts, report) {
+  for (const post of posts) {
+    const data = readFrontmatter(post);
+    for (const field of ['title', 'description', 'date'])
+      if (!data[field]) report.errors.push(`${post.name}: the frontmatter needs "${field}".`);
+    if (data.date && !/^\d{4}-\d{2}-\d{2}$/.test(data.date))
+      report.errors.push(`${post.name}: write the date as YYYY-MM-DD, not "${data.date}".`);
+  }
+  const shots = findTags(posts, 'BlogShot');
+  for (const shot of shots) {
+    const { src, alt, caption } = shot.attributes;
+    if (shot.dynamic.length)
+      report.errors.push(`${at(shot)}: write BlogShot's ${shot.dynamic.join(', ')} as plain strings, not {…}.`);
+    if (!src) {
+      report.errors.push(`${at(shot)}: BlogShot needs src="…".`);
+      continue;
+    }
+    if (!alt?.trim() || !caption?.trim())
+      report.errors.push(`${at(shot)}: BlogShot "${src}" needs alt and caption text.`);
+    const files = shot.attributes.themes === 'one' ? [`${src}.webp`] : [`${src}-light.webp`, `${src}-dark.webp`];
+    const missing = files.filter((file) => !existsSync(join(siteDir, 'public/blog', file)));
+    if (missing.length)
+      report.errors.push(`${at(shot)}: BlogShot "${src}" is missing site/public/blog/${missing.join(', ')}.`);
+  }
+  report.stats.posts = posts.length;
+  report.stats.blogShots = shots.length;
+}
+
 // ---------------------------------------------------------------- run
 
 /** @returns {Report} */
@@ -479,8 +519,10 @@ export function checkDocs({ siteDir = SITE_DIR, repoDir = REPO_DIR } = {}) {
   if (!docs.length) report.errors.push('site/src/content/docs has no .mdx pages.');
   checkPages(docs, report);
   checkScreenshots(siteDir, repoDir, docs, report);
-  checkShortcuts(siteDir, repoDir, docs, report);
-  checkSettings(repoDir, docs, report);
+  const posts = readDocs(siteDir, 'blog');
+  checkBlog(siteDir, posts, report);
+  checkShortcuts(siteDir, repoDir, [...docs, ...posts], report);
+  checkSettings(repoDir, [...docs, ...posts], report);
   return report;
 }
 
@@ -488,10 +530,11 @@ export function formatReport(report) {
   const lines = [];
   for (const warning of report.warnings) lines.push(`warning: ${warning}`);
   for (const error of report.errors) lines.push(`error: ${error}`);
-  const { pages = 0, screenshots = 0, shortcuts = 0, kbd = 0, settings = 0 } = report.stats;
+  const { pages = 0, screenshots = 0, shortcuts = 0, kbd = 0, settings = 0, posts = 0, blogShots = 0 } = report.stats;
   lines.push(
     `check-docs: ${pages} pages, ${screenshots} screenshots, ${kbd} <Kbd> against ${shortcuts} app shortcuts, ` +
-      `${settings} <Setting>. ${report.errors.length} errors, ${report.warnings.length} warnings.`
+      `${settings} <Setting>; ${posts} blog posts, ${blogShots} blog screenshots. ` +
+      `${report.errors.length} errors, ${report.warnings.length} warnings.`
   );
   return lines.join('\n');
 }

@@ -1,0 +1,38 @@
+---
+/**
+ * A blog post: a link back to the blog, the title, the date and summary, then the post in one reading column. Figures
+ * may be wider than the column, up to their own size (components/blog/BlogShot.astro). The prose styles are the docs'
+ * (styles/docs.css), so a post reads like a docs page.
+ */
+import '../styles/docs.css';
+import '../styles/blog.css';
+import Base from './Base.astro';
+import { formatPostDate } from '../lib/blog';
+
+interface Props {
+  title: string;
+  description: string;
+  date: Date;
+}
+const { title, description, date } = Astro.props;
+---
+
+<Base title={`${title} — Gnosis blog`} description={description}>
+  <main id="main" class="post frame">
+    <article data-pagefind-body>
+      <header class="post-header">
+        <a class="post-back" href="/blog/" data-pagefind-ignore>
+          Blog
+        </a>
+        <h1 data-pagefind-ignore>{title}</h1>
+        <p class="post-meta" data-pagefind-ignore>
+          <time datetime={date.toISOString().slice(0, 10)}>{formatPostDate(date)}</time>
+        </p>
+        <p class="post-summary">{description}</p>
+      </header>
+      <div class="docs-prose post-prose">
+        <slot />
+      </div>
+    </article>
+  </main>
+</Base>

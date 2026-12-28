@@ -1,0 +1,170 @@
+/* The blog at /blog. Tokens come from global.css; the post body uses the docs prose styles (docs.css). */
+
+.post,
+.blog {
+  padding-block: 40px 72px;
+}
+
+/* One reading column. Figures can be wider than it, up to their own size. */
+.post article,
+.blog-header,
+.blog-list {
+  max-width: 70ch;
+  margin-inline: auto;
+}
+.post article {
+  max-width: none;
+}
+.post-header {
+  max-width: 70ch;
+  margin: 0 auto 40px;
+}
+.post-back {
+  display: inline-block;
+  margin-bottom: 20px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--blue);
+}
+.post-back:hover {
+  text-decoration: underline;
+}
+.post-header h1,
+.blog-header h1 {
+  font-size: clamp(2rem, 3vw, 2.6rem);
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  font-weight: 600;
+}
+.post-meta {
+  margin-top: 14px;
+  font-size: 14px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.post-summary {
+  margin-top: 16px;
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.post-prose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(70ch, 100%) minmax(0, 1fr);
+}
+.post-prose > * {
+  grid-column: 2;
+}
+.post-prose > .blog-shot {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: min(100%, var(--shot-width) + 26px);
+}
+
+/* A capture of part of the app: a fine border on the surface tone, the image at its own size. */
+.blog-shot {
+  margin-block: 32px 16px;
+}
+.docs-prose > .blog-shot {
+  margin-top: 32px;
+}
+.blog-shot-frame {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.blog-shot picture {
+  display: contents;
+}
+.blog-shot img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+.blog-shot figcaption {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.blog-shot figcaption span {
+  font-size: 12px;
+}
+
+/* Index. */
+.blog-header {
+  margin-bottom: 32px;
+}
+.blog-header p {
+  margin-top: 14px;
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.blog-list {
+  list-style: none;
+  margin-block: 0;
+  padding: 0;
+}
+.blog-list li {
+  padding-block: 20px;
+  border-top: 1px solid var(--line);
+}
+.blog-list time {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.blog-list h2 {
+  margin-top: 4px;
+  font-size: 23px;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  font-weight: 550;
+}
+.blog-list h2 a {
+  color: var(--blue);
+}
+.blog-list h2 a:hover {
+  text-decoration: underline;
+}
+.blog-list p {
+  margin-top: 6px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.blog-header .blog-feed {
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.blog-feed a {
+  color: var(--blue);
+}
+.blog-feed a:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 760px) {
+  .post,
+  .blog {
+    padding-block: 28px 56px;
+  }
+  .post-summary,
+  .blog-header p {
+    font-size: 17px;
+  }
+  .blog-shot-frame {
+    padding: 8px;
+    border-radius: 10px;
+  }
+}

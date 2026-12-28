@@ -1,0 +1,49 @@
+---
+/**
+ * A real capture of part of the app in a blog post: <BlogShot src="less-noise/hidden-list" alt="…" caption="…" />.
+ *
+ * `src` names files in public/blog: <src>-light.webp and <src>-dark.webp at the same size, or with `themes="one"`, a
+ * single <src>.webp that shows in both site themes (a capture of the app in one theme only).
+ * The captures are crops (a popover, a hunk, a settings row), so the figure shows each one at its own size, centred,
+ * and never wider than the column. A missing file fails the build.
+ *
+ * Without JavaScript, <picture> shows the capture that matches the reader's color scheme. The theme picker
+ * (components/ThemePicker.astro) moves it to the site theme when the reader picks one.
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { webpSize } from '../../lib/webp-size';
+
+interface Props {
+  src: string;
+  alt: string;
+  caption: string;
+  /** "one" when there is a single capture for both site themes. */
+  themes?: 'both' | 'one';
+  /** How the capture was made, under the caption. */
+  source?: string;
+}
+const { src, alt, caption, themes = 'both', source = 'Actual app · sample repository' } = Astro.props;
+const single = themes === 'one';
+const dir = join(process.cwd(), 'public/blog');
+const files = single ? [`${src}.webp`] : [`${src}-light.webp`, `${src}-dark.webp`];
+const missing = files.filter((file) => !existsSync(join(dir, file)));
+if (missing.length)
+  throw new Error(`BlogShot "${src}" (${Astro.url.pathname}) is missing ${missing.join(', ')} in site/public/blog.`);
+const size = webpSize(readFileSync(join(dir, files[0])));
+if (!size) throw new Error(`BlogShot "${src}": site/public/blog/${files[0]} is not a WebP image.`);
+const url = (file: string) => `/blog/${file}`;
+---
+
+<figure class="blog-shot" style={`--shot-width:${size.width}px`}>
+  <div class="blog-shot-frame">
+    <picture>
+      {!single && <source media="(prefers-color-scheme: dark)" srcset={url(`${src}-dark.webp`)} />}
+      <img src={url(files[0])} alt={alt} width={size.width} height={size.height} loading="lazy" decoding="async" />
+    </picture>
+  </div>
+  <figcaption>
+    {caption}
+    <span>{source}</span>
+  </figcaption>
+</figure>
