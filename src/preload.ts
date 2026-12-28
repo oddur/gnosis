@@ -813,6 +813,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
     path: string,
     choose?: import('../lib/terminal-apps').TerminalAppKind
   ): Promise<import('../lib/terminal-apps').OpenTerminalAppResult> => ipcRenderer.invoke('open-terminal-app', repo, path, choose),
+  /** "Sync Viewed with GitHub": what Gnosis shows for a PR at its head. Sent without a reply. */
+  reportViewed: (report: import('../lib/viewed-sync').ViewedReport): void => ipcRenderer.send('viewed-sync-report', report),
+  /** Marks GitHub changed, for Gnosis to set when the file still shows the same change. */
+  onViewedPull: (callback: (pull: import('../lib/viewed-sync').ViewedPull) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, pull: import('../lib/viewed-sync').ViewedPull) => callback(pull);
+    ipcRenderer.on('viewed-sync-pull', listener);
+    return () => {
+      ipcRenderer.removeListener('viewed-sync-pull', listener);
+    };
+  },
+  getViewedSyncStatus: (): Promise<import('../lib/viewed-sync').ViewedSyncStatus> => ipcRenderer.invoke('viewed-sync-status'),
+  onViewedSyncStatus: (callback: (status: import('../lib/viewed-sync').ViewedSyncStatus) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: import('../lib/viewed-sync').ViewedSyncStatus) => callback(status);
+    ipcRenderer.on('viewed-sync-status', listener);
+    return () => {
+      ipcRenderer.removeListener('viewed-sync-status', listener);
+    };
+  },
   getLocalViewedHistory: (url: string): Promise<import('../lib/local-viewed').LocalViewedListed[]> =>
     ipcRenderer.invoke('local-viewed-history', url),
   saveLocalViewed: (entry: import('../lib/local-viewed').LocalViewedSave): Promise<boolean> =>

@@ -80,7 +80,15 @@ When you finish a file, select its **Viewed** checkbox. You can also select the 
 - To mark a folder, right-click it in the file tree and select **Mark folder as viewed**. This marks only the files that match your filters.
 - To start again, select **Reset viewed** under the file tree. This clears every file and symbol, also the files that your filters hide. To get the marks back, select **Undo** in the message.
 
-Viewed marks stay on your computer. They do not change the Viewed boxes on GitHub.
+Gnosis syncs your Viewed marks with the **Viewed** boxes on GitHub:
+
+- When you mark a file in Gnosis, Gnosis marks it on GitHub too, and the other way round. Clearing a mark works the same way.
+- A file is marked on GitHub only when you viewed all of it. In an explanation, that is when you viewed every section that shows the file.
+- When the author pushes and GitHub clears the box of a file that did not change, such as after a rebase, Gnosis marks it again.
+- Gnosis syncs a PR only when it shows the PR's latest commit. Gnosis changes only your own Viewed boxes.
+- If GitHub does not let Gnosis change the boxes, your marks stay in Gnosis and Settings asks you to sign in again.
+
+To keep your marks on your computer only, turn off <Setting name="Sync Viewed with GitHub" section="Review" />.
 
 ### Find the changed functions and classes
 
