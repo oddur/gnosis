@@ -37,28 +37,23 @@ Every hidden piece also goes into a list. Select **Hidden** in the Changes toolb
 
 Each file has its own short version of the list under its last change. The list is the same whether you read the diff in Changes or inside an explanation.
 
-## Choose what to hide
+## Choose how much to hide
 
-The kinds of noise Gnosis can hide each have their own switch, and each switch says how many lines it would hide in the PR you're reading. These are on from the start:
+You don't have to decide about each kind of noise one by one. A slider with five levels sets everything at once, from **None** to **Max**. Each level hides everything the level before it hides, and adds the kinds that are a little more likely to hide something you want to read.
 
-- **Spaces and indentation**: changes that only add or remove spaces.
-- **Line breaks**: a long line split over several lines, or the reverse.
-- **Quote style and number spelling**: `'text'` becoming `"text"`, or `1000` becoming `1_000`.
-- **Trailing commas**: a comma added after the last item in a list.
-- **Semicolons and extra parentheses**: punctuation that the language doesn't need.
-- **Sorted imports**: imports put in a new order, in languages where order can't matter (more on this below).
-- **Dependency bumps in lockfiles**: version updates in a lockfile (more on this below).
-- **Moved code**: code that moved without changing (more on this below).
+| Level | What it adds |
+| --- | --- |
+| **None** | Nothing is hidden. You see every change. |
+| **Light** | Changes that only add or remove spaces, and long lines split over several lines or joined back. These can never change what the code does. Moved code is dimmed. |
+| **Standard** (where everyone starts) | Quote style (`'text'` becoming `"text"`), number spelling (`1000` becoming `1_000`), a comma added after the last item in a list, punctuation the language doesn't need, imports put in a new order where order can't matter, and version updates in lockfiles. |
+| **More** | Changes to comments only, new names added to an existing import, and files written by tools, which move to a folder at the end of the file list. |
+| **Max** | Imports reordered in JavaScript, TypeScript and Python, and places that changed only because something was renamed. These two can hide a real change, so they come last. |
 
-These are off until you turn them on, because each one hides something some reviewers want to see:
+The slider sits at the top of **Settings › Review › Hide noise in diffs**, and a small version sits in **Diff appearance** and in the Hidden list. Next to it, Gnosis says how many lines the level hides in the PR you're reading, so you can slide and watch the number change.
 
-- **Comment-only changes**
-- **Added imports**
-- **Import order in JS, TS and Python**
-- **Renamed names**
-- **Lockfiles and generated files**
+If you want finer control, open **Each switch** under the slider and turn single kinds on or off. When your choice doesn't match any level, the slider shows **Custom**. If you used Gnosis before the slider existed, nothing you set has changed: the slider shows the level that matches your switches, or Custom.
 
-You find the switches in **Diff appearance**, in the Hidden list, and in **Settings › Review › Hide noise in diffs**. A team can also set them for a repository in **Settings › Repositories**, and the repository's choice comes before yours. Press <Kbd keys="w" /> to show or hide everything at once.
+A team can pick a level for a repository in **Settings › Repositories**, and the repository's choice comes before yours. Press <Kbd keys="w" /> to show or hide everything at once.
 
 <BlogShot
   src="less-to-read/quote-fold"
