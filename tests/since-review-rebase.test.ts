@@ -364,7 +364,7 @@ void describe('since your review across a rebase', () => {
       const request = { url: URL, from: baseline, to: merged, baseSha: main };
       const value = await service.read(refusing as never, request);
       assert.equal(value.kind, 'files', 'the merge keeps the straight comparison');
-      assert.equal(value.kind === 'files' && value.files.length, 3);
+      assert.equal(value.files.length, 3);
       const first = compares;
       await service.read(refusing as never, request);
       assert.ok(compares > first, 'not kept for good: the next read compares again');
