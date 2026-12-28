@@ -281,6 +281,10 @@ void test('every GitHub write in the app is in the inventory', () => {
     }
   }
   assert.deepEqual([...found].sort(), [
+    // Sync Viewed with GitHub: the viewer's own markFileAsViewed/unmarkFileAsViewed (src/viewed-sync-service.ts). It
+    // changes nothing a PR read shows (metadata, signals, discussion), so it needs no follow-up read; the sync reads
+    // Viewed states itself and ignores its own echo.
+    'lib/viewed-sync.ts: mutation',
     "src/conflict-resolution-service.ts: 'push',",
     "src/conflict-restack.ts: 'push',",
     "src/pr-actions-service.ts: 'POST /repos",
