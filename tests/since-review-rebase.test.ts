@@ -12,7 +12,7 @@ import { interdiffGapHunks, quietInFold, quietSince } from '../lib/since-review-
 import { NO_SWITCHES, type QuietClass } from '../lib/noise-switches';
 import { foldWords } from '../components/SinceReviewDiff';
 import { MAX_EDIT_LENGTH, MAX_TEXT_FILES, mergeLines, mergeTexts, planRange, rangeInterdiff, reversePatch, splitLines, unifiedPatch, UnreadableText, type PatchEntry } from '../lib/since-review-rebase';
-import { createSinceReviewService, rangeCovers } from '../src/since-review-service';
+import { createSinceReviewService, rangeCovers, rebaseLabel } from '../src/since-review-service';
 import { interdiffState, loadInterdiff } from '../lib/since-review-store';
 
 /**
@@ -320,6 +320,64 @@ void describe('since your review across a rebase', () => {
     }
   });
 
+  void test('an amend force-pushed onto the same fork point compares lines, with no rebase note', async () => {
+    const repo = repository();
+    try {
+      const app = numbered('app');
+      const main = repo.commit('c0', { 'src/app.ts': app });
+      repo.git('checkout', '-q', '-b', 'feature');
+      const baseline = repo.commit('PR', { 'src/app.ts': withLine(app, 10, 'export const app10 = 100;') });
+      // The author amends the commit and force-pushes: the baseline leaves the history, the fork point stays.
+      repo.files({ 'src/app.ts': withLine(withLine(app, 10, 'export const app10 = 100;'), 20, 'export const app20 = 200;') });
+      repo.git('add', '-A');
+      repo.git('commit', '-q', '--amend', '--no-edit');
+      const head = repo.git('rev-parse', 'HEAD');
+      const value = await both(repo, baseline, head, main);
+      assert.equal(value.kind, 'files');
+      assert.equal(value.rebased, undefined, 'nothing came from the base: no note says so');
+      assert.deepEqual(changedRows(value.files[0]), [`-${app[19]}`, '+export const app20 = 200;']);
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  void test('a failed read of the PR’s patches on GitHub keeps the straight comparison, for now only', async () => {
+    const { repo, baseline, main } = rebaseSetup();
+    try {
+      repo.git('checkout', '-q', 'feature');
+      repo.git('merge', '-q', '--no-edit', 'main');
+      const merged = repo.git('rev-parse', 'HEAD');
+      const client = githubFrom(repo);
+      let compares = 0;
+      const refusing = {
+        repos: {
+          ...client.repos,
+          compareCommits: (args: { base: string; head: string }) => {
+            compares++;
+            // The extra reads are refused (too large, or a secondary rate limit); the straight one answers.
+            if (args.base === main) return Promise.reject(Object.assign(new Error('Forbidden'), { status: 403 }));
+            return client.repos.compareCommits(args);
+          },
+        },
+      };
+      const service = createSinceReviewService(noClone);
+      const request = { url: URL, from: baseline, to: merged, baseSha: main };
+      const value = await service.read(refusing as never, request);
+      assert.equal(value.kind, 'files', 'the merge keeps the straight comparison');
+      assert.equal(value.kind === 'files' && value.files.length, 3);
+      const first = compares;
+      await service.read(refusing as never, request);
+      assert.ok(compares > first, 'not kept for good: the next read compares again');
+      // After a rebase, the same failure falls back to the badges, as the clone's would.
+      repo.git('checkout', '-q', '-b', 'rebased', 'feature~1');
+      repo.git('rebase', '-q', 'main');
+      const rebased = repo.git('rev-parse', 'HEAD');
+      assert.equal((await service.read(refusing as never, { ...request, to: rebased })).kind, 'rewritten');
+    } finally {
+      repo.cleanup();
+    }
+  });
+
   void test('a reformat pushed after the review folds as formatting', async () => {
     const repo = repository();
     try {
@@ -413,6 +471,25 @@ void describe('since-review replay helpers', () => {
     const input = { before: [entry('pr.ts')], after: [entry('pr.ts')], upstream: [entry('base.ts')] };
     assert.equal(rangeCovers(['pr.ts', 'base.ts'], input), true);
     assert.equal(rangeCovers(['pr.ts', 'elsewhere.ts'], input), false);
+  });
+  void test('a rebase note shows only when the fork point moved', () => {
+    assert.deepEqual(rebaseLabel(false, 'a', 'a'), {}, 'an amend or squash onto the same base');
+    assert.deepEqual(rebaseLabel(false, 'a', 'b'), { rebased: 'rebase' });
+    assert.deepEqual(rebaseLabel(true, 'a', 'b'), { rebased: 'merge' });
+  });
+  void test('texts are read a few at a time', async () => {
+    const many = Array.from({ length: 20 }, (_, i) => ({ filename: `f${i}.ts`, status: 'modified', additions: 1, deletions: 1, sha: `${i}` }));
+    let open = 0,
+      most = 0;
+    const textAt = async () => {
+      open++;
+      most = Math.max(most, open);
+      await Promise.resolve();
+      open--;
+      return 'a\n';
+    };
+    await rangeInterdiff({ before: many, after: many.map((one) => ({ ...one, sha: `${one.sha}x` })), upstream: many }, { oldBase: 'o', newBase: 'n', baseline: 'b', head: 'h' }, textAt);
+    assert.ok(most <= 6, `at most six reads at once, saw ${most}`);
   });
   void test('too many texts to read falls back whole', async () => {
     const many = Array.from({ length: 61 }, (_, i) => ({ filename: `f${i}.ts`, status: 'modified', additions: 1, deletions: 1, sha: `${i}` }));

@@ -338,7 +338,7 @@ function compared(path: string, before: string | null, after: string | null): In
   return { path, status, ...counts(patch), patch };
 }
 
-/** Files read at once: each may read four texts, and GitHub's reads share one budget. */
+/** Files read at once, each one text at a time: GitHub's reads share one budget, and many at once trip its limits. */
 const READS_AT_ONCE = 6;
 /** `work` over `items`, a few at a time, in order. */
 async function inTurn<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
@@ -369,16 +369,16 @@ export async function rangeInterdiff(input: RangeInput, commits: RangeCommits, t
       if (step.kind === 'unknown') return unknown(step.path);
       try {
         if (step.kind === 'compare') {
-          const [then, now] = await Promise.all([read(commits.baseline, step.path), read(commits.head, step.path)]);
+          const then = await read(commits.baseline, step.path);
+          const now = await read(commits.head, step.path);
           if ([then, now].some((side) => side !== null && side.length > MAX_REPLAY_CHARACTERS)) return unknown(step.path);
           return compared(step.path, then, now);
         }
-        const [base, moved, then, now] = await Promise.all([
-          read(commits.oldBase, step.path),
-          read(commits.newBase, step.path),
-          read(commits.baseline, step.path),
-          step.inAfter ? read(commits.head, step.path) : undefined,
-        ]);
+        // One read at a time per file: with `READS_AT_ONCE` files at once, GitHub sees at most that many reads.
+        const base = await read(commits.oldBase, step.path);
+        const moved = await read(commits.newBase, step.path);
+        const then = await read(commits.baseline, step.path);
+        const now = step.inAfter ? await read(commits.head, step.path) : undefined;
         const head = now === undefined ? moved : now;
         if ([base, moved, then, head].some((side) => side !== null && side.length > MAX_REPLAY_CHARACTERS)) return unknown(step.path);
         // A file that is there on one side of the merge and not on another (added twice, or deleted on one side and

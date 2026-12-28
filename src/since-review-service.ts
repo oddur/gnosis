@@ -11,6 +11,7 @@ import type { Provider } from '../lib/models';
 import type { Preferences, ReviewGuide } from '../lib/types';
 import { parsePrUrl, wholeDiffFiles } from '../lib/github';
 import { githubCacheFor } from '../lib/github-client';
+import { githubReadSignal } from '../lib/github-scheduler';
 import { localClones } from '../lib/local-clone';
 import { baselineIsAncestor, isCommitSha, type Interdiff, type InterdiffFile, type InterdiffHunk } from '../lib/since-review';
 import { rangeInterdiff, UnreadableText, type PatchEntry, type TextAt } from '../lib/since-review-rebase';
@@ -133,12 +134,22 @@ async function readLocal(clone: LocalClone, request: InterdiffRequest): Promise<
       const files = await rangeInterdiff({ before, after, upstream }, { oldBase, newBase, baseline: from, head: to }, cloneText(clone));
       // "Nothing changed" only when the replay looked at every file of the straight comparison.
       const trusted = files !== 'rewritten' && (files.length > 0 || rangeCovers((await straight()).map((file) => file.filename), { before, after, upstream }));
-      if (trusted) return { files, rebased: ancestor ? 'merge' : 'rebase' };
+      if (trusted) return { files, ...rebaseLabel(ancestor, oldBase, newBase) };
       // The replay gave up: a merge keeps the straight comparison, as before; a rebase falls back to the badges.
     }
   }
   if (!ancestor) return 'rewritten';
   return { files: (await straight()).map(fileValue) };
+}
+
+/**
+ * What the card says moved under the PR: only when the fork point itself moved. With the baseline still in the head's
+ * history, the head's fork point can only have moved forward by a merge from the base; without it, by a rebase. An
+ * amend or squash force-pushed onto the same fork point has no note: the base's changes were never in the comparison.
+ */
+export function rebaseLabel(ancestor: boolean, oldBase: string, newBase: string): { rebased?: 'rebase' | 'merge' } {
+  if (oldBase === newBase) return {};
+  return { rebased: ancestor ? 'merge' : 'rebase' };
 }
 
 /**
@@ -183,43 +194,72 @@ const githubText =
   };
 
 /** The comparison from GitHub's compare, as `readLocal` reads it from a clone. */
-async function readGitHub(client: Octokit, owner: string, repo: string, request: InterdiffRequest): Promise<Interdiff> {
+/** A read the reader stopped, or the app did: not an answer, so nothing falls back on it. */
+const aborted = (error: unknown) => !!githubReadSignal()?.aborted || (error instanceof Error && /abort/i.test(error.name + error.message));
+
+/**
+ * The comparison from GitHub's compare, as `readLocal` reads it from a clone. `keep` is false for an answer that fell
+ * back because a read of the PR's patches failed (a rate limit, a refusal, the network): it stands for now, and is not
+ * kept for good.
+ */
+async function readGitHub(client: Octokit, owner: string, repo: string, request: InterdiffRequest): Promise<{ value: Interdiff; keep: boolean }> {
   const base = { url: request.url, from: request.from, to: request.to };
   const compare = async (from: string, to: string) => (await client.repos.compareCommits({ owner, repo, base: from, head: to, per_page: 1 })).data;
   const data = await compare(request.from, request.to);
   const ancestor = baselineIsAncestor({ status: data.status, mergeBase: data.merge_base_commit.sha }, request.from);
+  let keep = true;
   if (request.baseSha) {
-    // Three dots: each comparison runs from the fork point of the base and its head, so its files are the PR's patch.
-    const [then, now] = await Promise.all([compare(request.baseSha, request.from), compare(request.baseSha, request.to)]);
-    const oldBase = then.merge_base_commit.sha.toLowerCase(),
-      newBase = now.merge_base_commit.sha.toLowerCase();
-    if (rangeWanted({ ancestor, oldBase, newBase, from: request.from, to: request.to })) {
-      const upstream = await compare(oldBase, newBase);
-      // The base itself rewritten (its old fork point no longer in it), or a list that may be cut: can't be told.
-      const cut = [then, now, upstream].some((one) => (one.files?.length ?? 0) >= COMPARE_FILE_LIMIT);
-      if (!cut && baselineIsAncestor({ status: upstream.status, mergeBase: upstream.merge_base_commit.sha }, oldBase)) {
-        const entries = (one: typeof then) => (one.files ?? []) as PatchEntry[];
-        const input = { before: entries(then), after: entries(now), upstream: entries(upstream) };
-        const files = await rangeInterdiff(input, { oldBase, newBase, baseline: request.from, head: request.to }, githubText(client, owner, repo));
-        // "Nothing changed" only when the replay looked at every file of the straight comparison. GitHub lists the
-        // straight files only when the baseline is in the head's history; after a rebase, an empty answer stands on
-        // the patches alone.
-        const straightCut = (data.files?.length ?? 0) >= COMPARE_FILE_LIMIT;
-        const trusted =
-          files !== 'rewritten' && (files.length > 0 || !ancestor || (!straightCut && rangeCovers((data.files ?? []).map((file) => file.filename), input)));
-        if (trusted) return { kind: 'files', ...base, files, rebased: ancestor ? 'merge' : 'rebase' };
-      }
-      // The replay gave up: a merge keeps the straight comparison, as before; a rebase falls back to the badges.
+    try {
+      const range = await rangeFromGitHub(client, owner, repo, request, ancestor, data, compare);
+      if (range) return range;
+    } catch (error) {
+      if (aborted(error)) throw error;
+      // The replay's reads failed: the straight comparison stands, as the clone's does, until the next read.
+      console.warn('[since-review] Comparing the PR’s own change failed:', error instanceof Error ? error.message : error);
+      keep = false;
     }
   }
-  if (!ancestor) return { kind: 'rewritten', ...base };
+  if (!ancestor) return { value: { kind: 'rewritten', ...base }, keep };
   let files = (data.files ?? []) as ApiFile[];
   // A comparison lists at most 300 files; the whole diff of the same commits has every one.
   if (files.length >= COMPARE_FILE_LIMIT) {
     const whole = await wholeDiffFiles(client, owner, repo, request.from, request.to, files);
     if (whole) files = whole.files.map((file) => ({ ...file, status: file.status === 'deleted' ? 'removed' : file.status }));
   }
-  return { kind: 'files', ...base, files: files.map(fileValue) };
+  return { value: { kind: 'files', ...base, files: files.map(fileValue) }, keep };
+}
+
+type Compare = Awaited<ReturnType<Octokit['repos']['compareCommits']>>['data'];
+/** The PR's own patch then and now, from GitHub; undefined when it gives up (the straight comparison then stands). */
+async function rangeFromGitHub(
+  client: Octokit,
+  owner: string,
+  repo: string,
+  request: InterdiffRequest & { baseSha?: string },
+  ancestor: boolean,
+  data: Compare,
+  compare: (from: string, to: string) => Promise<Compare>
+): Promise<{ value: Interdiff; keep: boolean } | undefined> {
+  const base = { url: request.url, from: request.from, to: request.to };
+  if (!request.baseSha) return undefined;
+  // Three dots: each comparison runs from the fork point of the base and its head, so its files are the PR's patch.
+  const [then, now] = await Promise.all([compare(request.baseSha, request.from), compare(request.baseSha, request.to)]);
+  const oldBase = then.merge_base_commit.sha.toLowerCase(),
+    newBase = now.merge_base_commit.sha.toLowerCase();
+  if (!rangeWanted({ ancestor, oldBase, newBase, from: request.from, to: request.to })) return undefined;
+  const upstream = await compare(oldBase, newBase);
+  // The base itself rewritten (its old fork point no longer in it), or a list that may be cut: can't be told.
+  const cut = [then, now, upstream].some((one) => (one.files?.length ?? 0) >= COMPARE_FILE_LIMIT);
+  if (cut || !baselineIsAncestor({ status: upstream.status, mergeBase: upstream.merge_base_commit.sha }, oldBase)) return undefined;
+  const entries = (one: Compare) => (one.files ?? []) as PatchEntry[];
+  const input = { before: entries(then), after: entries(now), upstream: entries(upstream) };
+  const files = await rangeInterdiff(input, { oldBase, newBase, baseline: request.from, head: request.to }, githubText(client, owner, repo));
+  // "Nothing changed" only when the replay looked at every file of the straight comparison. GitHub lists the straight
+  // files only when the baseline is in the head's history; after a rebase, an empty answer stands on the patches alone.
+  const straightCut = (data.files?.length ?? 0) >= COMPARE_FILE_LIMIT;
+  const trusted = files !== 'rewritten' && (files.length > 0 || !ancestor || (!straightCut && rangeCovers((data.files ?? []).map((file) => file.filename), input)));
+  // The replay gave up: a merge keeps the straight comparison, as before; a rebase falls back to the badges.
+  return trusted ? { value: { kind: 'files', ...base, files, ...rebaseLabel(ancestor, oldBase, newBase) }, keep: true } : undefined;
 }
 
 export function createSinceReviewService(clones = localClones) {
@@ -236,11 +276,12 @@ export function createSinceReviewService(clones = localClones) {
       const base = { url: request.url, from: request.from, to: request.to };
       const local = await clones.read(`${owner}/${repo}`, (clone) => readLocal(clone, request));
       let value: Interdiff;
+      let keep = true;
       if (local === 'rewritten') value = { kind: 'rewritten', ...base };
       else if (local) value = { kind: 'files', ...base, files: local.files, ...(local.rebased ? { rebased: local.rebased } : {}) };
       else {
         try {
-          value = await readGitHub(client, owner, repo, request);
+          ({ value, keep } = await readGitHub(client, owner, repo, request));
         } catch (error) {
           // A 404 or 422 is a rewrite only when the baseline commit itself is gone and the head is there: otherwise
           // (a head not pushed yet, a repository out of reach) the read fails, is not cached, and is tried again.
@@ -248,6 +289,8 @@ export function createSinceReviewService(clones = localClones) {
           value = { kind: 'rewritten', ...base };
         }
       }
+      // A fallback from a failed read answers this request only: the next one (another visit) compares again.
+      if (!keep) return value;
       memory.set(key, value);
       while (memory.size > 100) memory.delete(memory.keys().next().value as string);
       githubCacheFor(client)?.set(key, value);
