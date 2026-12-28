@@ -100,6 +100,8 @@ interface Followed {
   readAgain?: boolean;
   /** What a write set, by path, and until when a disagreeing read is ignored. */
   echoes: Map<string, { viewed: boolean; until: number }>;
+  /** Paths with a write GitHub has not answered yet: decided again once it has, never agreed before. */
+  inFlight: Set<string>;
 }
 
 export function createViewedSyncService({
@@ -257,6 +259,7 @@ export function createViewedSyncService({
     const pulled: ViewedPull['files'] = [];
     const agreements = new Map<string, AgreedViewed>();
     for (const file of state.report.files) {
+      if (state.inFlight.has(file.path)) continue;
       const key = state.hashes.get(file.path) ?? '';
       const result = step({ local: file.viewed, github: echoFiltered(state, file.path), agreed: agreedFor(state.url, file.path), key });
       if (result.agreed) {
@@ -396,7 +399,10 @@ export function createViewedSyncService({
         const hashes = state.hashes;
         if (!remote) continue;
         for (const batch of writeBatches(writes)) {
-          const result = await client.write(remote.id, batch);
+          for (const write of batch) state.inFlight.add(write.path);
+          const result = await client.write(remote.id, batch).finally(() => {
+            for (const write of batch) state.inFlight.delete(write.path);
+          });
           if (active() !== login || followed.get(url) !== state) return;
           const accepted = new Map<string, AgreedViewed>();
           for (const path of result.accepted) {
@@ -413,6 +419,8 @@ export function createViewedSyncService({
             break;
           }
           if (result.refused.length) throw result.refused[0].error;
+          // A mark the reader changed while GitHub answered is decided again against what was just written.
+          if (decide(login, state, false).length) markDirty(url);
         }
       }
       recovered();
@@ -447,7 +455,7 @@ export function createViewedSyncService({
     if (!target) return;
     loadAgreed(login);
     const known = followed.get(report.url);
-    const state: Followed = known ?? { url: report.url, target, report, hashes: new Map(), echoes: new Map() };
+    const state: Followed = known ?? { url: report.url, target, report, hashes: new Map(), echoes: new Map(), inFlight: new Set() };
     state.report = report;
     state.hashes = new Map(report.files.map((file) => [file.path, keyHash(file.key)]));
     followed.delete(report.url);

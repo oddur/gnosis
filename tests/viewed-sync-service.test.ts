@@ -426,3 +426,28 @@ void test('a read asked for during a back-off still runs when the back-off timer
   await advance(1_500);
   assert.equal(github.reads, 2);
 });
+
+void test('a mark changed while its write is in flight is written again once GitHub answers', async () => {
+  const { github, service } = setup();
+  github.states.set('x.ts', 'UNVIEWED');
+  service.report(report({ 'x.ts': false }, true));
+  await drain();
+  // GitHub answers the first write only when the test says so.
+  const write = github.client.write.bind(github.client);
+  let answer: (() => void) | undefined;
+  github.client.write = (id, batch) =>
+    answer ? write(id, batch) : new Promise((resolve) => (answer = () => void write(id, batch).then(resolve)));
+  service.report(report({ 'x.ts': true }));
+  await advance(1_000);
+  assert.ok(answer, 'the mark is in flight');
+  // Unticked before GitHub answered.
+  service.report(report({ 'x.ts': false }));
+  await drain();
+  answer();
+  await advance(1_000);
+  assert.deepEqual(written(github), [
+    { path: 'x.ts', viewed: true },
+    { path: 'x.ts', viewed: false },
+  ]);
+  assert.equal(github.states.get('x.ts'), 'UNVIEWED');
+});
