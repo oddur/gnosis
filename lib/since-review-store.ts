@@ -12,17 +12,17 @@ export type InterdiffState = Interdiff | { kind: 'loading' } | { kind: 'failed';
 const RETRY_MS = 30_000;
 const states = new Map<string, InterdiffState>();
 const views = new Map<string, InterdiffFileView | null>();
-/** The PR's base commit each comparison was asked with, so a retry asks the same. */
-const bases = new Map<string, string>();
 /** The comparison each PR's view shows now, by owner (a PR view), newest last. */
-const registered = new Map<symbol, readonly { url: string; from: string; to: string }[]>();
+const registered = new Map<symbol, readonly Pair[]>();
 const listeners = new Set<() => void>();
 let version = 0;
 const notify = () => {
   version++;
   for (const listener of listeners) listener();
 };
-const key = (url: string, from: string, to: string) => `${url}\u0000${from}\u0000${to}`;
+// The PR's base commit is part of the key: after a retarget, the same baseline and head compare against another base.
+const key = (url: string, from: string, to: string, baseSha = '') => `${url}\u0000${from}\u0000${to}\u0000${baseSha}`;
+type Pair = { url: string; from: string; to: string; baseSha?: string };
 let settled = false;
 function registerReadsSettled() {
   if (settled || typeof window === 'undefined' || !window.__gnosisSettled) return;
@@ -39,7 +39,7 @@ function registerReadsSettled() {
  */
 export function loadInterdiff(url: string, from: string, to: string, force = false, baseSha?: string): void {
   registerReadsSettled();
-  const id = key(url, from, to);
+  const id = key(url, from, to, baseSha);
   const state = states.get(id);
   if (state && (state.kind !== 'failed' || (!force && Date.now() - state.at < RETRY_MS))) return;
   const read = typeof window === 'undefined' ? undefined : window.electronAPI.sinceReviewInterdiff;
@@ -51,22 +51,20 @@ export function loadInterdiff(url: string, from: string, to: string, force = fal
   states.set(id, { kind: 'loading' });
   notify();
   // The PR's base commit lets main compare the PR's own patch then and now after a rebase (lib/since-review-rebase.ts).
-  if (baseSha) bases.set(id, baseSha);
-  const base = bases.get(id);
-  void read({ url, from, to, ...(base ? { baseSha: base } : {}) })
+  void read({ url, from, to, ...(baseSha ? { baseSha } : {}) })
     .then((value) => states.set(id, value ?? { kind: 'failed', at: Date.now() }))
     .catch(() => states.set(id, { kind: 'failed', at: Date.now() }))
     .finally(notify);
 }
 /** Tries every failed comparison of `pairs` again: after `RETRY_MS`, or at once with `force`. */
-export function retryFailed(pairs: readonly { url: string; from: string; to: string; baseSha?: string }[], force = false): void {
-  for (const pair of pairs) if (states.get(key(pair.url, pair.from, pair.to))?.kind === 'failed') loadInterdiff(pair.url, pair.from, pair.to, force, pair.baseSha);
+export function retryFailed(pairs: readonly Pair[], force = false): void {
+  for (const pair of pairs) if (states.get(key(pair.url, pair.from, pair.to, pair.baseSha))?.kind === 'failed') loadInterdiff(pair.url, pair.from, pair.to, force, pair.baseSha);
 }
 export { RETRY_MS as INTERDIFF_RETRY_MS };
-export const interdiffState = (url: string, from: string, to: string): InterdiffState | undefined => states.get(key(url, from, to));
+export const interdiffState = (url: string, from: string, to: string, baseSha?: string): InterdiffState | undefined => states.get(key(url, from, to, baseSha));
 
 /** The PR view shows these comparisons; returns the cleanup that unregisters them. */
-export function registerComparisons(owner: symbol, pairs: readonly { url: string; from: string; to: string }[]): () => void {
+export function registerComparisons(owner: symbol, pairs: readonly Pair[]): () => void {
   registered.set(owner, pairs);
   notify();
   return () => {
@@ -75,10 +73,10 @@ export function registerComparisons(owner: symbol, pairs: readonly { url: string
   };
 }
 /** The comparison registered for a PR at `headSha`, newest registration first; undefined when none is. */
-export function registeredComparison(url: string, headSha: string): { from: string; to: string; state?: InterdiffState } | undefined {
+export function registeredComparison(url: string, headSha: string): { from: string; to: string; baseSha?: string; state?: InterdiffState } | undefined {
   for (const pairs of [...registered.values()].reverse()) {
     const pair = pairs.find((one) => one.url === url && one.to === headSha);
-    if (pair) return { from: pair.from, to: pair.to, state: states.get(key(url, pair.from, pair.to)) };
+    if (pair) return { from: pair.from, to: pair.to, ...(pair.baseSha ? { baseSha: pair.baseSha } : {}), state: states.get(key(url, pair.from, pair.to, pair.baseSha)) };
   }
   return undefined;
 }
@@ -87,7 +85,7 @@ export function registeredComparison(url: string, headSha: string): { from: stri
 export function interdiffFileAt(url: string, headSha: string, path: string, previousPath?: string): InterdiffFileView | null | undefined {
   const comparison = registeredComparison(url, headSha);
   if (comparison?.state?.kind !== 'files') return undefined;
-  const id = `${key(url, comparison.from, comparison.to)}\u0000${path}\u0000${previousPath ?? ''}`;
+  const id = `${key(url, comparison.from, comparison.to, comparison.baseSha)}\u0000${path}\u0000${previousPath ?? ''}`;
   if (views.has(id)) return views.get(id);
   const file = interdiffFileFor(comparison.state.files, path, previousPath);
   const view = file ? interdiffFileView(file) : null;

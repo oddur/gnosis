@@ -583,10 +583,11 @@ export function useDiffFileModel({
   // A reformat pushed after the review folds too (lib/since-review-noise.ts): the comparison's blocks are classified as
   // the PR diff's are, from the same head text, under the same switches and safety rules. Keyed by the baseline, since
   // the same head compared with another baseline has other old lines.
-  const reviewFrom = reviewFile && request ? registeredComparison(request.url, request.headSha)?.from : undefined;
+  const reviewPair = reviewFile && request ? registeredComparison(request.url, request.headSha) : undefined;
+  const reviewFrom = reviewPair?.from;
   const reviewHunks = useMemo(() => (reviewFile?.hunks.length ? interdiffGapHunks(reviewFile.hunks) : undefined), [reviewFile]);
   const reviewNoise = useSemanticNoise({
-    fileKey: `${fileKey}:since-review:${reviewFrom ?? ''}`,
+    fileKey: `${fileKey}:since-review:${reviewFrom ?? ''}:${reviewPair?.baseSha ?? ''}`,
     url: request?.url ?? '',
     path,
     after: afterText,

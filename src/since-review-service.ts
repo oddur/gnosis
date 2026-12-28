@@ -64,8 +64,8 @@ export function parseBaselineFilesRequest(value: unknown): BaselineFilesRequest 
   return { url, baseSha: baseSha.toLowerCase(), baseline: baseline.toLowerCase() };
 }
 const isPathList = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string');
-// The answer depends on the base only through the fork points, which a base that moves on keeps: one key for any base.
-const cacheKey = (request: InterdiffRequest) => `since-review:v2:${request.url}:${request.from}:${request.to}${request.baseSha ? ':range' : ''}`;
+// The base is part of the key: a PR retargeted to another base, with no new push, compares against its new base.
+const cacheKey = (request: InterdiffRequest) => `since-review:v3:${request.url}:${request.from}:${request.to}:${request.baseSha ?? ''}`;
 const isInterdiff = (value: unknown): value is Interdiff =>
   !!value &&
   typeof value === 'object' &&
@@ -125,16 +125,40 @@ const cloneText =
 async function readLocal(clone: LocalClone, request: InterdiffRequest): Promise<Read> {
   const { from, to, baseSha } = request;
   const ancestor = (await clone.mergeBase(from, to)).toLowerCase() === from;
+  const straight = () => clone.between(from, to);
   if (baseSha) {
     const [oldBase, newBase] = (await Promise.all([clone.mergeBase(baseSha, from), clone.mergeBase(baseSha, to)])).map((sha) => sha.toLowerCase());
-    if (!ancestor || oldBase !== newBase) {
+    if (rangeWanted({ ancestor, oldBase, newBase, from, to })) {
       const [before, after, upstream] = await Promise.all([clone.between(oldBase, from), clone.between(newBase, to), clone.between(oldBase, newBase)]);
       const files = await rangeInterdiff({ before, after, upstream }, { oldBase, newBase, baseline: from, head: to }, cloneText(clone));
-      return files === 'rewritten' ? files : { files, rebased: ancestor ? 'merge' : 'rebase' };
+      // "Nothing changed" only when the replay looked at every file of the straight comparison.
+      const trusted = files !== 'rewritten' && (files.length > 0 || rangeCovers((await straight()).map((file) => file.filename), { before, after, upstream }));
+      if (trusted) return { files, rebased: ancestor ? 'merge' : 'rebase' };
+      // The replay gave up: a merge keeps the straight comparison, as before; a rebase falls back to the badges.
     }
   }
   if (!ancestor) return 'rewritten';
-  return { files: (await clone.between(from, to)).map(fileValue) };
+  return { files: (await straight()).map(fileValue) };
+}
+
+/**
+ * Whether to compare the PR's own patch then and now: the baseline left the head's history (a rebase) or the fork point
+ * moved (a merge from the base). Not when the base holds the head or the baseline (a merged PR, or a base past them):
+ * then a patch is empty for a reason that is not "nothing changed", and the straight comparison stands.
+ */
+function rangeWanted(input: { ancestor: boolean; oldBase: string; newBase: string; from: string; to: string }): boolean {
+  if (input.newBase === input.to || input.oldBase === input.from) return false;
+  return !input.ancestor || input.oldBase !== input.newBase;
+}
+
+/**
+ * Every file of the straight comparison is one the replay looked at: the base changed it, or a patch of the PR has it.
+ * A file in neither differs between the baseline and the head for a reason the replay never saw, so an empty answer
+ * can't be trusted.
+ */
+export function rangeCovers(paths: readonly string[], input: { before: readonly PatchEntry[]; after: readonly PatchEntry[]; upstream: readonly PatchEntry[] }): boolean {
+  const seen = new Set([...input.before, ...input.after, ...input.upstream].flatMap((entry) => [entry.filename, ...(entry.previous_filename ? [entry.previous_filename] : [])]));
+  return paths.every((path) => seen.has(path));
 }
 
 /** A comparison lists at most this many files: a list that long may be cut, so the replay can't trust it. */
@@ -169,18 +193,23 @@ async function readGitHub(client: Octokit, owner: string, repo: string, request:
     const [then, now] = await Promise.all([compare(request.baseSha, request.from), compare(request.baseSha, request.to)]);
     const oldBase = then.merge_base_commit.sha.toLowerCase(),
       newBase = now.merge_base_commit.sha.toLowerCase();
-    if (!ancestor || oldBase !== newBase) {
+    if (rangeWanted({ ancestor, oldBase, newBase, from: request.from, to: request.to })) {
       const upstream = await compare(oldBase, newBase);
       // The base itself rewritten (its old fork point no longer in it), or a list that may be cut: can't be told.
       const cut = [then, now, upstream].some((one) => (one.files?.length ?? 0) >= COMPARE_FILE_LIMIT);
-      if (cut || !baselineIsAncestor({ status: upstream.status, mergeBase: upstream.merge_base_commit.sha }, oldBase)) return { kind: 'rewritten', ...base };
-      const entries = (one: typeof then) => (one.files ?? []) as PatchEntry[];
-      const files = await rangeInterdiff(
-        { before: entries(then), after: entries(now), upstream: entries(upstream) },
-        { oldBase, newBase, baseline: request.from, head: request.to },
-        githubText(client, owner, repo)
-      );
-      return files === 'rewritten' ? { kind: 'rewritten', ...base } : { kind: 'files', ...base, files, rebased: ancestor ? 'merge' : 'rebase' };
+      if (!cut && baselineIsAncestor({ status: upstream.status, mergeBase: upstream.merge_base_commit.sha }, oldBase)) {
+        const entries = (one: typeof then) => (one.files ?? []) as PatchEntry[];
+        const input = { before: entries(then), after: entries(now), upstream: entries(upstream) };
+        const files = await rangeInterdiff(input, { oldBase, newBase, baseline: request.from, head: request.to }, githubText(client, owner, repo));
+        // "Nothing changed" only when the replay looked at every file of the straight comparison. GitHub lists the
+        // straight files only when the baseline is in the head's history; after a rebase, an empty answer stands on
+        // the patches alone.
+        const straightCut = (data.files?.length ?? 0) >= COMPARE_FILE_LIMIT;
+        const trusted =
+          files !== 'rewritten' && (files.length > 0 || !ancestor || (!straightCut && rangeCovers((data.files ?? []).map((file) => file.filename), input)));
+        if (trusted) return { kind: 'files', ...base, files, rebased: ancestor ? 'merge' : 'rebase' };
+      }
+      // The replay gave up: a merge keeps the straight comparison, as before; a rebase falls back to the badges.
     }
   }
   if (!ancestor) return { kind: 'rewritten', ...base };

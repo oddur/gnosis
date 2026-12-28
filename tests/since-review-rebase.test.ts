@@ -11,8 +11,9 @@ import { interdiffFileView, interdiffLines, parseInterdiffPatch, type Interdiff,
 import { interdiffGapHunks, quietInFold, quietSince } from '../lib/since-review-noise';
 import { NO_SWITCHES, type QuietClass } from '../lib/noise-switches';
 import { foldWords } from '../components/SinceReviewDiff';
-import { mergeLines, mergeTexts, planRange, rangeInterdiff, reversePatch, splitLines, unifiedPatch, UnreadableText, type PatchEntry } from '../lib/since-review-rebase';
-import { createSinceReviewService } from '../src/since-review-service';
+import { MAX_EDIT_LENGTH, MAX_TEXT_FILES, mergeLines, mergeTexts, planRange, rangeInterdiff, reversePatch, splitLines, unifiedPatch, UnreadableText, type PatchEntry } from '../lib/since-review-rebase';
+import { createSinceReviewService, rangeCovers } from '../src/since-review-service';
+import { interdiffState, loadInterdiff } from '../lib/since-review-store';
 
 /**
  * "Changes since your review" after a rebase or a merge from the base (lib/since-review-rebase.ts): the PR's own patch
@@ -252,6 +253,73 @@ void describe('since your review across a rebase', () => {
     }
   });
 
+  void test('a merge whose replay gives up keeps the straight comparison', async () => {
+    const repo = repository();
+    try {
+      // More files than the replay reads: the PR and the base both change each one, far apart.
+      const names = Array.from({ length: MAX_TEXT_FILES + 2 }, (_, i) => `src/f${i}.ts`);
+      repo.commit('c0', Object.fromEntries(names.map((name) => [name, numbered('v')])));
+      repo.git('checkout', '-q', '-b', 'feature');
+      const baseline = repo.commit('PR', Object.fromEntries(names.map((name) => [name, withLine(numbered('v'), 5, 'export const v5 = 50;')])));
+      repo.git('checkout', '-q', 'main');
+      const main = repo.commit('main', Object.fromEntries(names.map((name) => [name, withLine(numbered('v'), 35, 'export const v35 = 350;')])));
+      repo.git('checkout', '-q', 'feature');
+      repo.git('merge', '-q', '--no-edit', 'main');
+      const head = repo.git('rev-parse', 'HEAD');
+      const value = await both(repo, baseline, head, main);
+      assert.equal(value.kind, 'files', 'not the rewritten fallback: the baseline is still in the head’s history');
+      assert.equal(value.rebased, undefined, 'the straight comparison, as before');
+      assert.equal(value.files.length, names.length, 'every file the merge changed shows');
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  void test('a base that holds the head (a merged PR) never reads as nothing changed', async () => {
+    const repo = repository();
+    try {
+      const app = numbered('app');
+      repo.commit('c0', { 'src/app.ts': app });
+      repo.git('checkout', '-q', '-b', 'feature');
+      const baseline = repo.commit('PR', { 'src/app.ts': withLine(app, 10, 'export const app10 = 100;') });
+      const head = repo.commit('PR, after the review', { 'src/app.ts': withLine(withLine(app, 10, 'export const app10 = 100;'), 20, 'export const app20 = 200;') });
+      repo.git('checkout', '-q', 'main');
+      repo.git('merge', '-q', '--no-ff', '--no-edit', 'feature');
+      const merged = repo.git('rev-parse', 'HEAD');
+      const value = await both(repo, baseline, head, merged);
+      assert.equal(value.kind, 'files');
+      assert.deepEqual(changedRows(value.files[0]), [`-${app[19]}`, '+export const app20 = 200;'], 'the push after the review shows');
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  void test('a PR retargeted to another base, with no new push, is compared again', async () => {
+    const { repo, baseline, main } = rebaseSetup();
+    try {
+      repo.git('checkout', '-q', 'feature');
+      repo.git('rebase', '-q', 'main');
+      const head = repo.git('rev-parse', 'HEAD');
+      const client = githubFrom(repo);
+      let compares = 0;
+      const counting = { repos: { ...client.repos, compareCommits: (args: { base: string; head: string }) => (compares++, client.repos.compareCommits(args)) } };
+      const service = createSinceReviewService(noClone);
+      await service.read(counting as never, { url: URL, from: baseline, to: head, baseSha: main });
+      const first = compares;
+      await service.read(counting as never, { url: URL, from: baseline, to: head, baseSha: main });
+      assert.equal(compares, first, 'the same base: cached');
+      const other = repo.git('rev-parse', 'main~1');
+      await service.read(counting as never, { url: URL, from: baseline, to: head, baseSha: other });
+      assert.ok(compares > first, 'another base: read again');
+      // The renderer keeps one comparison per base too.
+      loadInterdiff(URL, baseline, head, false, main);
+      assert.ok(interdiffState(URL, baseline, head, main));
+      assert.equal(interdiffState(URL, baseline, head, other), undefined);
+    } finally {
+      repo.cleanup();
+    }
+  });
+
   void test('a reformat pushed after the review folds as formatting', async () => {
     const repo = repository();
     try {
@@ -298,6 +366,11 @@ void describe('since-review replay helpers', () => {
     assert.equal(mergeTexts('a\nb\nc\nd\n', 'a\nB\nc\nd\n', 'a\nb\nC\nd\n'), undefined, 'neighbouring lines: a doubt is a conflict');
     assert.equal(mergeTexts('a\nb\n', 'a\nb\nx\n', 'a\nb\ny\n'), undefined, 'two additions at one place');
   });
+  void test('a line diff that gives up is a conflict, never a guess', () => {
+    const base = Array.from({ length: MAX_EDIT_LENGTH }, (_, i) => `a${i}\n`);
+    const ours = Array.from({ length: MAX_EDIT_LENGTH }, (_, i) => `b${i}\n`);
+    assert.equal(mergeLines(base, ours, base), undefined, 'more edits than the cap: the file counts as changed in full');
+  });
   void test('a missing final newline is a change of its own', () => {
     assert.equal(mergeTexts('a\nb\n', 'a\nb', 'a\nb\n'), 'a\nb');
     assert.equal(unifiedPatch('a\n', 'a'), '@@ -1,1 +1,1 @@\n-a\n+a\n\\ No newline at end of file');
@@ -334,6 +407,12 @@ void describe('since-review replay helpers', () => {
     const binary = await rangeInterdiff(input, commits, () => Promise.resolve('a\u0000b'));
     assert.equal(binary !== 'rewritten' && binary[0].patch, undefined, 'binary text: no lines');
     await assert.rejects(rangeInterdiff(input, commits, () => Promise.reject(new Error('rate limited'))));
+  });
+  void test('an empty answer is trusted only when the replay looked at every file the straight comparison has', () => {
+    const entry = (filename: string): PatchEntry => ({ filename, status: 'modified', additions: 1, deletions: 1 });
+    const input = { before: [entry('pr.ts')], after: [entry('pr.ts')], upstream: [entry('base.ts')] };
+    assert.equal(rangeCovers(['pr.ts', 'base.ts'], input), true);
+    assert.equal(rangeCovers(['pr.ts', 'elsewhere.ts'], input), false);
   });
   void test('too many texts to read falls back whole', async () => {
     const many = Array.from({ length: 61 }, (_, i) => ({ filename: `f${i}.ts`, status: 'modified', additions: 1, deletions: 1, sha: `${i}` }));

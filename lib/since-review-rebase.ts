@@ -55,8 +55,17 @@ export class UnreadableText extends Error {}
 export const MAX_TEXT_FILES = 60;
 /** Characters a side may have: a longer file has no line details. */
 export const MAX_TEXT_CHARACTERS = 1_000_000;
-/** The most edits the line diff makes before it gives up: that file has no line details. */
-const MAX_EDIT_LENGTH = 20_000;
+/**
+ * Characters a side may have where its lines are diffed here (a replay runs three line diffs, in the main process): a
+ * longer one has no line details. Lower than `MAX_TEXT_CHARACTERS`, so one replay stays short.
+ */
+export const MAX_REPLAY_CHARACTERS = 250_000;
+/**
+ * The most edits a line diff makes before it gives up: that file has no line details. These diffs run in the main
+ * process, and a diff's worst case grows with the square of this: at 2,000 one gives up in about a tenth of a second,
+ * at 20,000 it took seconds. A comparison with more changed lines than this in one file is not one to read line by line.
+ */
+export const MAX_EDIT_LENGTH = 2_000;
 
 /** Lines with their line ends, so a missing newline at the end is a difference of its own. */
 export function splitLines(text: string): string[] {
@@ -69,12 +78,17 @@ interface Region {
   lines: string[];
   side: 0 | 1;
 }
-/** Where `next` differs from `base`, by `base`'s lines: each region replaces `base[start, end)` with `lines`. */
-function regions(base: readonly string[], next: readonly string[], side: 0 | 1): Region[] {
+/**
+ * Where `next` differs from `base`, by `base`'s lines: each region replaces `base[start, end)` with `lines`. Undefined
+ * when the line diff gives up (too many edits): it runs in the main process, so it is bounded.
+ */
+function regions(base: readonly string[], next: readonly string[], side: 0 | 1): Region[] | undefined {
+  const parts = diffArrays(base as string[], next as string[], { maxEditLength: MAX_EDIT_LENGTH });
+  if (!parts) return undefined;
   const out: Region[] = [];
   let index = 0;
   let open: Region | undefined;
-  for (const part of diffArrays(base as string[], next as string[])) {
+  for (const part of parts) {
     if (!part.added && !part.removed) {
       open = undefined;
       index += part.count ?? part.value.length;
@@ -109,7 +123,11 @@ function applied(base: readonly string[], start: number, end: number, list: read
  * conflicts (undefined). Stricter than Git, which may merge changes on neighbouring lines: a doubt is a conflict.
  */
 export function mergeLines(base: readonly string[], ours: readonly string[], theirs: readonly string[]): string[] | undefined {
-  const all = [...regions(base, ours, 0), ...regions(base, theirs, 1)].sort((a, b) => a.start - b.start || a.end - b.end);
+  const mine = regions(base, ours, 0),
+    yours = regions(base, theirs, 1);
+  // A diff that gave up is a doubt, and a doubt is a conflict: the file counts as changed in full.
+  if (!mine || !yours) return undefined;
+  const all = [...mine, ...yours].sort((a, b) => a.start - b.start || a.end - b.end);
   const out: string[] = [];
   let at = 0;
   for (let i = 0; i < all.length; ) {
@@ -122,12 +140,12 @@ export function mergeLines(base: readonly string[], ours: readonly string[], the
     }
     const start = group[0].start;
     out.push(...base.slice(at, start));
-    const mine = group.filter((region) => region.side === 0);
-    const yours = group.filter((region) => region.side === 1);
-    if (!mine.length || !yours.length) out.push(...applied(base, start, end, group));
+    const ourGroup = group.filter((region) => region.side === 0);
+    const theirGroup = group.filter((region) => region.side === 1);
+    if (!ourGroup.length || !theirGroup.length) out.push(...applied(base, start, end, group));
     else {
-      const a = applied(base, start, end, mine);
-      const b = applied(base, start, end, yours);
+      const a = applied(base, start, end, ourGroup);
+      const b = applied(base, start, end, theirGroup);
       if (a.length !== b.length || a.some((line, k) => line !== b[k])) return undefined;
       out.push(...a);
     }
@@ -352,6 +370,7 @@ export async function rangeInterdiff(input: RangeInput, commits: RangeCommits, t
       try {
         if (step.kind === 'compare') {
           const [then, now] = await Promise.all([read(commits.baseline, step.path), read(commits.head, step.path)]);
+          if ([then, now].some((side) => side !== null && side.length > MAX_REPLAY_CHARACTERS)) return unknown(step.path);
           return compared(step.path, then, now);
         }
         const [base, moved, then, now] = await Promise.all([
@@ -361,6 +380,7 @@ export async function rangeInterdiff(input: RangeInput, commits: RangeCommits, t
           step.inAfter ? read(commits.head, step.path) : undefined,
         ]);
         const head = now === undefined ? moved : now;
+        if ([base, moved, then, head].some((side) => side !== null && side.length > MAX_REPLAY_CHARACTERS)) return unknown(step.path);
         // A file that is there on one side of the merge and not on another (added twice, or deleted on one side and
         // changed on the other) has no common lines to replay onto: unclear.
         if ((base === null) !== (moved === null) || (base === null) !== (then === null)) return unknown(step.path);
