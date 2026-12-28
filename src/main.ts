@@ -149,6 +149,8 @@ import { cloneRepository, createPrWorktreeService, repositoryUrl } from './pr-wo
 import { createLocalWorkService } from './local-work-service';
 import { createLocalWorkChanges } from './local-work-changes';
 import { LOCAL_VIEWED_MAX_BLOB, createLocalViewedStore } from './local-viewed-store';
+import { createViewedSyncGitHub, createViewedSyncService } from './viewed-sync-service';
+import { validViewedReport } from '../lib/viewed-sync';
 import { localSubject, validBase, type LocalChangesRequest } from '../lib/local-work-base';
 import { isWorktreeUrl, worktreeUrl } from '../lib/local-url';
 import { WorktreeDiffSource } from './worktree-diff-source';
@@ -481,12 +483,15 @@ const githubAccess = (): GitHubAccess => ({
   ...(cachedToken ? { tokenKind: githubTokenKind(cachedToken) } : {}),
 });
 let publishedAccess = '';
+/** Told when the sign-in or its scopes change: "Sync Viewed with GitHub" tries refused repositories again. */
+const githubAccessChanged: (() => void)[] = [];
 function publishGitHubAccess() {
   const access = githubAccess();
   const key = JSON.stringify(access);
   if (key === publishedAccess) return;
   publishedAccess = key;
   broadcastToAllWindows('github-access-changed', access);
+  for (const listener of githubAccessChanged) listener();
 }
 githubClients.onScopesChange(publishGitHubAccess);
 
@@ -2278,6 +2283,8 @@ handleInteractive('get-auth-state', async () => {
     }
   }
 
+  // Reports that came before the login was known sync now (src/viewed-sync-service.ts).
+  viewedSync.settingsChanged();
   return withScopes({ authenticated: true, login: cachedLogin });
 });
 
@@ -3284,6 +3291,30 @@ ipcMain.handle('local-work-commit', async (_event, request: Partial<import('../l
   if (!selection || typeof selection !== 'object') throw new Error('Invalid commit comparison.');
   return withKinds(await localChanges.commit({ repo: String(request.repo), path: folder, selection }));
 });
+// "Sync Viewed with GitHub" (Settings › Review): the renderer reports a PR's Viewed marks at its head; main reads and
+// writes GitHub's Viewed states and sends back the marks GitHub changed (src/viewed-sync-service.ts).
+const viewedSync = createViewedSyncService({
+  github: () => {
+    const token = getResolvedToken();
+    return token ? createViewedSyncGitHub(getGitHubClient(token)) : undefined;
+  },
+  viewer: () => cachedLogin,
+  storage: appData,
+  enabled: () => loadPreferences().syncViewed !== false,
+  pull: (value) => broadcastToAllWindows('viewed-sync-pull', value),
+  status: (value) => broadcastToAllWindows('viewed-sync-status', value),
+});
+ipcMain.on('viewed-sync-report', (_event, value: unknown) => {
+  const report = validViewedReport(value);
+  if (report) viewedSync.report(report);
+});
+ipcMain.handle('viewed-sync-status', () => viewedSync.status());
+preferencesSaved.push(() => viewedSync.settingsChanged());
+githubAccessChanged.push(() => {
+  viewedSync.settingsChanged();
+  viewedSync.accessChanged();
+});
+
 // What the reader viewed of worktree files (lib/local-viewed.ts): the viewed bytes, by blob SHA, in the app's folder.
 const localViewed = createLocalViewedStore({ directory: path.join(app.getPath('userData'), 'local-viewed') });
 ipcMain.handle('local-viewed-history', (_event, url: unknown) => {

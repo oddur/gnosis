@@ -1,4 +1,5 @@
 import { clickControl } from './workbench-controls';
+import { chooseWorkspaceMenuItem } from './workspace-menu';
 import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -136,8 +137,25 @@ void app.whenReady().then(async () => {
     await progress(2);
     await clickControl(win.webContents, 'changes');
     await progress(3);
+
+    // Settings › Review › "Sync Viewed with GitHub" (lib/viewed-sync.ts): on by default. When GitHub refused a Viewed
+    // write, a quiet note offers the sign-in prompt; turning the sync off saves it and hides the note.
+    await wait("!!document.querySelector('.workspace-menu-trigger')");
+    await js(chooseWorkspaceMenuItem('[aria-label="Settings"]'));
+    await wait("!!document.querySelector('[data-workspace-active=true] .settings-workbench [role=tab]')");
+    await js(
+      "[...document.querySelectorAll('.settings-workbench [role=tab]')].find(t=>t.textContent==='Review').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))"
+    );
+    await wait("document.querySelector('[data-viewed-sync-setting]')?.dataset.viewedSyncSetting==='on'");
+    assert.equal(await js("!!document.querySelector('[data-viewed-sync-status]')"), false, 'no note while the sync works');
+    await js("window.fixtureViewedSyncStatus({needsAccess:['acme/api']})");
+    await wait("!!document.querySelector('[data-viewed-sync-status=needs-access] [data-scope-prompt]')");
+    assert.match(await js<string>("document.querySelector('[data-viewed-sync-status]').textContent"), /acme\/api/);
+    await js("document.querySelector('[data-viewed-sync-setting] [aria-label=\"Sync Viewed with GitHub\"]').click()");
+    await wait("document.querySelector('[data-viewed-sync-setting]')?.dataset.viewedSyncSetting==='off' && !document.querySelector('[data-viewed-sync-status]')");
+    await wait('window.electronAPI.loadPreferences().then(p=>p.syncViewed===false)');
     console.log(
-      'Folder Viewed checks passed: nested/collapsed folders, keyboard menu, filters/search, unviewed-only, persistence and commit scope.'
+      'Folder Viewed checks passed: nested/collapsed folders, keyboard menu, filters/search, unviewed-only, persistence, commit scope and the Sync Viewed setting.'
     );
     app.exit(0);
   } catch (error) {

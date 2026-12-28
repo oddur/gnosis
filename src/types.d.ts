@@ -418,6 +418,10 @@ declare global {
       getLocalWorkCommits: (request: import('../lib/local-commits').LocalCommitsRequest) => Promise<import('../lib/local-commits').LocalCommits>;
       getLocalWorkCommit: (request: import('../lib/local-commits').LocalCommitRequest) => Promise<import('../lib/pr-changes').PrChanges>;
       /** Local work's viewed versions (lib/local-viewed.ts): kept by blob SHA in the app's storage. */
+      reportViewed?: (report: import('../lib/viewed-sync').ViewedReport) => void;
+      onViewedPull?: (callback: (pull: import('../lib/viewed-sync').ViewedPull) => void) => () => void;
+      getViewedSyncStatus?: () => Promise<import('../lib/viewed-sync').ViewedSyncStatus>;
+      onViewedSyncStatus?: (callback: (status: import('../lib/viewed-sync').ViewedSyncStatus) => void) => () => void;
       getLocalViewedHistory: (url: string) => Promise<import('../lib/local-viewed').LocalViewedListed[]>;
       saveLocalViewed: (entry: import('../lib/local-viewed').LocalViewedSave) => Promise<boolean>;
       readLocalViewed: (sha: string) => Promise<string | undefined>;

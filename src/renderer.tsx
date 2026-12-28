@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { applyTheme } from '../lib/theme';
 import { blocksPackagedShortcut } from '../lib/packaged-keys';
+import { startViewedSync } from '../lib/viewed-sync-client';
 import './globals.css';
 
 window.electronAPI.perfMark?.('script-start');
@@ -16,6 +17,8 @@ const preferences = preferencesReady();
 // Apply the user's preferred theme as early as possible to avoid a
 // flash. We default to system and re-apply once preferences load.
 applyTheme('system');
+// "Sync Viewed with GitHub": reports Viewed marks of the PRs opened here to main (lib/viewed-sync-client.ts).
+startViewedSync();
 // Read the saved queue while review state loads, so the first queue render has its rows.
 workbenchStore.subscribe(() => {});
 void preferences.then((prefs) => {

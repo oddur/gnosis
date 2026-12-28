@@ -17,6 +17,7 @@ import { DEFAULT_CODE_INTELLIGENCE, codeIntelligenceSettings, type CodeIntellige
 import { CodeIntelligenceSettings } from './CodeIntelligenceSettings';
 import { Button } from './ui/button';
 import { Toggle, SettingRow } from './SettingsControls';
+import { ViewedSyncSetting } from './ViewedSyncSetting';
 import { NoiseSwitchesOptions } from './QuietChanges';
 import { DEFAULT_DIFF_APPEARANCE, noiseFilterOf, type DiffAppearance } from '../lib/review-diff';
 import { savedSwitches } from '../lib/noise-switches';
@@ -245,6 +246,7 @@ export function SettingsDialog({
   const [effort, setEffort] = useState<Effort>('high');
   const [smartImports, setSmartImports] = useState(true);
   const [treeSymbols, setTreeSymbols] = useState(true);
+  const [syncViewed, setSyncViewed] = useState(true);
   const [diffAppearance, setDiffAppearance] = useState<DiffAppearance>(DEFAULT_DIFF_APPEARANCE);
   const [autoViewSymbols, setAutoViewSymbols] = useState(false);
   const [peekOnHover, setPeekOnHover] = useState(true);
@@ -346,6 +348,7 @@ export function SettingsDialog({
     setEffort(normalizeEffort(prefs.provider, prefs.model, prefs.effort, prefs.thinking));
     setSmartImports(prefs.smartImports);
     setTreeSymbols(prefs.treeSymbols !== false);
+    setSyncViewed(prefs.syncViewed !== false);
     setDiffAppearance({ ...DEFAULT_DIFF_APPEARANCE, ...prefs.diffAppearance });
     setAutoViewSymbols(prefs.autoViewSymbols === true);
     setPeekOnHover(prefs.peekOnHover !== false);
@@ -649,7 +652,7 @@ export function SettingsDialog({
     </>
   ) : section === 'review' ? (
     <SettingsSummary rows={[[ 'Explanation model', model ], ['Parallel sections', parallelReview], ['Brief', writeBrief],
-      ['Changed symbols', treeSymbols], ['Peek on hover', peekOnHover], ['Simplify imports', smartImports]]} />
+      ['Sync Viewed', syncViewed], ['Changed symbols', treeSymbols], ['Peek on hover', peekOnHover], ['Simplify imports', smartImports]]} />
   ) : section === 'notifications' ? (
     <SettingsSummary rows={[[ 'Desktop notifications', notifications ], ['In-app notifications', notificationPrefs.inApp], ['Menu bar icon', trayEnabled]]} />
   ) : section === 'integrations' ? (
@@ -1026,6 +1029,13 @@ export function SettingsDialog({
                   }}
                 />
               </div>
+              <ViewedSyncSetting
+                checked={syncViewed}
+                onChange={(next) => {
+                  setSyncViewed(next);
+                  saveField({ syncViewed: next });
+                }}
+              />
               <SettingRow
                 label="Show changed symbols in the file tree"
                 description="List the functions and classes each file’s changes touch under it in the Changes file tree, with Viewed ticks shared with the file’s outline."
