@@ -8,9 +8,10 @@ import type { SinceReadRecord } from './since-read';
  * (lib/since-review-store.ts), and the diffs and the Explanation read it from there.
  *
  * The baseline is the commit of the reader's last submitted review on GitHub; without one, the head of the explanation
- * version they read last. Both ends are commits, so a comparison never changes once read. The baseline must be an
- * ancestor of the head: after a force-push or a rebase that dropped it, line-level changes cannot be told, and the view
- * falls back to the section badges of "Since you read" (fail closed).
+ * version they read last. Both ends are commits, so a comparison never changes once read. After a rebase, or a merge
+ * from the base, the comparison is of the PR's own patch then and now (lib/since-review-rebase.ts), so the base's
+ * changes drop out. When even that can't be told (the baseline commit is gone, the replay is unclear), the view falls
+ * back to the section badges of "Since you read" (fail closed).
  */
 
 /** Where "since your review" counts from. */
@@ -80,9 +81,16 @@ export interface InterdiffFile {
   patch?: string;
 }
 
+/**
+ * How the comparison was read when the PR's fork point moved since the review (lib/since-review-rebase.ts): `rebase`
+ * when the baseline is no longer in the head's history, `merge` when the base was merged into the PR. Either way the
+ * files hold the PR's own change since the review, without the base's changes.
+ */
+export type InterdiffRebase = 'rebase' | 'merge';
+
 /** The comparison from the baseline to the head of one PR. */
 export type Interdiff =
-  | { kind: 'files'; url: string; from: string; to: string; files: InterdiffFile[] }
+  | { kind: 'files'; url: string; from: string; to: string; files: InterdiffFile[]; rebased?: InterdiffRebase }
   /** The baseline is no longer an ancestor of the head (a force-push or rebase), or no longer exists. */
   | { kind: 'rewritten'; url: string; from: string; to: string };
 

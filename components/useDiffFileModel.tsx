@@ -42,7 +42,8 @@ import { outlineListing } from '../lib/outline-listing';
 import { isUpdated, useCarry } from '../lib/symbol-carry';
 import { progressVersion, useFileProgress } from '../lib/file-view-progress';
 import { useSinceViewed } from '../lib/use-since-viewed';
-import { interdiffFileAt, useSinceReviewStore } from '../lib/since-review-store';
+import { interdiffFileAt, registeredComparison, useSinceReviewStore } from '../lib/since-review-store';
+import { interdiffGapHunks, quietSince } from '../lib/since-review-noise';
 import { outsideOfFile, patchRanges } from '../lib/since-review';
 import { inspectionData } from '../lib/inspection-cache';
 import { SinceReviewDiffContext, UNCHANGED_SINCE, type SinceReviewFile } from './SinceReviewDiff';
@@ -51,7 +52,7 @@ import { useSemanticNoise } from '../lib/use-semantic-noise';
 import { dependencyBlocks, dependencyFormat, dependencySummary } from '../lib/dependency-summary';
 import { useFileMoves } from '../lib/use-moved-symbols';
 import type { MoveMark } from '../lib/moved-symbols-store';
-import { blockKey, fileNoise, patchHunks, quietLines as quietNoiseLines, type FileNoise, type NoiseBlock, type NoiseFilter } from '../lib/semantic-noise';
+import { blockKey, fileNoise, noiseFilterOn, patchHunks, quietLines as quietNoiseLines, type FileNoise, type NoiseBlock, type NoiseFilter } from '../lib/semantic-noise';
 import { switchesSignature, type QuietClass } from '../lib/noise-switches';
 import { keepDiff, keptDiff, onKeptNoise, showNoiseBlocks } from '../lib/diff-file-memory';
 import { keepDiffLineInView } from '../lib/diff-layout';
@@ -579,6 +580,22 @@ export function useDiffFileModel({
     reviewMode && request && !request.comparison && !request.stackComparison && !isWorktreeUrl(request.url) && status !== 'deleted'
       ? interdiffFileAt(request.url, request.headSha, request.path, previousPath)
       : undefined;
+  // A reformat pushed after the review folds too (lib/since-review-noise.ts): the comparison's blocks are classified as
+  // the PR diff's are, from the same head text, under the same switches and safety rules. Keyed by the baseline, since
+  // the same head compared with another baseline has other old lines.
+  const reviewPair = reviewFile && request ? registeredComparison(request.url, request.headSha) : undefined;
+  const reviewFrom = reviewPair?.from;
+  const reviewHunks = useMemo(() => (reviewFile?.hunks.length ? interdiffGapHunks(reviewFile.hunks) : undefined), [reviewFile]);
+  const reviewNoise = useSemanticNoise({
+    fileKey: `${fileKey}:since-review:${reviewFrom ?? ''}:${reviewPair?.baseSha ?? ''}`,
+    url: request?.url ?? '',
+    path,
+    after: afterText,
+    hunks: reviewHunks,
+    enabled: structure && active && !wholeSide && afterMatches === true && !!reviewFrom && noiseFilterOn(noiseFilter),
+    priority: tier,
+    whole: false,
+  });
   // Since-viewed lines are read only where the comparison since the review does not replace them.
   const sinceRead = useSinceViewed({ fileKey, request, enabled: sinceViewed && active && status !== 'deleted' && !lost && reviewFile === undefined });
   // What lies outside the diff is judged against all of the PR file's hunks: a topic shows some of them, from the PR's
@@ -600,8 +617,15 @@ export function useDiffFileModel({
         ? undefined
         : patchRanges(prPatch)
       : (baseHunks ?? []).map((hunk): [number, number] => [hunk.newStart, hunk.newStart + Math.max(hunk.rows.filter((row) => row.type !== '-').length, 1) - 1]);
-    return { hunks, lines: reviewFile?.lines ?? UNCHANGED_SINCE, fold: reviewMode.fold, outside: outsideOfFile(hunks, ranges) };
-  }, [reviewMode, reviewFile, partial, prPatch, baseHunks]);
+    const quiet = reviewHunks && reviewNoise.blocks ? quietSince(reviewHunks, reviewNoise.kinds, noiseFilter) : undefined;
+    return {
+      hunks,
+      lines: quiet?.lines ?? reviewFile?.lines ?? UNCHANGED_SINCE,
+      ...(quiet ? { quiet: quiet.quiet } : {}),
+      fold: reviewMode.fold,
+      outside: outsideOfFile(hunks, ranges),
+    };
+  }, [reviewMode, reviewFile, partial, prPatch, baseHunks, reviewHunks, reviewNoise.blocks, reviewNoise.kinds, filterKey]);
   // Only where the contents agree with the patch: the lines are numbered by the contents, the rows by the patch.
   const since = afterMatches === false ? undefined : (sinceReview?.lines ?? sinceRead);
   // Symbols whose every change is hidden, for the outline's quiet note: definitions only.

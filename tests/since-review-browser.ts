@@ -13,8 +13,8 @@ import { captureStill, loadWorkbenchPage, screenshotsEnabled, setViewport, settl
  * diff is. The first visit to the Explanation shows all of it under the card; on return, it opens in return mode: the
  * unchanged sections and the overview folded, the changed section's diff folded as in Changes. Show the whole
  * explanation is remembered; Mark changes as read clears the changes. Then the card's other states (tests/fixtures/
- * workbench.tsx): many changes, an explanation older than them, a failed summary and its Retry, a rewritten branch,
- * and a stack, grouped by PR; and its keys.
+ * workbench.tsx): many changes, an explanation older than them, a failed summary and its Retry, a rebased branch whose
+ * re-spaced hunk folds as a quiet change, a rewritten branch, and a stack, grouped by PR; and its keys.
  */
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -249,8 +249,9 @@ void app.whenReady().then(async () => {
     const format = "document.querySelector('.commit-stream-row[data-file=\"src/format.ts\"]')";
     await openFile('format.ts');
     // Its re-indented hunk, hidden or shown, whichever Diff appearance starts with: hidden as a quiet change, it has no
-    // switch; shown, it has one. w turns it.
-    const quiet = "[data-noise-bar]:not([data-since-review-fold]), [data-noise-file]";
+    // switch; shown, it has one. w turns it. Hidden, its change since the review is quiet too (lib/since-review-noise.ts),
+    // so it folds with the unchanged hunk, and the bar names it.
+    const quiet = "[data-noise-bar]:not([data-since-review-fold]), [data-noise-file], [data-since-review-fold-quiet]";
     const hidden = `!!${format}?.querySelector(${JSON.stringify(quiet)}) && !${format}.querySelector('[data-since-review-only]')`;
     const shown = `!!${format}?.querySelector('[data-since-review-only]') && !${format}.querySelector(${JSON.stringify(quiet)})`;
     await wait(`(${hidden}) || (${shown})`, 'the re-indented file, hidden or with its switch');
@@ -309,6 +310,26 @@ void app.whenReady().then(async () => {
     await wait(`!!${trailingFold}`, 'the fold again');
     assert.equal(await js(`import('/lib/diff-here.ts').then(({ openQuietLine }) => openQuietLine(${sectionOne}, 400))`), true, 'line 400 is the fold bar’s');
     await wait(`!${trailingFold} && [...${sectionOne}.querySelectorAll('[data-gap][data-trailing]')].length===1`, 'the fold opens on the file’s last lines');
+
+    step('rebased');
+    // ── A rebased branch: the PR's own change since the review, the base's left out; a re-spaced hunk folds as quiet ──
+    await returnTo('&sr-rebased');
+    await wait(`${card}?.querySelector('[data-since-review-rebased]')?.dataset.sinceReviewRebased==='rebase'`, 'the card says the base’s changes are left out');
+    assert.equal(await js("!!document.querySelector('[data-since-review-rewritten]')"), false, 'lines compare: no rewritten note');
+    await wait(
+      `${sectionOne}?.querySelector('[data-since-review-fold]')?.dataset.sinceReviewFoldQuiet==='1' && ${sectionOne}.querySelectorAll('[data-since-review-only]').length===1`,
+      'the re-spaced hunk folds in the explanation, the changed one stays'
+    );
+    await capture('rebased-explanation');
+    await clickControl(win.webContents, 'changes');
+    await wait("document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab==='changes'", 'the Changes tab');
+    await wait("document.querySelector('[data-since-review-filter-note] [data-since-review-rebased]')?.dataset.sinceReviewRebased==='rebase'", 'the filter note says the base’s changes are left out');
+    await wait(
+      `${changes}?.querySelector('[data-since-review-fold]')?.dataset.sinceReviewFoldQuiet==='1' && ${changes}.querySelectorAll('[data-since-review-only]').length===1`,
+      'the same fold in Changes'
+    );
+    assert.ok((await js<string>(`${changes}.querySelector('[data-since-review-fold]').textContent`)).includes('1 hunk with spaces only'), 'the bar says what it hid');
+    await capture('rebased-changes');
 
     step('behind');
     // ── The explanation is older than the changes: one note, and Update explanation on the card alone ──

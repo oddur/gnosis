@@ -1825,7 +1825,9 @@ if (dependencyHubs) {
 // - &sr-behind: the explanation was written at the baseline, so it is older than the changes;
 // - &sr-fail: the summary request fails until a check allows it, then Retry's succeeds; &sr-loading: it never answers;
 //   &sr-canttell: the summary can't tell what the change is for; &sr-no-provider: no provider can run, so no sentence;
-// - &sr-rewritten: the baseline is no longer in the branch's history (a force-push).
+// - &sr-rewritten: the baseline is no longer in the branch's history (a force-push), and can't be compared;
+// - &sr-rebased: the author rebased since the review, and main compared the PR's own patch then and now
+//   (lib/since-review-rebase.ts): the first hunk changed, and the second only re-spaced a line, a quiet change.
 // ?since-review&sr-stack is the main stack's version: below.
 if (new URLSearchParams(location.search).has('since-review')) {
   const url = 'https://github.com/klang/engine/pull/150';
@@ -1959,6 +1961,8 @@ if (new URLSearchParams(location.search).has('since-review')) {
     sinceReviewInterdiff: (request: { url: string; from: string; to: string }) =>
       Promise.resolve(
         crit.has('sr-rewritten') && request.url === url ? { kind: 'rewritten' as const, ...request } :
+        crit.has('sr-rebased') && request.url === url && request.from === baseline
+          ? { kind: 'files' as const, ...request, rebased: 'rebase' as const, files: [{ path, status: 'modified' as const, additions: 2, deletions: 2, patch: '@@ -3,3 +3,3 @@\n const value2 = 2;\n-const value3 = 300;\n+const value3 = 30;\n const value4 = 4;\n@@ -60,3 +60,3 @@\n const value59 = 59;\n-const  value60 = 600;\n+const value60 = 600;\n const value61 = 61;' }] } :
         request.url === url && request.from === baseline
           ? { kind: 'files' as const, ...request, files: [{ path, status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -3,3 +3,3 @@\n const value2 = 2;\n-const value3 = 300;\n+const value3 = 30;\n const value4 = 4;' }, { path: 'src/big.ts', status: 'modified' as const, additions: 1, deletions: 1 }, ...(many ? [{ path: 'src/worker.ts', status: 'modified' as const, additions: 1, deletions: 1, patch: '@@ -34,3 +34,3 @@\n const value34 = 34;\n-const value35 = 34;\n+const value35 = 36;\n const value36 = 36;' }, { path: 'src/transport/reconnect-policy.ts', status: 'added' as const, additions: 3, deletions: 0, patch: '@@ -0,0 +1,3 @@\n+export const maxAttempts = 5;\n+export const backoffMs = 250;\n+export const jitter = true;' }, ...manyExtraComparison, { path: 'src/legacy-retry.ts', status: 'removed' as const, additions: 0, deletions: 4, patch: '@@ -1,4 +0,0 @@\n-a\n-b\n-c\n-d' }] : [])] }
           : { kind: 'files' as const, ...request, files: [] }

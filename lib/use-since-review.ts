@@ -100,19 +100,19 @@ export function useSinceReview(subject: ReviewSubject, login: string | null, sig
   const pairs = useMemo(
     () => subject.members.flatMap((member) => {
       const baseline = baselines.get(member.url);
-      return baseline ? [{ url: member.url, from: baseline.sha, to: member.headSha }] : [];
+      return baseline ? [{ url: member.url, from: baseline.sha, to: member.headSha, baseSha: member.baseSha }] : [];
     }),
     [baselines, subject.members]
   );
-  const pairsKey = pairs.map((pair) => `${pair.url}:${pair.from}..${pair.to}`).join(',');
+  const pairsKey = pairs.map((pair) => `${pair.url}:${pair.from}..${pair.to}@${pair.baseSha}`).join(',');
   useEffect(() => {
     if (!pairs.length) return;
-    for (const pair of pairs) loadInterdiff(pair.url, pair.from, pair.to);
+    for (const pair of pairs) loadInterdiff(pair.url, pair.from, pair.to, false, pair.baseSha);
     return registerComparisons(Symbol(subject.id), pairs);
   }, [pairsKey]);
   // A failed read is tried again: on a timer while one has failed, at once when the window gets focus or the PR's
   // changes are read again (a refresh).
-  const failed = pairs.some((one) => interdiffState(one.url, one.from, one.to)?.kind === 'failed');
+  const failed = pairs.some((one) => interdiffState(one.url, one.from, one.to, one.baseSha)?.kind === 'failed');
   useEffect(() => {
     if (!failed) return;
     const timer = setInterval(() => retryFailed(pairs), INTERDIFF_RETRY_MS);
@@ -144,7 +144,7 @@ export function useSinceReview(subject: ReviewSubject, login: string | null, sig
   const members = useMemo(() => subject.members.flatMap((member): SinceReviewMember[] => {
     const baseline = baselines.get(member.url);
     if (!baseline) return [];
-    const state = interdiffState(member.url, baseline.sha, member.headSha);
+    const state = interdiffState(member.url, baseline.sha, member.headSha, member.baseSha);
     const snapshot = inspectionData.peekChanges(member);
     const own = snapshot?.metadata.headSha === member.headSha ? new Set(snapshot.files.flatMap((file) => [file.path, ...(file.previousPath ? [file.previousPath] : [])])) : undefined;
     // Files the PR diff no longer has stay: the push since the review took them back out (reverted).
