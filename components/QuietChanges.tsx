@@ -1,11 +1,13 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { Popover } from 'radix-ui';
-import { EyeOff, Info } from 'lucide-react';
+import { ChevronRight, EyeOff, Info } from 'lucide-react';
 import { Button } from './ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip';
 import { anySwitchOn, NOISE_SWITCHES, type NoiseSwitch, type NoiseSwitches, type SavedNoiseSwitches } from '../lib/noise-switches';
 import { QUIET_CHANGES_KEY } from '../lib/quiet-changes';
 import { QUIET_KINDS, quietKindInfo } from '../lib/quiet-changes-header';
+import { levelOf } from '../lib/noise-levels';
+import { NoiseLevelSlider } from './NoiseLevelSlider';
 import { readingSentence, type LedgerEntry, type ReadingLoad } from '../lib/reading-load';
 
 export { QUIET_KINDS };
@@ -13,36 +15,54 @@ export { QUIET_KINDS };
 const lines = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'line' : 'lines'}`;
 
 /**
- * The noise switches (lib/noise-switches.ts), in Diff appearance, the Hidden list and Settings. Each has its one-line
- * description, an info tooltip, and, where the view knows it, how many changed lines it would hide here. A switch the
- * repository sets (Settings › Repositories) shows its value and says so.
+ * The noise level slider and, under it, the noise switches (lib/noise-levels.ts, lib/noise-switches.ts), in Diff
+ * appearance, the Hidden list and Settings. The slider sets every switch to a level in one move; the switches, folded
+ * under it, each have their one-line description, an info tooltip, and, where the view knows it, how many changed lines
+ * it would hide here. A switch the repository sets (Settings › Repositories) shows its value and says so.
  */
 export function NoiseSwitchesOptions({
   filter,
   counts,
+  hidden,
   scope = 'PR',
   repository,
   onChange,
   heading = 'Hide noise',
+  compact,
 }: {
   filter: NoiseSwitches;
   /** Changed lines each switch would hide here, on or off. */
   counts?: Partial<Record<NoiseSwitch, number>>;
+  /** Changed lines the switches hide here now, for the slider. */
+  hidden?: number;
   /** Where the counts are from: "in this PR", "in this file". */
   scope?: 'PR' | 'file';
   /** Switches the repository sets, by setting key: shown, not changed here. */
   repository?: SavedNoiseSwitches;
   onChange: (next: NoiseSwitches) => void;
   heading?: string;
+  /** The slider's smaller form, for a popover. */
+  compact?: boolean;
 }) {
-  const headingId = useId();
   const descriptionId = useId();
+  // The switches fold under the slider; a reader whose switches are their own mix sees them open.
+  const [open, setOpen] = useState(() => levelOf(filter) === 'custom');
+  const fixed = NOISE_SWITCHES.filter((info) => typeof repository?.[info.key] === 'boolean').length;
+  const allFixed = NOISE_SWITCHES.every((info) => info.id === 'moves' || typeof repository?.[info.key] === 'boolean');
+  const note = allFixed
+    ? 'This repository sets its own level in Settings › Repositories.'
+    : fixed
+      ? `This repository sets ${fixed === 1 ? '1 switch' : `${fixed} switches`} in Settings › Repositories.`
+      : undefined;
   return (
     <TooltipProvider>
-      <div className="noise-switches" role="group" aria-labelledby={headingId} aria-describedby={descriptionId}>
-        <h4 id={headingId} className="text-xs font-semibold text-muted-foreground mb-2">
-          {heading}
-        </h4>
+      <div className="noise-switches" role="group" aria-label={heading} aria-describedby={descriptionId}>
+        <NoiseLevelSlider filter={filter} onChange={onChange} hidden={hidden} scope={scope} disabled={allFixed} note={note} compact={compact} label={heading} />
+        <details className="noise-switch-details" open={open} onToggle={(event) => setOpen(event.currentTarget.open)} data-noise-switch-details="">
+          <summary className="noise-switch-summary">
+            <ChevronRight className="noise-switch-chevron" size={12} aria-hidden="true" />
+            Each switch
+          </summary>
         <ul className="noise-switch-list">
           {QUIET_KINDS.map(({ id, key, label, description, detail, Icon }) => {
             const fixed = typeof repository?.[key] === 'boolean';
@@ -90,6 +110,7 @@ export function NoiseSwitchesOptions({
             );
           })}
         </ul>
+        </details>
         <p id={descriptionId} className="text-xs text-muted-foreground leading-relaxed mt-2">
           Hidden changes fold to a bar you can open, and the Hidden list names each one. Anything in doubt stays shown.
           Press <kbd className="kbd">{QUIET_CHANGES_KEY}</kbd> to show or hide them all.
@@ -174,7 +195,7 @@ export function NoiseLedgerChip({
             </div>
           )}
           <div className="pt-3 border-t">
-            <NoiseSwitchesOptions filter={filter} counts={counts} repository={repository} onChange={onChange} />
+            <NoiseSwitchesOptions filter={filter} counts={counts} hidden={hidden} repository={repository} onChange={onChange} compact />
           </div>
         </Popover.Content>
       </Popover.Portal>

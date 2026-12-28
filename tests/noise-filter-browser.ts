@@ -31,6 +31,9 @@ import { app, BrowserWindow } from 'electron';
  * - Dependency bumps are on by default: a lockfile has a one-line summary above its diff, and its lines fold under it. A
  *   new package or a new host is a chip that goes to its line, and that line never folds. The Hidden list lists the
  *   folded lockfile once. The set-aside folder says what it holds. An Explanation topic shows the same summary.
+ * - The noise level slider sits above the switches: Standard by default. Home, End and the arrows move it and set the
+ *   switches; None hides nothing, Max turns every switch on; a stop's label sets it too. One switch off a level reads as
+ *   Custom, and the next move sets a level again.
  * - `?syntax-large`: comparisons run below breadcrumbs, and the numbers are printed.
  *
  * With GNOSIS_NOISE_SHOTS=1 it prints `NOISESHOT <name> <base64 PNG>` lines, light and dark.
@@ -264,6 +267,84 @@ void app.whenReady().then(async () => {
     const count = (id: string) => `Number(document.querySelector('[role=dialog][aria-label="Diff appearance"] [data-noise-count=${JSON.stringify(id)}]')?.textContent.match(/^([\\d,]+) lines? in this PR$/)?.[1].replace(/,/g,'')??-1)`;
     await wait(`${count('whitespace')}>0&&${count('comments')}>0&&${count('generated')}>0`, 500);
     await capture('toggles', box('[role=dialog][aria-label="Diff appearance"]', 6));
+
+    // ── The level slider: Standard by default; the keys and the stops set every switch; one switch off is Custom ──
+    const menu = '[role=dialog][aria-label="Diff appearance"][data-state=open]';
+    const level = () => js<string | null>(`document.querySelector('${menu} [data-noise-level]')?.dataset.noiseLevel??null`);
+    const levelHidden = `Number(document.querySelector('${menu} [data-noise-level-hidden]')?.dataset.noiseLevelHidden??-1)`;
+    const levelState = () =>
+      js(`(()=>{const l=document.querySelector('${menu} [data-noise-level]');const s=l?.querySelector('[data-noise-level-slider]');
+        return {level:l?.dataset.noiseLevel,valuetext:s?.getAttribute('aria-valuetext'),valuenow:s?.getAttribute('aria-valuenow'),hidden:l?.querySelector('[data-noise-level-hidden]')?.dataset.noiseLevelHidden,
+          active:document.activeElement===s,switches:Object.fromEntries([...document.querySelectorAll('${menu} [data-noise-switch]')].map(e=>[e.dataset.noiseSwitch,e.checked]))}})()`);
+    const waitLevel = async (id: string, also = 'true') => {
+      try {
+        await wait(`document.querySelector('${menu} [data-noise-level]')?.dataset.noiseLevel===${JSON.stringify(id)}&&(${also})`);
+      } catch (error) {
+        throw Error(`The slider did not reach ${id}: ${JSON.stringify(await levelState())}`, { cause: error });
+      }
+    };
+    const allSaved = (value: boolean) => `window.electronAPI.loadPreferences().then(p=>${JSON.stringify(Object.values(KEYS))}.every(k=>p.diffAppearance?.hide?.[k]===${value}))`;
+    const slide = async (keyCode: string) => {
+      await js(`document.querySelector('${menu} [data-noise-level-slider]').focus()`);
+      await wait(`document.activeElement?.matches('[data-noise-level-slider]')`);
+      await countInputs();
+      sent = (await js<number>('window.__inputs')) + 1;
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+      await handled();
+    };
+    assert.equal(await level(), 'standard', 'The defaults read as Standard');
+    assert.equal(await js(`document.querySelector('${menu} [data-noise-level-slider]').getAttribute('role')`), 'slider');
+    assert.deepEqual(await js(`[...document.querySelectorAll('${menu} [data-noise-level-stop]')].map(e=>e.dataset.noiseLevelStop)`), ['none', 'light', 'standard', 'more', 'max'], 'Five stops');
+    await wait(`${levelHidden}>0`, 500);
+    const captureLevel = async (name: string) => {
+      if (!shots) return;
+      await js(`document.querySelector('${menu} .noise-switches').scrollIntoView({block:'start',behavior:'instant'})`);
+      await capture(name, box(`${menu} .noise-switches`, 8));
+    };
+    await captureLevel('level-standard');
+    // Home: None hides nothing, and every switch is off.
+    await slide('Home');
+    await waitLevel('none', `${levelHidden}===0`);
+    await wait(allSaved(false));
+    assert.ok(Object.values(await toggles()).every((value) => !value), 'None turns every switch off');
+    assert.equal(await js(`document.querySelector('${menu} [data-noise-level-slider]').getAttribute('aria-valuetext')`), 'None', 'Its value is the level’s name');
+    // Right: Light, spaces and line breaks only.
+    await slide('Right');
+    await waitLevel('light');
+    assert.deepEqual(
+      Object.entries(await toggles()).filter(([, value]) => value).map(([id]) => id),
+      ['whitespace', 'line-breaks', 'moves'],
+      'Light hides spaces and line breaks, and dims moved code'
+    );
+    // End: Max, every switch on, and it hides more than None.
+    await slide('End');
+    await waitLevel('max', `${levelHidden}>0`);
+    await wait(allSaved(true));
+    assert.ok(Object.values(await toggles()).every(Boolean), 'Max turns every switch on');
+    // Left: More, which shows import order and renames again.
+    await slide('Left');
+    await waitLevel('more');
+    const more = await toggles();
+    assert.equal(more['import-order'] || more.renames, false, 'More leaves import order and renames shown');
+    assert.equal(more.comments && more.imports && more.generated, true, 'More hides comments and added imports, and sets generated files aside');
+    // A stop's label: back to Standard, the defaults.
+    await js(`document.querySelector('${menu} [data-noise-level-stop=standard]').click()`);
+    await waitLevel('standard');
+    await wait(`window.electronAPI.loadPreferences().then(p=>${saved('comments')}===false&&${saved('generated')}===false&&${saved('whitespace')}===true)`);
+    // One switch off the level: Custom, between stops; the arrow down sets the level it holds again.
+    await setSwitch('comments', true);
+    await waitLevel('custom');
+    assert.equal(await js(`document.querySelector('${menu} [data-noise-level-slider]').getAttribute('aria-valuetext')`), 'Custom', 'It says Custom');
+    assert.equal(await js(`document.querySelector('${menu} [data-noise-level-slider]').getAttribute('aria-valuenow')`), '2.5', 'Its thumb sits past Standard');
+    if (shots) {
+      await js(`document.querySelector('${menu} [data-noise-switch-details]').open=true`);
+      await wait(`document.querySelector('${menu} [data-noise-switch=whitespace]')?.getBoundingClientRect().height>0`);
+    }
+    await captureLevel('level-custom');
+    await slide('Left');
+    await waitLevel('standard');
+    await wait(`window.electronAPI.loadPreferences().then(p=>${saved('comments')}===false)`);
     await closeMenu();
 
     // ── A file of whitespace only: one bar under its header, a header label, a tree marker, the progress ──

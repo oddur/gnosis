@@ -26,11 +26,14 @@ export function DiffAppearanceMenu({
   onLayoutChange,
   repository,
   counts,
+  hidden,
 }: {
   /** Noise switches this PR's repository sets (Settings › Repositories): they show, and change only there. */
   repository?: SavedNoiseSwitches;
   /** Changed lines each noise switch would hide in this view. */
   counts?: Partial<Record<NoiseSwitch, number>>;
+  /** Changed lines the noise switches hide in this view now. */
+  hidden?: number;
   layout: Preferences['diffLayout'];
   onLayoutChange: (layout: Preferences['diffLayout']) => void;
   value: DiffAppearance;
@@ -196,7 +199,9 @@ export function DiffAppearanceMenu({
               <NoiseSwitchesOptions
                 filter={noise}
                 counts={counts}
+                hidden={hidden}
                 repository={repository}
+                compact
                 onChange={(next) => {
                   anchorReader();
                   change({ ...value, hide: ownSwitchesAfter(next, value, repository) });

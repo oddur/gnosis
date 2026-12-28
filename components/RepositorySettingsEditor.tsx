@@ -16,6 +16,7 @@ import {
 } from '../lib/repository-settings';
 import { SearchableSelect } from './SearchableSelect';
 import { NOISE_SWITCHES } from '../lib/noise-switches';
+import { NOISE_LEVELS, repositoryLevel, repositoryLevelSwitches, type NoiseLevel } from '../lib/noise-levels';
 import {
   notificationSettings,
   repositoryNotificationLevel,
@@ -293,10 +294,35 @@ export function RepositorySettingsEditor({
             <div>
               <h4>Hide noise</h4>
               <p>
-                What diffs of this repository hide. A switch set here comes before your own in Diff appearance.
+                What diffs of this repository hide. A level or switch set here comes before your own in Diff appearance.
               </p>
             </div>
             <ul className="repository-noise-switches">
+              <li className="repository-noise-level">
+                <label>
+                  <span>Level</span>
+                  <select
+                    className="rounded border bg-background px-2 py-1"
+                    data-repository-noise-level={repositoryLevel(draft.noiseSwitches) ?? 'inherit'}
+                    value={repositoryLevel(draft.noiseSwitches) ?? ''}
+                    onChange={(e) => {
+                      const level = e.target.value as NoiseLevel | '' | 'custom';
+                      if (level === 'custom') return;
+                      patch({ noiseSwitches: level ? repositoryLevelSwitches(level) : undefined });
+                    }}
+                  >
+                    <option value="">Use my setting</option>
+                    {NOISE_LEVELS.map((level) => (
+                      <option key={level.id} value={level.id}>
+                        {level.label}
+                      </option>
+                    ))}
+                    <option value="custom" disabled>
+                      Custom
+                    </option>
+                  </select>
+                </label>
+              </li>
               {NOISE_SWITCHES.map((info) => {
                 const value = draft.noiseSwitches?.[info.key];
                 return (

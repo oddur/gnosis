@@ -13,28 +13,46 @@ Code intelligence works for TypeScript, TSX, JavaScript, Rust, Go, Python, Java,
 
 Quiet changes are lines that do not change what the code does. Gnosis can collapse them, so that you read the changes that matter.
 
-Each kind of quiet change has its own switch:
+### Choose a level
 
-- **Spaces and indentation**
-- **Line breaks**
-- **Quote style and number spelling**
-- **Trailing commas**
-- **Semicolons and extra parentheses**
-- **Comment-only changes**
-- **Added imports**: more names from a module that the file already imports.
-- **Sorted imports**: the same imports in a different order, in Rust, Java, C# and Go. In these languages, the order of imports does not change the program.
-- **Import order in JS, TS and Python** (off by default): the same imports in a different order. A module can run code when it is imported, so the order can change what the program does. An import that is there only for its effects, such as `import './polyfill'`, always shows.
-- **Renamed names** (off by default): places where the only change is the new name of a renamed function, class or variable.
-- **Dependency bumps in lockfiles**: a lockfile shows one line of what changed, such as `react 18.2.0 → 18.3.1 · 3 added`, and its other lines collapse below the line. Gnosis reads npm, pnpm, Yarn, Cargo, Go, uv and Poetry lockfiles. If Gnosis cannot read a lockfile, nothing in it collapses.
-- **Moved code**: dims the lines of code that moved with no change, such as a function, a class or a block of lines.
-- **Lockfiles and generated files**: puts them in a folder at the end of the file list, collapsed. The folder tells you what it holds, such as "4 generated · 2 lockfiles", and each file tells you why it is there. A `-linguist-generated` line in `.gitattributes` keeps a file out of the folder.
+A slider sets how much Gnosis hides. It has five levels. Each level hides everything that the level before it hides, and adds the changes that are a little more likely to hide something that you want to read.
 
-To set the switches:
+| Level | What it hides |
+| --- | --- |
+| **None** | Nothing. Every change shows. |
+| **Light** | Spaces and indentation, and line breaks. These never change what the code does. Moved code is dimmed. |
+| **Standard** (default) | Also quote style and number spelling, trailing commas, semicolons and extra parentheses, sorted imports, and dependency bumps in lockfiles. |
+| **More** | Also comment-only changes and added imports. Lockfiles and generated files go in a folder at the end of the file list. |
+| **Max** | Also import order in JS, TS and Python, and renamed names. These two can hide a real change. |
 
-- Open **Diff appearance**, or **Hidden** in the Changes toolbar. Each switch shows how many lines it hides in the PR.
+The slider shows **Custom** when your switches are not the same as one level. Move the slider to change to a level again. If you used Gnosis before the levels, your switches did not change. The slider shows the level that they are the same as, or **Custom**.
+
+### Set each switch
+
+To set one kind of quiet change, open **Each switch** below the slider. Each kind has its own switch, with the level that turns it on:
+
+- **Spaces and indentation** (Light)
+- **Line breaks** (Light)
+- **Moved code** (Light): dims the lines of code that moved with no change, such as a function, a class or a block of lines.
+- **Quote style and number spelling** (Standard)
+- **Trailing commas** (Standard)
+- **Semicolons and extra parentheses** (Standard)
+- **Sorted imports** (Standard): the same imports in a different order, in Rust, Java, C# and Go. In these languages, the order of imports does not change the program.
+- **Dependency bumps in lockfiles** (Standard): a lockfile shows one line of what changed, such as `react 18.2.0 → 18.3.1 · 3 added`, and its other lines collapse below the line. Gnosis reads npm, pnpm, Yarn, Cargo, Go, uv and Poetry lockfiles. If Gnosis cannot read a lockfile, nothing in it collapses.
+- **Comment-only changes** (More)
+- **Added imports** (More): more names from a module that the file already imports.
+- **Lockfiles and generated files** (More): puts them in a folder at the end of the file list, collapsed. The folder tells you what it holds, such as "4 generated · 2 lockfiles", and each file tells you why it is there. A `-linguist-generated` line in `.gitattributes` keeps a file out of the folder.
+- **Import order in JS, TS and Python** (Max): the same imports in a different order. A module can run code when it is imported, so the order can change what the program does. An import that is there only for its effects, such as `import './polyfill'`, always shows.
+- **Renamed names** (Max): places where the only change is the new name of a renamed function, class or variable. Gnosis matches the names by their text.
+
+To set the level and the switches:
+
+- Open **Diff appearance**, or **Hidden** in the Changes toolbar. The slider shows how many lines the level hides in the PR, and each switch shows how many lines it hides.
 - Open **Settings › Review › Hide noise in diffs**.
-- For one repository, open **Settings › Repositories**. A switch that you set for a repository comes before your own.
-- Press <Kbd keys="w" /> to show or hide all quiet changes.
+- For one repository, open **Settings › Repositories**. You can set a level or each switch for the repository. A level or a switch that you set for a repository comes before your own.
+- Press <Kbd keys="w" /> to show or hide all quiet changes. When they are all shown, the slider shows **None**. Press <Kbd keys="w" /> again to go back to your level.
+
+The rules below apply at every level.
 
 Gnosis never hides these changes:
 

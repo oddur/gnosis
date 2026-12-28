@@ -2074,6 +2074,7 @@ export function PrChangesView({
           onChange={(diffAppearance) => savePreferences({ diffAppearance })}
           repository={repositorySwitches}
           counts={noiseCounts}
+          hidden={readingLoad.changed - readingLoad.toRead}
         />
         {!commit && !supplied && (
           <Button variant="ghost" size="sm" disabled={loading} aria-label="Update changes" title="Update changes" onClick={() => void load(true)}>

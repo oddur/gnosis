@@ -1015,11 +1015,13 @@ export function SettingsDialog({
               <div className="flex flex-col gap-2 py-1" data-settings-noise="">
                 <span className="text-sm font-medium text-foreground">Hide noise in diffs</span>
                 <p className="settings-description">
-                  What Changes and explanations hide or set aside. Diff appearance has the same switches, with how many
-                  lines each one hides in the PR you are reading. A repository can set its own in Repositories.
+                  What Changes and explanations hide or set aside. Each level hides a little more than the one before;
+                  the switches under it set each kind on its own. Diff appearance and the Hidden list have the same
+                  slider, with how many lines it hides in the PR you are reading. A repository can set its own in
+                  Repositories.
                 </p>
                 <NoiseSwitchesOptions
-                  heading="Switches"
+                  heading="Level"
                   filter={noiseFilterOf(diffAppearance)}
                   onChange={(next) => {
                     const value = { ...diffAppearance, hide: savedSwitches(next) };
