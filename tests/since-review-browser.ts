@@ -249,8 +249,9 @@ void app.whenReady().then(async () => {
     const format = "document.querySelector('.commit-stream-row[data-file=\"src/format.ts\"]')";
     await openFile('format.ts');
     // Its re-indented hunk, hidden or shown, whichever Diff appearance starts with: hidden as a quiet change, it has no
-    // switch; shown, it has one. w turns it.
-    const quiet = "[data-noise-bar]:not([data-since-review-fold]), [data-noise-file]";
+    // switch; shown, it has one. w turns it. Hidden, its change since the review is quiet too (lib/since-review-noise.ts),
+    // so it folds with the unchanged hunk, and the bar names it.
+    const quiet = "[data-noise-bar]:not([data-since-review-fold]), [data-noise-file], [data-since-review-fold-quiet]";
     const hidden = `!!${format}?.querySelector(${JSON.stringify(quiet)}) && !${format}.querySelector('[data-since-review-only]')`;
     const shown = `!!${format}?.querySelector('[data-since-review-only]') && !${format}.querySelector(${JSON.stringify(quiet)})`;
     await wait(`(${hidden}) || (${shown})`, 'the re-indented file, hidden or with its switch');
