@@ -7,6 +7,8 @@ import {
   VIEWED_HEAD_QUERY,
   VIEWED_READ_PAGES,
   VIEWED_READ_QUERY,
+  ViewedPrGoneError,
+  isViewedPrGone,
   parseViewedPage,
   viewedMutation,
   type ViewedReadPage,
@@ -133,6 +135,12 @@ export function createViewedSyncService({
   let writeTimer: ReturnType<typeof setTimeout> | undefined;
   let writing = false;
   const dirty = new Set<string>();
+  /**
+   * Reports that came while the sync could not run (signed out, no login yet, the setting off), and the PRs followed
+   * when it stopped, by PR. The renderer sends a PR again only when its marks change, so these are replayed once the
+   * sync runs: restored tabs and a setting turned back on sync without a new visit.
+   */
+  const waiting = new Map<string, ViewedReport>();
 
   const later = (run: () => void, ms: number) => {
     const handle = setTimeout(run, Math.max(0, ms));
@@ -146,7 +154,11 @@ export function createViewedSyncService({
   const repoOf = (target: ViewedSyncTarget) => `${target.owner}/${target.repo}`.toLowerCase();
 
   function reset() {
-    for (const state of followed.values()) if (state.readTimer) clearTimeout(state.readTimer);
+    const announce = needsAccess.size > 0 || backoffMs !== undefined;
+    for (const state of followed.values()) {
+      if (state.readTimer) clearTimeout(state.readTimer);
+      keepWaiting({ ...state.report, view: true });
+    }
     followed.clear();
     agreed.clear();
     agreedLoaded = false;
@@ -158,6 +170,14 @@ export function createViewedSyncService({
     needsAccess.clear();
     backoffMs = undefined;
     backoffUntil = 0;
+    // A note about refused repositories or a back-off must not outlive the sync that set it.
+    if (announce) status(currentStatus());
+  }
+  function keepWaiting(report: ViewedReport) {
+    const view = report.view || waiting.get(report.url)?.view;
+    waiting.delete(report.url);
+    waiting.set(report.url, { ...report, view });
+    for (const oldest of [...waiting.keys()].slice(0, Math.max(0, waiting.size - MAX_FOLLOWED))) waiting.delete(oldest);
   }
   /** The viewer now, resetting everything when it changed; undefined when signed out or the sync is off. */
   function active(): string | undefined {
@@ -165,6 +185,11 @@ export function createViewedSyncService({
     if (login !== account) {
       reset();
       account = login;
+      if (login) {
+        const replay = [...waiting.values()];
+        waiting.clear();
+        for (const report of replay) follow(login, report);
+      }
     }
     return login;
   }
@@ -275,8 +300,12 @@ export function createViewedSyncService({
     if (state.readTimer) return;
     const at = Math.max(backoffUntil, (state.lastReadAt ?? -Infinity) + readIntervalMs(state.report.files.length));
     if (backoffUntil > now()) {
-      // Read once the back-off ends (backOff's timer asks again).
+      // Read once the back-off ends. backOff's timer asks again, but it may fire a moment early, so this asks too.
       state.readAgain = true;
+      state.readTimer = later(() => {
+        state.readTimer = undefined;
+        requestRead(state);
+      }, Math.max(1_000, backoffUntil - now()));
       return;
     }
     if (at > now()) {
@@ -301,12 +330,21 @@ export function createViewedSyncService({
       state.remote = remote;
       recovered();
       if (decide(login, state, true).length) markDirty(state.url);
-    } catch {
-      // Gnosis's marks stay as they are; the sync waits and reads again after.
-      if (active() === login) {
-        state.readAgain = true;
-        backOff();
+    } catch (error) {
+      // Gnosis's marks stay as they are.
+      if (active() !== login) return;
+      if (isViewedAccessError(error) || isViewedPrGone(error)) {
+        // This PR alone: it stops being followed (a new visit tries once more), and the rest sync on.
+        unfollow(state);
+        if (isViewedAccessError(error)) {
+          needsAccess.add(repoOf(state.target));
+          status(currentStatus());
+        }
+        return;
       }
+      // A rate limit or a passing error: everything waits, then reads again.
+      state.readAgain = true;
+      backOff();
     } finally {
       state.reading = false;
       if (state.readAgain && backoffUntil <= now()) requestRead(state);
@@ -380,7 +418,9 @@ export function createViewedSyncService({
       recovered();
     } catch (error) {
       if (active() !== login) return;
-      if (current && isViewedAccessError(error)) {
+      if (current && isViewedPrGone(error)) {
+        unfollow(current);
+      } else if (current && isViewedAccessError(error)) {
         // The request named no path: every write of this repository is refused alike.
         needsAccess.add(repoOf(current.target));
         status(currentStatus());
@@ -396,26 +436,38 @@ export function createViewedSyncService({
     }
   }
 
+
+  function unfollow(state: Followed) {
+    if (state.readTimer) clearTimeout(state.readTimer);
+    if (followed.get(state.url) === state) followed.delete(state.url);
+    dirty.delete(state.url);
+  }
+  function follow(login: string, report: ViewedReport) {
+    const target = parseTarget(report.url);
+    if (!target) return;
+    loadAgreed(login);
+    const known = followed.get(report.url);
+    const state: Followed = known ?? { url: report.url, target, report, hashes: new Map(), echoes: new Map() };
+    state.report = report;
+    state.hashes = new Map(report.files.map((file) => [file.path, keyHash(file.key)]));
+    followed.delete(report.url);
+    followed.set(report.url, state);
+    for (const [oldest, value] of [...followed].slice(0, Math.max(0, followed.size - MAX_FOLLOWED))) {
+      if (value.readTimer) clearTimeout(value.readTimer);
+      followed.delete(oldest);
+      dirty.delete(oldest);
+    }
+    if (report.view) requestRead(state);
+    if (decide(login, state, false).length) markDirty(report.url);
+  }
+
   return {
     /** What Gnosis shows for a PR at its head. `view`: the reader opened or refreshed it, so GitHub is read again. */
     report(report: ViewedReport) {
       const login = active();
-      const target = parseTarget(report.url);
-      if (!login || !target) return;
-      loadAgreed(login);
-      const known = followed.get(report.url);
-      const state: Followed = known ?? { url: report.url, target, report, hashes: new Map(), echoes: new Map() };
-      state.report = report;
-      state.hashes = new Map(report.files.map((file) => [file.path, keyHash(file.key)]));
-      followed.delete(report.url);
-      followed.set(report.url, state);
-      for (const [oldest, value] of [...followed].slice(0, Math.max(0, followed.size - MAX_FOLLOWED))) {
-        if (value.readTimer) clearTimeout(value.readTimer);
-        followed.delete(oldest);
-        dirty.delete(oldest);
-      }
-      if (report.view) requestRead(state);
-      if (decide(login, state, false).length) markDirty(report.url);
+      if (!parseTarget(report.url)) return;
+      if (!login) keepWaiting(report);
+      else follow(login, report);
     },
     status: currentStatus,
     /** The sign-in changed (new scopes, maybe): repositories refused before are tried again. */
@@ -446,7 +498,7 @@ export function createViewedSyncGitHub(client: Octokit): ViewedSyncGitHub {
         for (let page = 0; page < VIEWED_READ_PAGES; page++) {
           const data = await client.graphql(VIEWED_READ_QUERY, { owner: target.owner, name: target.repo, number: target.number, after });
           const parsed = parseViewedPage(data);
-          if (!parsed) throw new Error('GitHub did not list this PR’s Viewed files.');
+          if (!parsed) throw new ViewedPrGoneError();
           // A page from another head would mix two revisions: the read is thrown away and the sync waits.
           if (first && parsed.headSha !== first.headSha) throw new Error('The PR changed while its Viewed files were read.');
           first ??= parsed;
@@ -454,7 +506,7 @@ export function createViewedSyncGitHub(client: Octokit): ViewedSyncGitHub {
           after = parsed.next;
           if (!after) break;
         }
-        if (!first) throw new Error('GitHub did not list this PR’s Viewed files.');
+        if (!first) throw new ViewedPrGoneError();
         return { id: first.id, headSha: first.headSha, files };
       }),
     head: (target) =>
@@ -465,7 +517,7 @@ export function createViewedSyncGitHub(client: Octokit): ViewedSyncGitHub {
           number: target.number,
         });
         const head = data.repository?.pullRequest?.headRefOid;
-        if (typeof head !== 'string') throw new Error('GitHub did not say this PR’s head.');
+        if (typeof head !== 'string') throw new ViewedPrGoneError('GitHub did not say this PR’s head.');
         return head;
       }),
     async write(pullRequestId, writes) {

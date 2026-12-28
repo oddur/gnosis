@@ -49,7 +49,10 @@ export async function aliasedGraphql<T extends object>(
       failed: (...prefix) => !!find(prefix),
       error: (...prefix) => {
         const found = find(prefix);
-        return found ? new Error(found.message ?? 'GitHub could not answer part of this request.') : undefined;
+        // GitHub's error type (FORBIDDEN, NOT_FOUND, …) stays on the error, for callers that tell refusals apart.
+        return found
+          ? Object.assign(new Error(found.message ?? 'GitHub could not answer part of this request.'), found.type ? { type: found.type } : {})
+          : undefined;
       },
     };
   }

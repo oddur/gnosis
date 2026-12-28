@@ -2283,6 +2283,8 @@ handleInteractive('get-auth-state', async () => {
     }
   }
 
+  // Reports that came before the login was known sync now (src/viewed-sync-service.ts).
+  viewedSync.settingsChanged();
   return withScopes({ authenticated: true, login: cachedLogin });
 });
 

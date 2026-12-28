@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
-import { createViewedSyncService, viewedSyncName, type ViewedSyncGitHub } from '../src/viewed-sync-service';
+import type { Octokit } from '@octokit/rest';
+import { createViewedSyncGitHub, createViewedSyncService, viewedSyncName, type ViewedSyncGitHub } from '../src/viewed-sync-service';
 import type { StateStorage, RowPatch } from '../src/app-data-store';
+import { isViewedAccessError } from '../lib/viewed-sync';
 import type { GitHubViewedState, ViewedPull, ViewedReport, ViewedSyncStatus, ViewedWrite } from '../lib/viewed-sync';
 import { drain } from './fake-timers';
 
@@ -82,18 +84,21 @@ function fakeGitHub() {
   return fake;
 }
 
-function setup(options: { enabled?: () => boolean; storage?: ReturnType<typeof memoryStorage> } = {}) {
+function setup(
+  options: { enabled?: () => boolean; storage?: ReturnType<typeof memoryStorage>; viewer?: () => string | null; now?: () => number } = {}
+) {
   const github = fakeGitHub();
   const memory = options.storage ?? memoryStorage();
   const pulls: ViewedPull[] = [];
   const statuses: ViewedSyncStatus[] = [];
   const service = createViewedSyncService({
     github: () => github.client,
-    viewer: () => 'Reader',
+    viewer: options.viewer ?? (() => 'Reader'),
     storage: memory.storage,
     enabled: options.enabled ?? (() => true),
     pull: (value) => pulls.push(value),
     status: (value) => statuses.push(value),
+    ...(options.now ? { now: options.now } : {}),
   });
   return { github, memory, pulls, statuses, service };
 }
@@ -265,9 +270,10 @@ void test('the setting off reads and writes nothing', async () => {
   assert.deepEqual(pulls, []);
   on = true;
   service.settingsChanged();
-  service.report(report({ 'a.ts': false, 'b.ts': true }, true));
+  // The report sent while off is replayed: the renderer does not send an unchanged PR again.
   await advance(1_000);
   assert.equal(github.reads, 1);
+  assert.equal(pulls.length, 1);
   // Turned off with a write pending: it is dropped.
   github.states.set('c.ts', 'UNVIEWED');
   service.report(report({ 'a.ts': true, 'b.ts': true, 'c.ts': true }));
@@ -341,4 +347,82 @@ void test('a Gnosis unmark after an agreed Viewed unmarks GitHub; agreements sur
   await advance(1_000);
   assert.deepEqual(written(second.github), [{ path: 'a.ts', viewed: false }]);
   assert.deepEqual(second.pulls, []);
+});
+
+void test('reports sent before the login is known sync once it is', async () => {
+  let login: string | null = null;
+  const { github, pulls, service } = setup({ viewer: () => login });
+  github.states.set('a.ts', 'VIEWED');
+  service.report(report({ 'a.ts': false }, true));
+  await advance(5_000);
+  assert.equal(github.reads, 0);
+  login = 'Reader';
+  service.settingsChanged();
+  await drain();
+  assert.equal(github.reads, 1);
+  assert.deepEqual(pulls.map((pull) => pull.files.map((file) => file.path)), [['a.ts']]);
+});
+
+void test('turning the sync off clears the needs-access note', async () => {
+  let on = true;
+  const { github, statuses, service } = setup({ enabled: () => on });
+  github.states.set('a.ts', 'UNVIEWED');
+  github.refuse = () => ({ errors: [{ type: 'FORBIDDEN' }] });
+  service.report(report({ 'a.ts': true }, true));
+  await advance(1_000);
+  assert.deepEqual(statuses.at(-1), { needsAccess: ['o/r'] });
+  on = false;
+  service.settingsChanged();
+  assert.deepEqual(statuses.at(-1), { needsAccess: [] });
+});
+
+void test('a refused alias keeps GitHub’s error type, so a SAML or scope refusal stops writes', async () => {
+  const client = {
+    graphql: () =>
+      Promise.reject(
+        Object.assign(new Error('Request failed'), {
+          data: { w0: null, w1: { clientMutationId: null } },
+          errors: [{ type: 'FORBIDDEN', path: ['w0'], message: 'Resource protected by organization SAML enforcement.' }],
+        })
+      ),
+  } as unknown as Octokit;
+  const result = await createViewedSyncGitHub(client).write('PR_7', [
+    { path: 'a.ts', viewed: true },
+    { path: 'b.ts', viewed: true },
+  ]);
+  assert.deepEqual(result.accepted, ['b.ts']);
+  assert.equal(result.refused[0].path, 'a.ts');
+  assert.ok(isViewedAccessError(result.refused[0].error));
+});
+
+void test('a PR GitHub refuses or no longer has stops alone; other PRs keep syncing without a back-off', async () => {
+  const { github, statuses, service } = setup();
+  const OTHER = 'https://github.com/o/gone/pull/9';
+  const read = github.client.read.bind(github.client);
+  for (const failure of [Object.assign(new Error('Could not resolve to a PullRequest'), { errors: [{ type: 'NOT_FOUND' }] }), Object.assign(new Error('Resource protected by organization SAML enforcement.'), { errors: [{ type: 'FORBIDDEN' }] })]) {
+    github.client.read = (target) => (target.repo === 'gone' ? Promise.reject(failure) : read(target));
+    service.report({ url: OTHER, baseSha: BASE, headSha: HEAD, view: true, files: [{ path: 'x.ts', key: 'k', viewed: true }] });
+    await drain();
+    assert.equal(service.status().backoffUntil, undefined, 'no back-off for one PR');
+  }
+  assert.deepEqual(statuses.at(-1), { needsAccess: ['o/gone'] });
+  github.states.set('a.ts', 'UNVIEWED');
+  service.report(report({ 'a.ts': true }, true));
+  await advance(1_000);
+  assert.deepEqual(written(github), [{ path: 'a.ts', viewed: true }]);
+});
+
+void test('a read asked for during a back-off still runs when the back-off timer fires a moment early', async () => {
+  let skew = 0;
+  const { github, service } = setup({ now: () => Date.now() - skew });
+  github.failRead = Object.assign(new Error('Bad gateway'), { status: 502 });
+  service.report(report({ 'a.ts': false }, true));
+  await drain();
+  assert.equal(github.reads, 1);
+  github.failRead = undefined;
+  // The service's clock runs half a second behind the timers: when the back-off timer fires, it is not over yet.
+  skew = 500;
+  await advance(60_000);
+  await advance(1_500);
+  assert.equal(github.reads, 2);
 });

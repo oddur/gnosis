@@ -164,9 +164,10 @@ export function parseViewedPage(data: unknown): ViewedReadPage | undefined {
  * The sync then stops writing for that repository and asks through the scope prompt; it never retries in a loop.
  */
 export function isViewedAccessError(error: unknown): boolean {
-  const e = error as { status?: number; message?: unknown; errors?: { type?: unknown; message?: unknown }[] } | null;
+  const e = error as { status?: number; type?: unknown; message?: unknown; errors?: { type?: unknown; message?: unknown }[] } | null;
   if (!e) return false;
-  const types = Array.isArray(e.errors) ? e.errors.map((item) => item?.type) : [];
+  // `type` alone: one alias's error from an aliased answer (lib/github-graphql-batch.ts keeps GitHub's type on it).
+  const types = [e.type, ...(Array.isArray(e.errors) ? e.errors.map((item) => item?.type) : [])];
   if (types.some((type) => type === 'FORBIDDEN' || type === 'INSUFFICIENT_SCOPES')) return true;
   const text = [e.message, ...(Array.isArray(e.errors) ? e.errors.map((item) => item?.message) : [])]
     .filter((value): value is string => typeof value === 'string')
@@ -179,6 +180,25 @@ export function isViewedAccessError(error: unknown): boolean {
     /resource not accessible|insufficient[_ ]scopes|has not been granted the required scopes|must have push access|not have permission|correct permissions/i.test(
       text
     )
+  );
+}
+
+/** Thrown by a read when GitHub has no such PR (deleted, moved, or not listed): the sync stops following it. */
+export class ViewedPrGoneError extends Error {
+  constructor(message = 'GitHub did not list this PR’s Viewed files.') {
+    super(message);
+    this.name = 'ViewedPrGoneError';
+  }
+}
+/** GitHub has no such PR, or answered without one: following it again would only fail again. */
+export function isViewedPrGone(error: unknown): boolean {
+  const e = error as { name?: unknown; status?: number; type?: unknown; errors?: { type?: unknown }[] } | null;
+  if (!e) return false;
+  return (
+    e.name === 'ViewedPrGoneError' ||
+    e.status === 404 ||
+    e.type === 'NOT_FOUND' ||
+    (Array.isArray(e.errors) && e.errors.some((item) => item?.type === 'NOT_FOUND'))
   );
 }
 
